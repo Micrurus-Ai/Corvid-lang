@@ -1,5 +1,5 @@
 //! Native entry points for `Duration`, `Instant`, `TimeZone` and
-//! `ZonedTime` (B06).
+//! `ZonedTime`.
 //!
 //! Native code holds each of these as a Corvid String containing its
 //! canonical text, the text its JSON form carries: ISO 8601 for a
@@ -19,6 +19,8 @@
 //! themselves to the runtime, exactly as the interpreter's
 //! `zone_rules_use` does, so a native replay warns when the trace was
 //! recorded with another tz database.
+
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use super::native_scalar::{canonical, slot_string, write_parse_result};
 use super::strings::{borrow_corvid_string, string_from_rust};
@@ -48,18 +50,30 @@ impl super::outage::Placeholder for ZonedTime {
 }
 
 unsafe fn duration_of(value: &CorvidString) -> Duration {
+    // SAFETY: `value` is a live native Duration string, written by a runtime entry point or a
+    // compiler-emitted literal, as every caller of this helper guarantees through its own
+    // `# Safety` contract; `canonical` borrows it only for the parse.
     unsafe { canonical(value, "Duration", Duration::parse) }
 }
 
 unsafe fn instant_of(value: &CorvidString) -> Instant {
+    // SAFETY: `value` is a live native Instant string, written by a runtime entry point or a
+    // compiler-emitted literal, as every caller of this helper guarantees through its own
+    // `# Safety` contract; `canonical` borrows it only for the parse.
     unsafe { canonical(value, "Instant", Instant::parse) }
 }
 
 unsafe fn zone_of(value: &CorvidString) -> TimeZone {
+    // SAFETY: `value` is a live native TimeZone string, written by a runtime entry point or a
+    // compiler-emitted literal, as every caller of this helper guarantees through its own
+    // `# Safety` contract; `canonical` borrows it only for the parse.
     unsafe { canonical(value, "TimeZone", TimeZone::parse) }
 }
 
 unsafe fn zoned_of(value: &CorvidString) -> ZonedTime {
+    // SAFETY: `value` is a live native ZonedTime string, written by a runtime entry point or a
+    // compiler-emitted literal, as every caller of this helper guarantees through its own
+    // `# Safety` contract; `canonical` borrows it only for the parse.
     unsafe { canonical(value, "ZonedTime", ZonedTime::parse) }
 }
 
@@ -82,6 +96,8 @@ macro_rules! duration_pair {
         /// Both operands must be live native Duration strings.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(left: CorvidString, right: CorvidString) -> CorvidString {
+            // SAFETY: `left` and `right` are live native Duration strings, as this function's
+            // `# Safety` requires.
             let (a, b) = unsafe { (duration_of(&left), duration_of(&right)) };
             text_of(checked(a.$method(&b)))
         }
@@ -97,6 +113,8 @@ duration_pair!(corvid_duration_sub, checked_sub);
 /// The operand must be a live native Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_duration_mul(duration: CorvidString, factor: i64) -> CorvidString {
+    // SAFETY: `duration` is a live native Duration string, as this function's `# Safety`
+    // requires.
     text_of(checked(unsafe { duration_of(&duration) }.checked_mul(factor)))
 }
 
@@ -106,6 +124,8 @@ pub unsafe extern "C" fn corvid_duration_mul(duration: CorvidString, factor: i64
 /// The operand must be a live native Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_duration_div(duration: CorvidString, divisor: i64) -> CorvidString {
+    // SAFETY: `duration` is a live native Duration string, as this function's `# Safety`
+    // requires.
     text_of(checked(unsafe { duration_of(&duration) }.checked_div(divisor)))
 }
 
@@ -115,6 +135,8 @@ pub unsafe extern "C" fn corvid_duration_div(duration: CorvidString, divisor: i6
 /// The operand must be a live native Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_duration_negate(duration: CorvidString) -> CorvidString {
+    // SAFETY: `duration` is a live native Duration string, as this function's `# Safety`
+    // requires.
     text_of(unsafe { duration_of(&duration) }.negate())
 }
 
@@ -124,6 +146,8 @@ pub unsafe extern "C" fn corvid_duration_negate(duration: CorvidString) -> Corvi
 /// The operand must be a live native Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_duration_abs(duration: CorvidString) -> CorvidString {
+    // SAFETY: `duration` is a live native Duration string, as this function's `# Safety`
+    // requires.
     text_of(unsafe { duration_of(&duration) }.abs())
 }
 
@@ -133,6 +157,8 @@ pub unsafe extern "C" fn corvid_duration_abs(duration: CorvidString) -> CorvidSt
 /// Both operands must be live native Duration strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_duration_compare(left: CorvidString, right: CorvidString) -> i64 {
+    // SAFETY: `left` and `right` are live native Duration strings, as this function's
+    // `# Safety` requires.
     let (a, b) = unsafe { (duration_of(&left), duration_of(&right)) };
     a.cmp(&b) as i64
 }
@@ -146,6 +172,8 @@ macro_rules! duration_reading {
         /// The operand must be a live native Duration string.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(duration: CorvidString) -> i64 {
+            // SAFETY: `duration` is a live native Duration string, as this function's
+            // `# Safety` requires.
             checked(unsafe { duration_of(&duration) }.whole($unit))
         }
     };
@@ -164,6 +192,8 @@ duration_reading!(corvid_duration_whole_nanoseconds, TimeUnit::Nanoseconds);
 /// The operands must be a live native Instant and Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_instant_add_duration(instant: CorvidString, duration: CorvidString) -> CorvidString {
+    // SAFETY: `instant` is a live native Instant string and `duration` a live native Duration
+    // string, as this function's `# Safety` requires.
     let (i, d) = unsafe { (instant_of(&instant), duration_of(&duration)) };
     text_of(checked(i.checked_add(&d)))
 }
@@ -174,6 +204,8 @@ pub unsafe extern "C" fn corvid_instant_add_duration(instant: CorvidString, dura
 /// The operands must be a live native Instant and Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_instant_sub_duration(instant: CorvidString, duration: CorvidString) -> CorvidString {
+    // SAFETY: `instant` is a live native Instant string and `duration` a live native Duration
+    // string, as this function's `# Safety` requires.
     let (i, d) = unsafe { (instant_of(&instant), duration_of(&duration)) };
     text_of(checked(i.checked_sub(&d)))
 }
@@ -184,6 +216,8 @@ pub unsafe extern "C" fn corvid_instant_sub_duration(instant: CorvidString, dura
 /// Both operands must be live native Instant strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_instant_sub_instant(left: CorvidString, right: CorvidString) -> CorvidString {
+    // SAFETY: `left` and `right` are live native Instant strings, as this function's `# Safety`
+    // requires.
     let (a, b) = unsafe { (instant_of(&left), instant_of(&right)) };
     text_of(a.duration_since(&b))
 }
@@ -195,6 +229,8 @@ pub unsafe extern "C" fn corvid_instant_sub_instant(left: CorvidString, right: C
 /// Both operands must be live native Instant strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_instant_compare(left: CorvidString, right: CorvidString) -> i64 {
+    // SAFETY: `left` and `right` are live native Instant strings, as this function's `# Safety`
+    // requires.
     let (a, b) = unsafe { (instant_of(&left), instant_of(&right)) };
     a.cmp(&b) as i64
 }
@@ -205,6 +241,8 @@ pub unsafe extern "C" fn corvid_instant_compare(left: CorvidString, right: Corvi
 /// The operand must be a live native Instant string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_instant_epoch_milliseconds(instant: CorvidString) -> i64 {
+    // SAFETY: `instant` is a live native Instant string, as this function's `# Safety`
+    // requires.
     unsafe { instant_of(&instant) }.epoch_milliseconds()
 }
 
@@ -220,6 +258,8 @@ pub extern "C" fn corvid_instant_from_epoch_milliseconds(milliseconds: i64) -> C
 /// The operands must be a live native Instant and TimeZone string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_instant_in_zone(instant: CorvidString, zone: CorvidString) -> CorvidString {
+    // SAFETY: `instant` is a live native Instant string and `zone` a live native TimeZone
+    // string, as this function's `# Safety` requires.
     let (i, z) = unsafe { (instant_of(&instant), zone_of(&zone)) };
     text_of(i.in_zone(z))
 }
@@ -230,6 +270,8 @@ pub unsafe extern "C" fn corvid_instant_in_zone(instant: CorvidString, zone: Cor
 /// The operands must be a live native ZonedTime and Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_add_duration(zoned: CorvidString, duration: CorvidString) -> CorvidString {
+    // SAFETY: `zoned` is a live native ZonedTime string and `duration` a live native Duration
+    // string, as this function's `# Safety` requires.
     let (z, d) = unsafe { (zoned_of(&zoned), duration_of(&duration)) };
     text_of(checked(z.checked_add(&d)))
 }
@@ -240,6 +282,8 @@ pub unsafe extern "C" fn corvid_zoned_time_add_duration(zoned: CorvidString, dur
 /// The operands must be a live native ZonedTime and Duration string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_sub_duration(zoned: CorvidString, duration: CorvidString) -> CorvidString {
+    // SAFETY: `zoned` is a live native ZonedTime string and `duration` a live native Duration
+    // string, as this function's `# Safety` requires.
     let (z, d) = unsafe { (zoned_of(&zoned), duration_of(&duration)) };
     text_of(checked(z.checked_sub(&d)))
 }
@@ -250,6 +294,8 @@ pub unsafe extern "C" fn corvid_zoned_time_sub_duration(zoned: CorvidString, dur
 /// Both operands must be live native ZonedTime strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_sub_zoned_time(left: CorvidString, right: CorvidString) -> CorvidString {
+    // SAFETY: `left` and `right` are live native ZonedTime strings, as this function's
+    // `# Safety` requires.
     let (a, b) = unsafe { (zoned_of(&left), zoned_of(&right)) };
     text_of(a.instant().duration_since(&b.instant()))
 }
@@ -261,6 +307,8 @@ pub unsafe extern "C" fn corvid_zoned_time_sub_zoned_time(left: CorvidString, ri
 /// Both operands must be live native ZonedTime strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_equal(left: CorvidString, right: CorvidString) -> i64 {
+    // SAFETY: `left` and `right` are live native ZonedTime strings, as this function's
+    // `# Safety` requires.
     i64::from(unsafe { zoned_of(&left) == zoned_of(&right) })
 }
 
@@ -270,6 +318,8 @@ pub unsafe extern "C" fn corvid_zoned_time_equal(left: CorvidString, right: Corv
 /// Both operands must be live native TimeZone strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_time_zone_equal(left: CorvidString, right: CorvidString) -> i64 {
+    // SAFETY: `left` and `right` are live native TimeZone strings, as this function's
+    // `# Safety` requires.
     i64::from(unsafe { zone_of(&left) == zone_of(&right) })
 }
 
@@ -281,6 +331,8 @@ macro_rules! zoned_field {
         /// The operand must be a live native ZonedTime string.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(zoned: CorvidString) -> i64 {
+            // SAFETY: `zoned` is a live native ZonedTime string, as this function's `# Safety`
+            // requires.
             let z = unsafe { zoned_of(&zoned) };
             note_zone_rules_use($field.name(), z.zone());
             z.field($field)
@@ -304,6 +356,8 @@ zoned_field!(corvid_zoned_time_offset_seconds, ZonedField::OffsetSeconds);
 /// The operand must be a live native ZonedTime string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_zone(zoned: CorvidString) -> CorvidString {
+    // SAFETY: `zoned` is a live native ZonedTime string, as this function's `# Safety`
+    // requires.
     text_of(unsafe { zoned_of(&zoned) }.zone())
 }
 
@@ -313,6 +367,8 @@ pub unsafe extern "C" fn corvid_zoned_time_zone(zoned: CorvidString) -> CorvidSt
 /// The operand must be a live native ZonedTime string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_instant(zoned: CorvidString) -> CorvidString {
+    // SAFETY: `zoned` is a live native ZonedTime string, as this function's `# Safety`
+    // requires.
     text_of(unsafe { zoned_of(&zoned) }.instant())
 }
 
@@ -324,6 +380,8 @@ macro_rules! zoned_calendar_move {
         /// The operand must be a live native ZonedTime string.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(zoned: CorvidString, count: i64) -> CorvidString {
+            // SAFETY: `zoned` is a live native ZonedTime string, as this function's `# Safety`
+            // requires.
             let z = unsafe { zoned_of(&zoned) };
             note_zone_rules_use($operation, z.zone());
             text_of(checked(z.$method(count)))
@@ -341,6 +399,8 @@ zoned_calendar_move!(corvid_zoned_time_add_years, add_years, "add_years");
 /// The operands must be a live native ZonedTime and TimeZone string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_with_zone(zoned: CorvidString, zone: CorvidString) -> CorvidString {
+    // SAFETY: `zoned` is a live native ZonedTime string and `zone` a live native TimeZone
+    // string, as this function's `# Safety` requires.
     let (z, zone) = unsafe { (zoned_of(&zoned), zone_of(&zone)) };
     text_of(z.with_zone(zone))
 }
@@ -352,6 +412,8 @@ pub unsafe extern "C" fn corvid_zoned_time_with_zone(zoned: CorvidString, zone: 
 /// The operand must be a live native ZonedTime string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_zoned_time_to_string(zoned: CorvidString) -> CorvidString {
+    // SAFETY: `zoned` is a live native ZonedTime string, as this function's `# Safety`
+    // requires.
     let z = unsafe { zoned_of(&zoned) };
     note_zone_rules_use("to_string", z.zone());
     text_of(z)
@@ -364,7 +426,11 @@ pub unsafe extern "C" fn corvid_zoned_time_to_string(zoned: CorvidString) -> Cor
 /// `payload` must point to a writable native Result payload slot.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_string_parse_duration(text: CorvidString, payload: *mut CorvidString) -> i64 {
+    // SAFETY: `text` is a live Corvid string for this call, as this function's `# Safety`
+    // requires; `borrow_corvid_string` only borrows it, so the caller keeps ownership.
     let text = unsafe { borrow_corvid_string(&text) };
+    // SAFETY: `payload` points to a writable native Result payload slot, as this function's
+    // `# Safety` requires; `write_parse_result` writes one owned String into it.
     unsafe { write_parse_result(Duration::parse_user_text(text).map(|d| d.to_string()), payload) }
 }
 
@@ -374,7 +440,11 @@ pub unsafe extern "C" fn corvid_string_parse_duration(text: CorvidString, payloa
 /// As for [`corvid_string_parse_duration`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_string_parse_instant(text: CorvidString, payload: *mut CorvidString) -> i64 {
+    // SAFETY: `text` is a live Corvid string for this call, as this function's `# Safety`
+    // requires; `borrow_corvid_string` only borrows it, so the caller keeps ownership.
     let text = unsafe { borrow_corvid_string(&text) };
+    // SAFETY: `payload` points to a writable native Result payload slot, as this function's
+    // `# Safety` requires; `write_parse_result` writes one owned String into it.
     unsafe { write_parse_result(Instant::parse_user_text(text).map(|i| i.to_string()), payload) }
 }
 
@@ -384,7 +454,11 @@ pub unsafe extern "C" fn corvid_string_parse_instant(text: CorvidString, payload
 /// As for [`corvid_string_parse_duration`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_string_parse_time_zone(text: CorvidString, payload: *mut CorvidString) -> i64 {
+    // SAFETY: `text` is a live Corvid string for this call, as this function's `# Safety`
+    // requires; `borrow_corvid_string` only borrows it, so the caller keeps ownership.
     let text = unsafe { borrow_corvid_string(&text) };
+    // SAFETY: `payload` points to a writable native Result payload slot, as this function's
+    // `# Safety` requires; `write_parse_result` writes one owned String into it.
     unsafe { write_parse_result(TimeZone::parse_user_text(text).map(|z| z.to_string()), payload) }
 }
 
@@ -396,11 +470,15 @@ pub unsafe extern "C" fn corvid_string_parse_time_zone(text: CorvidString, paylo
 /// As for [`corvid_string_parse_duration`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_string_parse_zoned_time(text: CorvidString, payload: *mut CorvidString) -> i64 {
+    // SAFETY: `text` is a live Corvid string for this call, as this function's `# Safety`
+    // requires; `borrow_corvid_string` only borrows it, so the caller keeps ownership.
     let text = unsafe { borrow_corvid_string(&text) };
     let parsed = ZonedTime::parse_user_text(text);
     if let Ok(zoned) = &parsed {
         note_zone_rules_use("parse_zoned_time", zoned.zone());
     }
+    // SAFETY: `payload` points to a writable native Result payload slot, as this function's
+    // `# Safety` requires; `write_parse_result` writes one owned String into it.
     unsafe { write_parse_result(parsed.map(|z| z.to_string()), payload) }
 }
 
@@ -415,8 +493,12 @@ pub unsafe extern "C" fn corvid_string_parse_local_time(
     zone: CorvidString,
     payload: *mut CorvidString,
 ) -> i64 {
+    // SAFETY: `text` is a live Corvid string, borrowed only for this call, and `zone` a live
+    // native TimeZone string, as this function's `# Safety` requires.
     let (text, zone) = unsafe { (borrow_corvid_string(&text), zone_of(&zone)) };
     note_zone_rules_use("parse_local_time", zone);
+    // SAFETY: `payload` points to a writable native Result payload slot, as this function's
+    // `# Safety` requires; `write_parse_result` writes one owned String into it.
     unsafe { write_parse_result(ZonedTime::parse_local_user_text(text, zone).map(|z| z.to_string()), payload) }
 }
 
@@ -426,6 +508,9 @@ pub unsafe extern "C" fn corvid_string_parse_local_time(
 /// # Safety
 /// Both slots must hold live native Duration strings.
 pub(crate) unsafe fn duration_slots_equal(left: u64, right: u64) -> bool {
+    // SAFETY: both slots hold live native Duration string descriptor pointers, as this
+    // function's `# Safety` requires, so `slot_string` may view them as Strings; the views have
+    // no destructor and are only borrowed for the parse.
     unsafe { duration_of(&slot_string(left)) == duration_of(&slot_string(right)) }
 }
 
@@ -434,6 +519,9 @@ pub(crate) unsafe fn duration_slots_equal(left: u64, right: u64) -> bool {
 /// # Safety
 /// Both slots must hold live native Instant strings.
 pub(crate) unsafe fn instant_slots_equal(left: u64, right: u64) -> bool {
+    // SAFETY: both slots hold live native Instant string descriptor pointers, as this
+    // function's `# Safety` requires, so `slot_string` may view them as Strings; the views have
+    // no destructor and are only borrowed for the parse.
     unsafe { instant_of(&slot_string(left)) == instant_of(&slot_string(right)) }
 }
 
@@ -442,6 +530,9 @@ pub(crate) unsafe fn instant_slots_equal(left: u64, right: u64) -> bool {
 /// # Safety
 /// Both slots must hold live native TimeZone strings.
 pub(crate) unsafe fn time_zone_slots_equal(left: u64, right: u64) -> bool {
+    // SAFETY: both slots hold live native TimeZone string descriptor pointers, as this
+    // function's `# Safety` requires, so `slot_string` may view them as Strings; the views have
+    // no destructor and are only borrowed for the parse.
     unsafe { zone_of(&slot_string(left)) == zone_of(&slot_string(right)) }
 }
 
@@ -450,6 +541,9 @@ pub(crate) unsafe fn time_zone_slots_equal(left: u64, right: u64) -> bool {
 /// # Safety
 /// Both slots must hold live native ZonedTime strings.
 pub(crate) unsafe fn zoned_time_slots_equal(left: u64, right: u64) -> bool {
+    // SAFETY: both slots hold live native ZonedTime string descriptor pointers, as this
+    // function's `# Safety` requires, so `slot_string` may view them as Strings; the views have
+    // no destructor and are only borrowed for the parse.
     unsafe { zoned_of(&slot_string(left)) == zoned_of(&slot_string(right)) }
 }
 
@@ -461,11 +555,21 @@ pub(crate) unsafe fn zoned_time_slots_equal(left: u64, right: u64) -> bool {
 /// The slot must hold a live native string of that kind.
 pub(crate) unsafe fn time_slot_hash(kind: TimeSlot, slot: u64, mut state: &mut dyn std::hash::Hasher) {
     use std::hash::Hash;
+    // SAFETY: `slot` holds a live native String descriptor pointer, as this function's
+    // `# Safety` requires; the view has no destructor, so the slot keeps its reference.
     let text = unsafe { slot_string(slot) };
     match kind {
+        // SAFETY: `kind` names what `slot` holds, as this function's `# Safety` requires, so
+        // `text` is a live native Duration string.
         TimeSlot::Duration => unsafe { duration_of(&text) }.hash(&mut state),
+        // SAFETY: `kind` names what `slot` holds, as this function's `# Safety` requires, so
+        // `text` is a live native Instant string.
         TimeSlot::Instant => unsafe { instant_of(&text) }.hash(&mut state),
+        // SAFETY: `kind` names what `slot` holds, as this function's `# Safety` requires, so
+        // `text` is a live native TimeZone string.
         TimeSlot::TimeZone => unsafe { zone_of(&text) }.hash(&mut state),
+        // SAFETY: `kind` names what `slot` holds, as this function's `# Safety` requires, so
+        // `text` is a live native ZonedTime string.
         TimeSlot::ZonedTime => unsafe { zoned_of(&text) }.hash(&mut state),
     }
 }

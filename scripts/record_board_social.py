@@ -520,7 +520,7 @@ def places(said: str, source: str) -> tuple[list[list[str]], set[str]]:
             raise RuntimeError(f"`corvid check` named a place this cut cannot read:\n{place}")
         declaration = [line for number, line in declared if number <= int(at.group(1))][-1]
         kinds.add("the page" if "-> View" in declaration else declaration.split(" ", 1)[0])
-        kept = [line.rstrip() for line in place.splitlines() if "Help:" not in line and line.strip(" │─╯") and "error(s) found" not in line]
+        kept = [line.rstrip() for line in place.splitlines() if "Help:" not in line and line.strip(" │─╯") and not line.endswith((" error found.", " errors found."))]
         found.append(kept)
     return found, kinds
 

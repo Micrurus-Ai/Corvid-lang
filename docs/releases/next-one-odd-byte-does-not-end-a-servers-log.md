@@ -2,4 +2,4 @@
 
 ## Fixed
 
-- **A built server goes on after a library or a program used from Python writes a line that is not UTF-8.** Until the server was started again, a Python function that wrote to `sys.stderr` failed its request with `500`, and nothing Python wrote there reached the log.
+- **A built server goes on after a library or a program used from Python writes a line that is not UTF-8.** A program that Python starts can write such a line; on Windows an accented letter from it is enough. From then on nothing Python wrote reached the log until the server was started again, and on Linux a request whose Python wrote there was answered `500`. What a Python function prints or logs itself never caused it.

@@ -31,6 +31,19 @@ class CorvidHTTPError(Exception):
         super().__init__(": ".join([f"HTTP {status}", *why]))
 
     @property
+    def code(self) -> Optional[str]:
+        """The server's own name for the refusal, such as not_granted, or
+        None when it gave none. Two names answer a call sent again with the
+        same Idempotency-Key, both with status 409. With retry_in_progress
+        the first call still runs: wait, then send it again with the same
+        key. With call_stopped_part_way the first call stopped before it
+        answered and may have done part of its work: tell the person so,
+        look at what it did (body["run"] names its run when the server
+        knows it), and only then send it again, with a new key."""
+        said = self.body.get("error") if isinstance(self.body, dict) else None
+        return said if isinstance(said, str) and said else None
+
+    @property
     def refused(self) -> list[CorvidRefused]:
         """Each value the server refused, with the sentence to show beside
         its field, whether the request was refused before the action ran or

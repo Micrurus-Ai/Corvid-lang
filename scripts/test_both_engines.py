@@ -41,7 +41,7 @@ class Comparing(unittest.TestCase):
                          both_engines.difference(interpreter, run(status=1, stdout="", stderr="corvid: split requires a separator\n"))[0])
 
     def test_a_stop_is_read_without_the_engines_own_prefix(self):
-        self.assertEqual("import `./std/db` could not be found", both_engines.last_words("[E0330] error: import `./std/db` could not be found\n   ╭─[src/main.cor:1:1]\n2 error(s) found.\n"))
+        self.assertEqual("import `./std/db` could not be found", both_engines.last_words("[E0330] error: import `./std/db` could not be found\n   ╭─[src/main.cor:1:1]\n2 errors found.\n"))
         self.assertEqual("database `shop`: no file", both_engines.last_words("corvid: database `shop`: no file\n"))
         self.assertEqual("division by zero", both_engines.last_words("↻ building\ncorvid: runtime error: division by zero\n"))
 

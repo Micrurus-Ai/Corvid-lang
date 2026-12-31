@@ -8,10 +8,15 @@ unlabelled pull request and on nothing else, and every workflow that
 carries a required check runs in a merge queue when main has one.
 """
 
+import re
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_shard  # noqa: E402
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
@@ -96,8 +101,30 @@ class LongChecksRunBeforeMain(unittest.TestCase):
             self.assertIn(trigger, rebuild)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class EveryTestFileHasOneShard(unittest.TestCase):
+    """The matrix in ci.yml names the shards, and workspace-test-shard.sh
+    says what each runs. A shard one of them does not know would leave
+    tests unrun, or fail every pull request."""
+
+    ROOT = WORKFLOWS.parents[1]
+
+    def script(self):
+        return (self.ROOT / ".github/scripts/workspace-test-shard.sh").read_text(encoding="utf-8")
+
+    def test_the_matrix_and_the_script_name_the_same_shards(self):
+        matrix = load("ci.yml")["jobs"]["workspace-test-shards"]["strategy"]["matrix"]["shard"]
+        parts = int(re.search(r"^cli_parts=(\d+)$", self.script(), re.M).group(1))
+        self.assertEqual([shard for shard in matrix if shard.startswith("cli-")], [f"cli-{part + 1}" for part in range(parts)])
+        for shard in matrix:
+            case = "cli-[1-9]" if shard.startswith("cli-") else shard
+            self.assertIn(f"\n  {case})\n", self.script(), f"the script has no case for {shard}")
+
+    def test_each_command_line_test_file_is_in_one_shard(self):
+        parts = int(re.search(r"^cli_parts=(\d+)$", self.script(), re.M).group(1))
+        files = sorted(path.stem for path in (self.ROOT / "crates/corvid-cli/tests").glob("*.rs"))
+        dealt = test_shard.shards([(name, index % 2 == 0) for index, name in enumerate(files)], parts)
+        self.assertEqual(sorted(name for shard in dealt for name in shard), files)
+        self.assertLessEqual(max(map(len, dealt)) - min(map(len, dealt)), 1)
 
 
 class ASkippedJobSaysWhy(unittest.TestCase):
@@ -125,3 +152,7 @@ class ASkippedJobSaysWhy(unittest.TestCase):
         twin = jobs["platform-parity-for-documentation"]["steps"][0]
         self.assertEqual(twin["env"]["DRAFT"], "${{ needs.changes.outputs.draft }}")
         self.assertIn("is a draft", twin["run"])
+
+
+if __name__ == "__main__":
+    unittest.main()

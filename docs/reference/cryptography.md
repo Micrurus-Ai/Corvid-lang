@@ -253,10 +253,13 @@ Each of these is a compile error that names the place and says what to write ins
 | A table column holding a secret, in a database without a data key | A secret is stored only sealed. To use the value again, give the database `encryption: key(secret("NAME"))` and declare the column `Secret`: it is sealed with XChaCha20-Poly1305 to its table, column and row, and cannot be filtered, ordered, made unique or sent through a `live` ([encryption at rest](../proposals/encryption-at-rest.md)). To only check a value later, store `hash_password(value, owasp_2023())` in a `String` column and check it with `value.verify_password(hash)`. Never store the text |
 | A prompt parameter or result holding a secret, including a function a model can call | No secret may reach a model, and a model cannot produce one |
 | A connector operation's parameter or result holding a secret | A connector's credential is declared once, as its `auth`, and never travels in its operations |
+| A tool of your own, or a function imported from Python, whose every answer holds a secret: `-> Secret`, `-> Credentials` | Its answer arrives as JSON, which has no secret, so every call would fail (E0120). Only `secret` and `random_token` answer with one |
 | `ask(question, Secret)`, `choose(secrets)` | A person's answer is recorded, and `choose` shows its options |
 | `agent main` taking or returning a secret | `main` is run from the command line, which prints its result and passes arguments as text |
 
 A record holding a secret counts wherever the secret would: `Credentials` with a `password: Secret` field is refused as a route body, a prompt parameter or a table column, and the message names the field. A literal is never a secret: `sign_webhook("whsec_...", body)` is a type error, so a key cannot be written into source by mistake.
+
+A tool whose answer can hold a secret and does not have to, such as `-> Option<Secret>` or `-> List<Credentials>`, is a warning (W0218). An answer without a secret works. An answer with one fails the call. It stops compiling in a release on or after 2027-06-30.
 
 `corvid run` also refuses to run a file whose only agent returns a secret, because it would print the result.
 
@@ -270,7 +273,9 @@ A tool call whose declared parameters hold a `Secret` is built twice. The *recor
 
 `secret(name)` and `random_token(bytes)` record their result as `<redacted>` too, with no characters kept.
 
-**A tool that echoes a secret back.** If a tool's result or error message contains the text of a secret it was given, the record is scrubbed and the program's value is not. The program receives the tool's real result or error, unchanged. Only the records of the call are scrubbed: the `ToolResult` trace event and the step debugger's view of the result have every occurrence of the text replaced by `<redacted>`. A scrubbed `ToolResult` is marked inside its payload, as the tool-error record already is, so the trace schema does not change:
+**A tool declared to return a secret.** No other tool can: JSON cannot make a `Secret`, so a call to a program's own tool, or to an imported Python function, fails when its answer holds one. The record holds the failure, which says what was expected and quotes nothing the tool sent. An answer that fits without a secret, such as `None` for `Option<Secret>`, works; the record holds the fields the declared type names and leaves out any other.
+
+**A tool that echoes a secret back.** If a tool's result or error message contains the text of a secret it was given, the record is scrubbed. The program receives the tool's real result, unchanged, and its error with the text replaced. The records of the call are scrubbed too: the `ToolResult` trace event and the step debugger's view of the result have every occurrence of the text replaced by `<redacted>`. A scrubbed `ToolResult` is marked inside its payload, as the tool-error record already is, so the trace schema does not change:
 
 ```text
 {"kind":"tool_result","tool":"echo_key","result":{"__corvid_secret_scrubbed__":"key=<redacted>"}}

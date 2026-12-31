@@ -41,15 +41,13 @@ impl InterpError {
         self.kind.is_outage()
     }
 
-    /// This failure as its run's record says it: where in the source it
-    /// arose, then what happened. A request that ran out of time arose
-    /// nowhere in the source, so its record is the sentence its caller was
-    /// answered with.
+    /// This failure as its run's record says it: what happened, the words
+    /// the run stopped with. Not where in the source it arose: those byte
+    /// offsets move with every edit, and a built program, which says the
+    /// same words, does not carry them. The place is still printed when
+    /// the run stops.
     pub fn as_recorded(&self) -> String {
-        match self.kind {
-            InterpErrorKind::RequestTimeLimit { .. } => self.kind.to_string(),
-            _ => self.to_string(),
-        }
+        self.kind.to_string()
     }
 
     /// The call this failure came out of: the one the interpreter saw

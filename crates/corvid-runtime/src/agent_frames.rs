@@ -96,6 +96,15 @@ pub(crate) fn native_leave(tracer: &Tracer, ok: bool) {
     }
 }
 
+/// The program stops with every compiled agent still open: end each, the
+/// innermost first, as not `ok`, as the interpreter ends each agent a
+/// failure unwinds out of.
+pub(crate) fn native_leave_all(tracer: &Tracer) {
+    while NATIVE.with(|stack| !stack.borrow().is_empty()) {
+        native_leave(tracer, false);
+    }
+}
+
 /// Run an agent's `body` as a frame. With tracing off this only awaits
 /// `body`.
 pub async fn within_agent<F, T, E>(tracer: &Tracer, agent: &str, body: F) -> Result<T, E>

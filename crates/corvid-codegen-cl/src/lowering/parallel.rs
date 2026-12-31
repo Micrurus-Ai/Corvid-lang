@@ -26,11 +26,36 @@
 use super::*;
 use corvid_ir::{IrFile, IrParallelArm};
 
-/// Each `parallel:` block's plan, as the runtime reads it: each arm's
-/// name, worst-case cost and reversibility, from the one profile walk the
-/// interpreter uses too. Keyed by the agent the block's first arm calls,
-/// which lifting makes unique to that block.
-pub(super) fn group_plans(ir: &IrFile) -> HashMap<DefId, String> {
+/// What a group's plan is made from, and so what finds it again when the
+/// group is lowered: its form, and each arm's name with the agent it
+/// calls. An arm's worst case is its callee's, since lifting leaves only
+/// plain locals as arguments, so two groups with one key have one plan.
+///
+/// The agent alone is not enough: lifting makes a new agent only for an arm
+/// that is not already one call with plain locals, so a block and a
+/// `parallel for` that both call `drain(s)` would share it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum GroupKey {
+    /// A `parallel:` block: each arm's name and callee, in order.
+    Block(Vec<(String, DefId)>),
+    /// A `parallel for`: the item's name and the body's callee.
+    FanOut(String, DefId),
+}
+
+/// A `parallel:` block's key, once lifting has made each arm one call.
+fn block_key(arms: &[IrParallelArm]) -> Option<GroupKey> {
+    arms.iter().map(|arm| Some((arm.name.clone(), arm_callee(arm)?))).collect::<Option<_>>().map(GroupKey::Block)
+}
+
+/// A `parallel for`'s key, once lifting has made its body one call.
+fn fan_out_key(var_name: &str, body: &IrExpr) -> Option<GroupKey> {
+    Some(GroupKey::FanOut(var_name.to_string(), crate::outage_lift::lifted_call(body)?))
+}
+
+/// Each group's plan, as the runtime reads it: each arm's name, worst-case
+/// cost and reversibility, from the one profile walk the interpreter uses
+/// too.
+pub(super) fn group_plans(ir: &IrFile) -> HashMap<GroupKey, String> {
     let mut plans = HashMap::new();
     for agent in &ir.agents {
         collect_plans(ir, &agent.body, &mut plans);
@@ -39,11 +64,11 @@ pub(super) fn group_plans(ir: &IrFile) -> HashMap<DefId, String> {
     plans
 }
 
-fn collect_plans(ir: &IrFile, block: &corvid_ir::IrBlock, plans: &mut HashMap<DefId, String>) {
+fn collect_plans(ir: &IrFile, block: &corvid_ir::IrBlock, plans: &mut HashMap<GroupKey, String>) {
     for stmt in &block.stmts {
         match stmt {
             IrStmt::Parallel { arms, .. } => {
-                let Some(key) = arms.first().and_then(|arm| arm_callee(arm)) else { continue };
+                let Some(key) = block_key(arms) else { continue };
                 let calls: Vec<&IrExpr> = arms.iter().map(|arm| &arm.call).collect();
                 let (_, profiles) = corvid_ir::parallel_profile::block_effect_profile(ir, &calls);
                 let arms: Vec<serde_json::Value> = arms
@@ -72,10 +97,10 @@ fn collect_plans(ir: &IrFile, block: &corvid_ir::IrBlock, plans: &mut HashMap<De
 /// Each `parallel for`'s plan: the item's name and the body's worst case
 /// for one item, whose exact cost the runtime multiplies by the number of
 /// items before any starts, as the interpreter does.
-fn collect_fan_out_plans(ir: &IrFile, plans: &mut HashMap<DefId, String>) {
+fn collect_fan_out_plans(ir: &IrFile, plans: &mut HashMap<GroupKey, String>) {
     corvid_ir::for_each_expr(ir, &mut |_, expr| {
         let IrExprKind::ParallelFor { var_name, body, .. } = &expr.kind else { return };
-        let Some(key) = crate::outage_lift::lifted_call(body) else { return };
+        let Some(key) = fan_out_key(var_name, body) else { return };
         let profile = corvid_ir::parallel_profile::arm_effect_profile(ir, body);
         let arm = serde_json::json!({
             "name": var_name,
@@ -207,9 +232,8 @@ pub(super) fn lower_parallel(
             })
         })
         .collect::<Result<_, _>>()?;
-    let plan_text = runtime
-        .parallel_plans
-        .get(&callees[0])
+    let plan_text = block_key(arms)
+        .and_then(|key| runtime.parallel_plans.get(&key))
         .ok_or_else(|| CodegenError::cranelift("a `parallel:` block has no plan", span))?
         .clone();
 
@@ -320,9 +344,8 @@ pub(super) fn lower_fan_out(
     let IrExprKind::Local { local_id: items_local, name: items_name } = &iterable.kind else {
         return Err(CodegenError::cranelift("a `parallel for`'s items were not bound to a name", span));
     };
-    let plan_text = runtime
-        .parallel_plans
-        .get(&callee)
+    let plan_text = fan_out_key(var_name, body)
+        .and_then(|key| runtime.parallel_plans.get(&key))
         .ok_or_else(|| CodegenError::cranelift("a `parallel for` has no plan", span))?
         .clone();
     let Type::List(element) = &expr.ty else {

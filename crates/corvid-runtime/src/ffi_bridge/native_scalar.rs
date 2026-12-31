@@ -1,4 +1,4 @@
-//! What every text-held native scalar shares (B06): reading a slot
+//! What every text-held native scalar shares: reading a slot
 //! back as its value, and stopping the program on a runtime error.
 //!
 //! Native code holds `Decimal`, `Duration`, `Instant`, `TimeZone`,

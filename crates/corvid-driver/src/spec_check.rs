@@ -159,8 +159,8 @@ fn compare(expectation: &Expectation, result: &CompileResult) -> VerdictKind {
             } else {
                 VerdictKind::Fail {
                     reason: format!(
-                        "spec expected `compile`, but compiler reported {} error(s): {}",
-                        result.diagnostics.len(),
+                        "spec expected `compile`, but compiler reported {}: {}",
+                        corvid_ast::counted(result.diagnostics.len(), "error"),
                         short_diag_list(&error_messages),
                     ),
                 }

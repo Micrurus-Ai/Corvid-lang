@@ -140,3 +140,21 @@ fn an_imported_record_with_a_secret_cannot_be_an_actions_or_a_routes_input() {
         assert!(errors.iter().all(|e| e.message.contains("`Card.holder.pin`") || e.message.contains("`Card.number`")), "{card}: {errors:?}");
     }
 }
+
+/// A tool cannot answer with one either: no JSON makes the secret, in this
+/// file or two files away.
+#[test]
+fn a_tool_cannot_answer_with_an_imported_record_that_holds_a_secret() {
+    for (imports, card) in [
+        ("import \"./club\" use Card", "Card"),
+        ("import \"./club\" use Card as Token", "Token"),
+        ("import \"./club\" as club", "club.Card"),
+    ] {
+        let main = format!("{imports}\n\ntool fetch() -> {card}\n\nagent main() -> Int:\n    return 1\n");
+        let errors = try_compile(&main).err().unwrap_or_else(|| panic!("{card}: the program must not compile"));
+        let codes: Vec<&str> = errors.iter().map(|e| e.code).collect();
+        assert_eq!(codes, ["E0120"], "{card}: {errors:?}");
+        let some_answer = format!("{imports}\n\ntool fetch() -> Option<{card}>\n\nagent main() -> Int:\n    return 1\n");
+        assert!(try_compile(&some_answer).is_ok(), "{card}: `None` works, so it is only warned about");
+    }
+}

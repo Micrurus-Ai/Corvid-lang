@@ -11,6 +11,8 @@
 //! program with the interpreter's sentence, or is held inside a library
 //! call, as any runtime error is.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::outage::held_or_trap;
 use super::strings::string_from_rust;
 use super::typed_json::{cached_plan, native_string_map_in_order};
@@ -29,11 +31,20 @@ fn drawn(result: Result<String, String>) -> CorvidString {
 }
 
 /// A value's public JSON, as the compiler's encoder wrote it.
+///
+/// # Safety
+/// `text` must be a live Corvid string.
 unsafe fn json(text: &CorvidString) -> J {
+    // SAFETY: `text` is a live Corvid string, as this function requires.
     serde_json::from_str(unsafe { text.as_str() }).expect("the compiler's encoder writes JSON")
 }
 
+/// `text`'s characters, borrowed for as long as `text` is.
+///
+/// # Safety
+/// `text` must be a live Corvid string.
 unsafe fn text(text: &CorvidString) -> &str {
+    // SAFETY: `text` is a live Corvid string, as this function requires.
     unsafe { text.as_str() }
 }
 
@@ -60,7 +71,11 @@ fn form_number(number: i64) -> Option<u32> {
 /// valid for the program's lifetime.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_form_route(target: CorvidString, label: CorvidString, value: CorvidString, plan: *const u8, plan_len: i64, number: i64) -> CorvidString {
+    // SAFETY: the caller passes the compiler's plan, valid for the
+    // program's lifetime, as this function's `# Safety` requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
+    // SAFETY: each string is a live Corvid string, as this function's
+    // `# Safety` requires.
     let (target, label, value) = unsafe { (text(&target), text(&label), json(&value)) };
     drawn(record(&plan).and_then(|record| browser_forms::route_form(target, record, &value, label, form_number(number), &plan.types_by_id())))
 }
@@ -71,7 +86,11 @@ pub unsafe extern "C" fn corvid_form_route(target: CorvidString, label: CorvidSt
 /// As for [`corvid_form_route`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_form_action(path: CorvidString, label: CorvidString, value: CorvidString, plan: *const u8, plan_len: i64, number: i64) -> CorvidString {
+    // SAFETY: the caller passes the compiler's plan, valid for the
+    // program's lifetime, as this function's `# Safety` requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
+    // SAFETY: each string is a live Corvid string, as this function's
+    // `# Safety` requires.
     let (path, label, value) = unsafe { (text(&path), text(&label), json(&value)) };
     drawn(record(&plan).and_then(|record| browser_forms::action_form(path, record, &value, label, form_number(number), &plan.types_by_id())))
 }
@@ -83,7 +102,11 @@ pub unsafe extern "C" fn corvid_form_action(path: CorvidString, label: CorvidStr
 /// As for [`corvid_form_route`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_form_blank(target: CorvidString, label: CorvidString, for_action: i64, plan: *const u8, plan_len: i64, number: i64) -> CorvidString {
+    // SAFETY: the caller passes the compiler's plan, valid for the
+    // program's lifetime, as this function's `# Safety` requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
+    // SAFETY: each string is a live Corvid string, as this function's
+    // `# Safety` requires.
     let (target, label) = unsafe { (text(&target), text(&label)) };
     drawn(record(&plan).and_then(|record| browser_forms::blank_form(target, record, label, for_action != 0, form_number(number), &plan.types_by_id())))
 }
@@ -102,7 +125,11 @@ pub unsafe extern "C" fn corvid_form_button(
     plan: *const u8,
     plan_len: i64,
 ) -> CorvidString {
+    // SAFETY: the caller passes the compiler's plan, valid for the
+    // program's lifetime, as this function's `# Safety` requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
+    // SAFETY: each string is a live Corvid string, as this function's
+    // `# Safety` requires.
     let (path, label, field, value) = unsafe { (text(&path), text(&label), text(&field), json(&value)) };
     drawn(browser_forms::action_button(path, &plan.root, &value, label, field, &plan.types_by_id()))
 }
@@ -125,9 +152,16 @@ pub unsafe extern "C" fn corvid_route_address(
     count: i64,
 ) -> CorvidString {
     let count = usize::try_from(count).expect("the compiler passes a count of values");
+    // SAFETY: `plans` and `plan_lens` each hold `count` entries, `i` is
+    // below `count`, and each entry is a plan as `cached_plan` takes, as
+    // this function's `# Safety` requires.
     let plans: Vec<_> = (0..count).map(|i| unsafe { cached_plan(*plans.add(i), *plan_lens.add(i)) }).collect();
+    // SAFETY: `values` holds `count` live Corvid strings and `i` is below
+    // `count`, as this function's `# Safety` requires.
     let given: Vec<(Type, J)> = (0..count).map(|i| (plans[i].root.clone(), unsafe { json(&*values.add(i)) })).collect();
     let types = plans.iter().flat_map(|plan| plan.types.iter()).map(|ty| (ty.id, ty)).collect();
+    // SAFETY: `target` is a live Corvid string, as this function's
+    // `# Safety` requires.
     drawn(browser_forms::route_address(unsafe { text(&target) }, &given, &types))
 }
 
@@ -147,7 +181,11 @@ pub unsafe extern "C" fn corvid_browser_fields(
     map_plan_len: i64,
     map_typeinfos: *const *const std::ffi::c_void,
 ) -> i64 {
+    // SAFETY: the caller passes the compiler's plan, valid for the
+    // program's lifetime, as this function's `# Safety` requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
+    // SAFETY: each string is a live Corvid string, as this function's
+    // `# Safety` requires.
     let value = unsafe { json(&value) };
     let fields = record(&plan)
         .map_err(|_| browser_forms::INVALID_BROWSER_STATE.to_string())
@@ -155,6 +193,9 @@ pub unsafe extern "C" fn corvid_browser_fields(
     match fields {
         Ok(fields) => {
             let entries: Vec<(String, J)> = fields.into_iter().map(|(path, row)| (path, J::from(row))).collect();
+            // SAFETY: `map_plan`, `map_plan_len` and `map_typeinfos` are as
+            // `corvid_json_decode_typed` takes them, as this function's
+            // `# Safety` requires.
             unsafe { native_string_map_in_order(&entries, map_plan, map_plan_len, map_typeinfos) }
         }
         Err(sentence) => held_or_trap(&sentence),

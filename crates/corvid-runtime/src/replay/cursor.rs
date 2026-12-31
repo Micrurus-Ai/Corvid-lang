@@ -43,6 +43,12 @@ impl TraceCursor {
         self.next
     }
 
+    /// Whether the prompt's cache answered the call the cursor has just
+    /// passed: its hit is recorded between the call and its result.
+    pub(crate) fn answered_from_cache(&self, events: &[TraceEvent]) -> bool {
+        events[self.next.min(events.len())..].iter().take_while(|event| is_dispatch_metadata(event)).any(|event| matches!(event, TraceEvent::PromptCache { hit: true, .. }))
+    }
+
     pub(crate) fn next_event(&mut self, events: &[TraceEvent]) -> TraceEvent {
         self.skip_dispatch_metadata(events);
         let event = events

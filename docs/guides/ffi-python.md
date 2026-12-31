@@ -64,6 +64,8 @@ The server is named for the source file: `corvid build src/shop.cor --target=ser
 
 The binary records each file's SHA-256. A file changed after the build is refused when the program starts: "`python/forecast.py` changed after this program was built; build it again". The build then prints what the machine that runs it needs: the Python declared, the plugin, each installed module the program imports, and each of its files with its checksum.
 
+A built program that only calculates, and calls none of the Python it imports, warns when something is missing and then runs. A release on or after 2027-06-30 will refuse to start it, as `corvid run` on the interpreter does today. Install what the warning names, or take the import out.
+
 A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses.
 
 **A built server starts Python once and keeps it**, as `corvid serve` does. A server whose program imports Python starts one Python when it starts, and every request sends its Python calls there. So:

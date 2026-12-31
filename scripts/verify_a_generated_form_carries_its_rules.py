@@ -12,7 +12,9 @@ this checks in a browser that:
   cut short; twenty emoji fit a field of twenty characters, where a
   `maxlength` of twenty would have cut them to ten; a box of several lines
   is held to its length too, a line end counting as the two characters a
-  form sends for it (readiness item 873);
+  browser sends for it (readiness item 873), and as the one character the
+  page script sends, in a form that script sends itself: one in a region,
+  and one on a page with a live connection;
 - a refused field is marked: on the form the server draws again, and when
   the page shows the refusal without loading again, the field has
   `aria-invalid`, is described by the sentence shown under it, which the
@@ -65,9 +67,13 @@ ACTION_FORM = 'form[data-corvid-action="order"]'
 
 # A page's live connection, stood in for: it sends a form's fields to the
 # action as the form itself would, and hands back the server's answer.
+# `connectionOpen` opens and closes it.
 LIVE_STAND_IN = """
+window.connectionOpen = true;
 window[Symbol.for("corvid.live.v1.page")] = {
+    takesActions() { return window.connectionOpen; },
     callIfOpen(action, input) {
+        if (!window.connectionOpen) return undefined;
         return fetch("/actions/" + encodeURIComponent(action), {
             method: "POST",
             headers: {"Content-Type": "application/x-www-form-urlencoded"},
@@ -241,6 +247,21 @@ def check_a_refused_form_drawn_again(page, url, server):
     assert sent.value.status == 200, f"{server}: the corrected form is accepted, got {sent.value.status}"
 
 
+def holds_a_line_end_as_the_script_sends_it(page, send, what):
+    """A form the page script sends: 199 letters and a line end are 200 characters, checked and sent."""
+    story = page.locator(f'{ACTION_FORM} [name="story"]')
+    submit = page.locator(f'{ACTION_FORM} button[type="submit"]')
+    story.fill("x" * 199 + "\n")
+    assert message(story) == "", f"{what}: the browser refuses what the server accepts: {message(story)!r}"
+    assert send() == 200, f"{what}: the server refuses 200 characters"
+    story.fill("x" * 200 + "\n")
+    assert message(story) != "", f"{what}: 201 characters are let through"
+    address = page.url
+    submit.click()
+    assert page.url == address, f"{what}: 201 characters were sent"
+    story.fill("")
+
+
 def check_a_refusal_shown_without_a_reload(browser, url, server):
     """893, without a reload: the page script marks the fields the server's answer refuses."""
     page = browser.new_page()
@@ -301,6 +322,37 @@ def check_a_refusal_shown_without_a_reload(browser, url, server):
     expect(status).to_have_text("Action completed.")
     is_not_marked(name, f"{server}: the name, accepted")
     assert page.locator(f"{ACTION_FORM} p.corvid-refused").count() == 0, f"{server}: a sentence is left on an accepted form"
+    page.locator(ACTION_FORM).evaluate("form => { form.noValidate = false; }")
+    # The name was corrected with no event, so the page still holds "A" against it: fill it in as a person does.
+    fill_good(page, ACTION_FORM)
+    holds_a_line_end_as_the_script_sends_it(page, send, f"{server}: on a live page")
+
+    # The connection opens and closes while a form is filled in. Who sends
+    # it is asked as it is sent: closed, the browser does, with two
+    # characters for a line end.
+    def connection(is_open):
+        page.evaluate("open => { window.connectionOpen = open; }", is_open)
+
+    story = page.locator(f'{ACTION_FORM} [name="story"]')
+    connection(False)
+    story.fill("x" * 199 + "\n")
+    assert message(story) != "", f"{server}: 201 characters, as the browser sends them, are let through"
+    connection(True)
+    assert send() == 200, f"{server}: a form refused while the connection was closed is not sent once it is open"
+    page.wait_for_function("status => document.querySelector(status).textContent === 'Action completed.'", arg=f"{ACTION_FORM} [data-live-action-status]")
+    story.fill("x" * 198 + "\n\n")
+    assert message(story) == "", f"{server}: 200 characters are refused with the connection open"
+    connection(False)
+    submit.click()
+    assert message(story) != "" and page.url == url + "/form", f"{server}: 202 characters were sent once the connection closed"
+    # A least length: a letter and a line end are three characters then.
+    story.evaluate("box => box.setAttribute('data-corvid-pattern', '[\\\\s\\\\S]{3,5}')")
+    connection(True)
+    story.fill("x\n")
+    assert message(story) != "", f"{server}: two characters are let through where three are the least"
+    connection(False)
+    # The browser's own send of an accepted action is answered with the way back to the page.
+    assert send() == 303, f"{server}: three characters, as the browser sends them, are not accepted"
     page.close()
 
 
@@ -328,6 +380,13 @@ def check_a_refusal_shown_in_a_region(page, url, server):
         submit.click()
     assert answered.value.status == 200, f"{server}: the corrected form is accepted in a region, got {answered.value.status}"
     expect(page.locator("[data-corvid-form-result]")).to_contain_text("ordered for Ada")
+
+    def send():
+        with page.expect_response(lambda response: response.url == url + "/actions/order") as answered:
+            submit.click()
+        return answered.value.status
+
+    holds_a_line_end_as_the_script_sends_it(page, send, f"{server}: in a region")
     expect(status).to_have_text("")
     assert page.locator("p.corvid-refused").count() == 0, f"{server}: a sentence is left in the region"
 

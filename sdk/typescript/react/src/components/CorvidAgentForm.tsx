@@ -26,6 +26,17 @@ export interface FieldSpec {
   /** `"any"` lets a number box take a fraction. */
   step?: number | "any";
   placeholder?: string;
+  /** The least and the most a number box takes. */
+  min?: number;
+  max?: number;
+  /** What the whole text must match, as HTML's `pattern`. Empty text is `required`'s to refuse. */
+  pattern?: string;
+  /** The keyboard a phone shows. */
+  inputMode?: "decimal" | "numeric" | "text";
+  /** What is said for a value outside `min`, `max` or `pattern`, in place of the browser's own words. */
+  refused?: string;
+  /** What is said for text that is no number, or no whole one, in a number box. */
+  unreadable?: string;
 }
 
 export interface CorvidAgentFormProps<T> {
@@ -56,6 +67,17 @@ function isJson(text: string): boolean {
   }
 }
 
+/**
+ * Says the field's own sentence for what the browser refuses in its box. The
+ * browser asks as the form is sent; the sentence is taken away as the box is
+ * edited, since a box that holds one is refused whatever is in it.
+ */
+function sayWhy(box: HTMLInputElement, { refused, unreadable }: FieldSpec): void {
+  const { badInput, stepMismatch, rangeUnderflow, rangeOverflow, patternMismatch } = box.validity;
+  if (badInput || stepMismatch) box.setCustomValidity(unreadable ?? "");
+  else if (rangeUnderflow || rangeOverflow || patternMismatch) box.setCustomValidity(refused ?? "");
+}
+
 /** The control of one field, which its label holds. */
 function Control({ field, value, set, unreadable, sentence }: {
   field: FieldSpec;
@@ -65,7 +87,7 @@ function Control({ field, value, set, unreadable, sentence }: {
   /** The id of the sentence that says what is wrong with it. */
   sentence: string;
 }): ReactNode {
-  const { name, options, type = "text", required, step, placeholder } = field;
+  const { name, options, type = "text", required, step, placeholder, min, max, pattern, inputMode } = field;
   if (options) {
     return (
       <select name={name} required={required} value={value} onChange={(e) => set(e.target.value)}>
@@ -86,6 +108,9 @@ function Control({ field, value, set, unreadable, sentence }: {
   }
   return (
     <input name={name} type={type} required={required} step={step} placeholder={placeholder} value={value}
+      min={min} max={max} pattern={pattern} inputMode={inputMode}
+      onInvalid={(e) => sayWhy(e.currentTarget, field)}
+      onInput={(e) => e.currentTarget.setCustomValidity("")}
       onChange={(e) => set(e.target.value)} />
   );
 }

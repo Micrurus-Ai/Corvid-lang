@@ -691,7 +691,7 @@ pub(super) unsafe fn write_answer(
                     ("tool", error.message())
                 };
                 let unusable = format!("unusable reply: {}", corvid_public_json::unusable_answer(kind, &name, &problem));
-                crate::ffi_bridge::outage::fail(
+                crate::ffi_bridge::outage::fail_shown(
                     crate::ffi_bridge::outage::shown_at(format!("corvid: {unusable}"), &name, place),
                     Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );

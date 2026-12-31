@@ -506,7 +506,7 @@ impl ReplaySource {
                                     ..
                                 } if *expected_ok == ok
                                     && expected_result.as_ref() == result
-                                    && expected_error.as_deref() == error
+                                    && same_error(expected_error.as_deref(), error)
                             )
                         },
                         "run_completed",
@@ -529,7 +529,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_run_completion_divergence(RunCompletionDivergence {
                                 step,
@@ -567,7 +567,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_mutation_run_completion_divergence(
                                 RunCompletionDivergence {
@@ -971,6 +971,7 @@ impl ReplaySource {
         let rendered = self.redaction.recorded_text(rendered);
         let rendered: &str = &rendered;
         let mut replayed_chunk_boundaries: Option<Vec<u64>> = None;
+        let mut from_cache = false;
         // A streamed prompt's result is recorded when its stream ends,
         // after the events of the loop that read it, so it is read from
         // wherever it lies ahead; any other call's result comes next.
@@ -1019,6 +1020,7 @@ impl ReplaySource {
                             ),
                         )
                         .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema, live_req.output_type))?;
+                    from_cache = cursor.answered_from_cache(&self.events);
                     let result_step = display_step(cursor.next_event_step(&self.events));
                     let recorded_result = match next_result(&mut cursor) {
                         TraceEvent::LlmResult {
@@ -1117,6 +1119,9 @@ impl ReplaySource {
                 self.scrubbed_results.warn_if_redacted("prompt", prompt, &recorded_result);
                 let mut resp = LlmResponse::new(recorded_result, TokenUsage::default());
                 resp.chunk_boundaries = replayed_chunk_boundaries;
+                // It cost the recorded run nothing, so a budget that run
+                // stayed within is not passed by its replay.
+                resp.from_cache = from_cache;
                 Ok(resp)
             }
             ReplayMode::Differential { .. } => {
@@ -1750,6 +1755,15 @@ mod tests {
         assert!(message.contains("Basic <redacted>"), "the live call is shown redacted");
         assert!(!message.contains(OLD_TRACE_SECRET), "a divergence message printed the secret");
     }
+}
+
+/// Whether a run ended with the same failure it was recorded with. A
+/// record written by an earlier release carries the failure's place as
+/// `[141..149] ` before its words; that place moves whenever the source is
+/// edited, and the words are what the run said, so the place is left out
+/// on both sides.
+fn same_error(recorded: Option<&str>, live: Option<&str>) -> bool {
+    recorded.map(crate::source_position::without_position) == live.map(crate::source_position::without_position)
 }
 
 /// A tool call's recorded result: the next event, or for a streamed call

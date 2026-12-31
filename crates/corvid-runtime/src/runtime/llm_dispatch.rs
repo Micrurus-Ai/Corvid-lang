@@ -18,6 +18,11 @@ use corvid_trace_schema::TraceEvent;
 
 use super::{Runtime, APPROVAL_TOKEN_SCOPE_ONE_TIME, APPROVAL_TOKEN_TTL_MS};
 
+/// Reads a tool's reply by its declared type and gives back what the type
+/// names, or says why the reply does not fit
+/// ([`Runtime::call_tool_that_may_answer_a_secret`]).
+pub type ReadReply<'a> = &'a (dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync);
+
 /// A model's answer as a job's journal or a held request's record keeps it.
 fn answer_for_the_record(resp: &LlmResponse) -> serde_json::Value {
     let mut answer = serde_json::json!({ "response": resp.value, "usage": resp.usage });
@@ -28,6 +33,11 @@ fn answer_for_the_record(resp: &LlmResponse) -> serde_json::Value {
     // person below a confidence asks again when the run is run again.
     if let Some(confidence) = resp.confidence {
         answer["confidence"] = serde_json::json!(confidence);
+    }
+    // An answer the cache gave costs nothing when the run is run again,
+    // as it did the first time.
+    if resp.from_cache {
+        answer["from_cache"] = serde_json::json!(true);
     }
     answer
 }
@@ -57,7 +67,7 @@ impl Runtime {
         name: &str,
         args: Vec<serde_json::Value>,
     ) -> Result<serde_json::Value, RuntimeError> {
-        self.dispatch_tool(name, args, None).await
+        self.dispatch_tool(name, args, None, None).await
     }
 
     /// Call a tool whose declared parameters hold a `Secret`. `args` is
@@ -71,7 +81,28 @@ impl Runtime {
         args: Vec<serde_json::Value>,
         revealed: crate::RevealedToolArguments,
     ) -> Result<serde_json::Value, RuntimeError> {
-        self.dispatch_tool(name, args, Some(revealed)).await
+        self.dispatch_tool(name, args, Some(revealed), None).await
+    }
+
+    /// Call a tool whose declared return type can hold a `Secret`.
+    ///
+    /// No JSON can make a `Secret`, so a reply that holds one never fits
+    /// its type, and its text must not be written down with the failure.
+    /// `read` therefore reads the reply by its declared type before
+    /// anything records it, and gives back only what the type names: a
+    /// field the type does not name may hold the secret, and decoding
+    /// passes over it. The trace, a durable job's journal, a held
+    /// request's record and the program all receive that form. A reply
+    /// `read` refuses is recorded as the failure alone, which a replay
+    /// then reaches too. What `read` says of it must not quote it.
+    pub async fn call_tool_that_may_answer_a_secret(
+        &self,
+        name: &str,
+        args: Vec<serde_json::Value>,
+        revealed: Option<crate::RevealedToolArguments>,
+        read: ReadReply<'_>,
+    ) -> Result<serde_json::Value, RuntimeError> {
+        self.dispatch_tool(name, args, revealed, Some(read)).await
     }
 
     async fn dispatch_tool(
@@ -79,6 +110,7 @@ impl Runtime {
         name: &str,
         args: Vec<serde_json::Value>,
         revealed: Option<crate::RevealedToolArguments>,
+        read: Option<ReadReply<'_>>,
     ) -> Result<serde_json::Value, RuntimeError> {
         // `args` is what every record of the call holds; the
         // implementation receives the revealed form when a parameter is
@@ -191,6 +223,16 @@ impl Runtime {
             }
         } else {
             self.tools.call(name, implementation_args.to_vec()).await
+        };
+        // Before the journal and the trace: see
+        // `call_tool_that_may_answer_a_secret`.
+        let dispatch_result = match (dispatch_result, read) {
+            (Ok(mut reply), Some(read)) => {
+                let read = read(&reply);
+                crate::wipe_json(&mut reply);
+                read.map_err(|problem| RuntimeError::ToolReplyUnusable { tool: name.to_string(), problem })
+            }
+            (result, _) => result,
         };
         if let (super::job_journal::Journaled::Record(label), Ok(value)) = (&journaled, &dispatch_result) {
             self.journal_record(label, value)?;
@@ -1701,7 +1743,7 @@ impl Runtime {
             if let Some(model) = &answered_by {
                 actual_model = model.clone();
             }
-            LlmResponse { answered_by, confidence: recorded["confidence"].as_f64(), ..LlmResponse::new(recorded["response"].clone(), usage) }
+            LlmResponse { answered_by, confidence: recorded["confidence"].as_f64(), from_cache: recorded["from_cache"] == true, ..LlmResponse::new(recorded["response"].clone(), usage) }
         } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
@@ -1823,7 +1865,7 @@ impl Runtime {
         }
         if matches!(journaled, super::job_journal::Journaled::Served(_)) {
             self.record_journaled_usage(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
-        } else {
+        } else if !resp.from_cache {
             // Tokens the provider did not report are bounded by bytes, as a
             // stream's are (`bounded_usage`), so the ledger and a native
             // budget are charged the bound, never $0.
@@ -2399,9 +2441,10 @@ fn is_secret_value_read(name: &str) -> bool {
 /// Exact-name gate for the tools whose result the interpreter holds as a
 /// `Secret`: `secret(name) -> Result<Secret, String>` and
 /// `random_token(bytes) -> Secret`. The interpreter reads this gate
-/// too, so the two cannot name different tools.
+/// too, and the checker reads the list behind it, so none of the three can
+/// name different tools.
 pub fn is_stdlib_secret_value_tool(name: &str) -> bool {
-    is_secret_value_read(name) || super::crypto_tools::is_random_token_tool(name)
+    corvid_types::secret_answers::runtime_answers_a_secret(name)
 }
 
 /// Exact-name gate for the executing cache surface.

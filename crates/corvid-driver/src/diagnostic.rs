@@ -141,7 +141,7 @@ pub fn summarize_diagnostics(
         out.push_str(&d.render(source_path, source));
         out.push('\n');
     }
-    out.push_str(&format!("\n{} error(s) found.\n", diags.len()));
+    out.push_str(&format!("\n{} found.\n", corvid_ast::counted(diags.len(), "error")));
     out
 }
 

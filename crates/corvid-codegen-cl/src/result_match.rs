@@ -216,13 +216,6 @@ pub fn why_not_native(ty: &Type, subject: &str, arms: &[IrMatchArm]) -> Option<S
     if supports_match(ty, arms) {
         return None;
     }
-    let passing = crate::outage_lift::guards_passing_a_failure_on(arms);
-    if passing > crate::outage_lift::MOST_GUARDS_PASSING_A_FAILURE_ON {
-        return Some(format!(
-            "a `match` on `{subject}` with {passing} arms whose guards pass a failure on with `?`, where native code runs at most {}; pass some of them on before the `match`",
-            crate::outage_lift::MOST_GUARDS_PASSING_A_FAILURE_ON
-        ));
-    }
     for arm in arms {
         let named = pattern_words(&arm.pattern);
         if let (true, IrPattern::Some_(inner)) = (crate::grounded_option(ty), &arm.pattern) {
