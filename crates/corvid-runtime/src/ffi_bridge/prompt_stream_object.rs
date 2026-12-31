@@ -661,7 +661,8 @@ pub(super) unsafe fn stream_next_checked(stream: *mut c_void, item: *mut i64) ->
     // runs until this one returns: native code runs one thread of control at
     // a time, but a read can wait for a chunk, and on a parallel arm that
     // wait suspends the arm, so two arms reading one stream at once would
-    // alias this borrow. Nothing here rules that out.
+    // alias this borrow. Nothing here rules that out; the market-readiness
+    // list tracks it as item 804.
     let native = unsafe { &mut *boxed };
     match native.next_item(bridge())? {
         Some(bits) => {
