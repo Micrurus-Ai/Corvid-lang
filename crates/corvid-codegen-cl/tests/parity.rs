@@ -103,6 +103,8 @@ mod maps_in_arms;
 mod unwrap_or_of_a_result;
 #[path = "parity/field_compound_order.rs"]
 mod field_compound_order;
+#[path = "parity/text_compound.rs"]
+mod text_compound;
 #[path = "parity/shorthand_fields.rs"]
 mod shorthand_fields;
 #[path = "parity/functions_in_arms.rs"]
