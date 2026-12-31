@@ -300,7 +300,7 @@ where
             .collect(),
         body: bytes.to_vec(),
     };
-    if let Err(problem) = calls.answer(&call.actor, &call.action, &call.key, &kept) {
+    if let Err(problem) = calls.answer(&call.actor, &call.action, &call.key, &kept, corvid_runtime::tracing::now_ms()) {
         say!("corvid serve: an answer could not be kept for retries: {problem}");
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))

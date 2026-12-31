@@ -11,8 +11,9 @@
 //!
 //! A slow step is a prompt whose test answer waits
 //! (`CORVID_TEST_MOCK_LLM_LATENCY_MS`): `never` waits ten minutes, `soon`
-//! three seconds, longer than the limit, and `item` a second and a half,
-//! inside it.
+//! three seconds, longer than the limit, `item` a second and a half,
+//! inside it, and `outlasting` a little over a minute, longer than the
+//! least time an answer may be kept for retries.
 
 mod serve_support;
 
@@ -48,6 +49,9 @@ prompt soon(question: String) -> String:
     "Answer {question}."
 
 prompt item(question: String) -> String:
+    "Answer {question}."
+
+prompt outlasting(question: String) -> String:
     "Answer {question}."
 
 type Ask:
@@ -88,6 +92,10 @@ action summarize(card: Int) -> String requires authenticated:
 action patient(card: Int) -> String requires authenticated:
     timeout: 60s
     return soon(card.to_string())
+
+action outlast(card: Int) -> String requires authenticated:
+    timeout: 120s
+    return outlasting(card.to_string())
 
 action follow(card: Int) -> String requires authenticated:
     return soon(card.to_string())
@@ -212,8 +220,13 @@ impl Desk {
     /// The program with its database made, a helper who asks and a manager
     /// who decides, on `server`.
     fn open(server: Server) -> Self {
+        Self::open_with(server, PROGRAM)
+    }
+
+    /// [`Self::open`], with `program` in place of the program.
+    fn open_with(server: Server, program: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+        std::fs::write(dir.path().join("main.cor"), program).unwrap();
         corvid(dir.path(), &["migrate", "plan", "main.cor"]);
         corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
         Self::start(server, dir)
@@ -240,7 +253,7 @@ impl Desk {
         };
         // Each call takes the next wait of its prompt's list.
         let every_call = |milliseconds: u64| vec![milliseconds; 20];
-        let waits = json!({ "never": every_call(600_000), "soon": every_call(3_000), "item": every_call(1_500) });
+        let waits = json!({ "never": every_call(600_000), "soon": every_call(3_000), "item": every_call(1_500), "outlasting": every_call(62_000) });
         command
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_TEST_TRACE_DIR", dir.path().join("traces"))
@@ -839,6 +852,49 @@ fn a_keyed_call_whose_server_crashed_tells_its_retry_it_stopped_part_way() {
         assert_eq!((told.status, &told.body["error"], told.header("idempotent-replayed")), (409, &json!("call_stopped_part_way"), Some("true")), "{server:?}: {told:?}");
         let again = desk.send("POST", "/actions/patient", body, &keyed);
         assert_eq!((again.status, &again.body), (409, &told.body), "{server:?}: the answer is kept for later retries");
+    }
+}
+
+/// A call's own answer is kept for the declared time from when it
+/// answered, not from when it arrived: a call that takes longer than the
+/// declared time still answers a retry sent just after it, and nothing
+/// runs again. (That the key is free once the declared time has passed
+/// since the answer is held by the store's own test, which needs no
+/// minute's wait.)
+#[test]
+fn an_answer_is_kept_for_the_declared_time_from_when_it_answered() {
+    use std::io::{Read, Write};
+    let program = PROGRAM.replace("retries answered for: 1 hours", "retries answered for: 1 minute");
+    for server in servers() {
+        let desk = Desk::open_with(server, &program);
+        let store = desk.dir.path().join("state").join("answered_calls.sqlite");
+        let kept = || -> Option<i64> {
+            let store = rusqlite::Connection::open(&store).ok()?;
+            store.query_row("select status from answered_calls where key = 'outlast-1'", [], |row| row.get(0)).ok().flatten()
+        };
+        // `outlast` takes a little over a minute, longer than the minute
+        // declared. Its caller stays to the end, on a connection of its own,
+        // as the test's client waits twenty seconds at most.
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", desk.port)).unwrap();
+        let body = r#"{"card":1}"#;
+        let mut head = format!("POST /actions/outlast HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nIdempotency-Key: outlast-1\r\n", body.len());
+        for (name, value) in &desk.helper {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        write!(stream, "{head}\r\n{body}").unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+        let mut first = String::new();
+        let _ = stream.read_to_string(&mut first);
+        assert!(first.starts_with("HTTP/1.1 200"), "{server:?}: the first call answered: {first}");
+        assert_eq!(kept(), Some(200), "{server:?}: its answer is kept");
+        let keyed = serve_support::with(&desk.helper, ("Idempotency-Key", "outlast-1"));
+        let retry = desk.send("POST", "/actions/outlast", body, &keyed);
+        assert_eq!(
+            (retry.status, retry.header("idempotent-replayed")),
+            (200, Some("true")),
+            "{server:?}: a retry just after the answer gets it, and nothing runs again: {retry:?}"
+        );
+        assert!(retry.took < Duration::from_secs(10), "{server:?}: the retry was answered from what was kept, not run: {retry:?}");
     }
 }
 
