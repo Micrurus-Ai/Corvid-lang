@@ -1,0 +1,41 @@
+# A keyed call that stopped part way tells its retry so
+
+Slice 1 of [the proposal](../docs/proposals/a-stopped-keyed-call-tells-its-retry.md), readiness 796, approved by the owner in writing on 2026-12-31 (relayed by Desktop).
+
+## What it is
+
+A call sent with an `Idempotency-Key` that stopped before it answered (its server stopped or crashed, or its caller left) left its key held as still running for ten minutes of silence. After that the key was free, and a retry ran the action again, though the first call may already have done part of its work. Now the store `corvid_runtime::answered_calls`, which both servers call, judges a call silent for three of its sayings (three minutes) stopped part way. It keeps an answer of its own for it, `409 call_stopped_part_way`, which names the first call's run when that is known. That answer is kept for the declared time, so nothing runs a second time under the key.
+
+## Decisions
+
+- **The judgement is made in the arrival's own transaction.** Of retries that arrive at once, one writes the answer and each is given it.
+- **A late real answer replaces only a kept stopping.** A call judged silent on a machine that slept may still answer, and a later retry then learns what it did. `answer` replaces a row whose `stopped` is 1; a call's own answer is never replaced, and `stopped` writes only where no answer is.
+- **The kept time of a stopping counts from when it was judged.** A call can be judged silent long after it arrived, and its answer would otherwise expire at once.
+- **The silent wait is three sayings**, and it shrinks with the test switch for the saying.
+- **Another input to a stopped key is refused** (`422 idempotency_key_reused`): running again takes a new key.
+- **The run is named by `runs_as`, with the arrival unchanged.** Each server knows the run when it admits a call, and slice 2 calls it from both servers. Until then, the answer names no run.
+- **What a caller sees** is what the owner was told: the answer and its words, at once when the server knows (slice 2), after about three minutes when it could not. Letting a keyed call finish after its caller leaves is not part of this.
+
+## Found
+
+- Readiness 967, a call whose answer could not be kept: its key no longer goes to a second run. After three minutes of silence a retry is told the call stopped part way. The first caller is still answered as if the answer were kept, so 967 stays open, and Desktop, who filed it, is told.
+
+## Tested
+
+On macOS:
+- the store's tests (25), including the new ones:
+  - a silent call is judged stopped and its run named;
+  - a stopped call with no run named is told without one;
+  - a call stopped when its caller left is told at once;
+  - an answer after the judgement replaces only it;
+  - the silent wait is three sayings;
+  - retries arriving at once on separate connections are all told it stopped;
+  - an old store is read;
+- the servers' tests that send keyed calls, listed in the pull request.
+
+The new tests are written against the new API, so they could not run before the change. Before it, a retry after three minutes was told `retry_in_progress`, and after ten minutes it ran the action (`Arrival::First`), which these tests refuse.
+
+## Not tested
+
+- A server killed mid-call and started again (slice 3).
+- Windows and Linux, until the pull request's run.

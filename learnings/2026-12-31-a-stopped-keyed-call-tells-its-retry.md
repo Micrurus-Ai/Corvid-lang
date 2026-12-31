@@ -1,0 +1,3 @@
+# A keyed call that stopped part way tells its retry so
+
+A call sent with an `Idempotency-Key` that stopped before it answered no longer frees its key. That happens when its server stopped or crashed, or its caller left. Once the call has been silent for three minutes, a retry gets `409 call_stopped_part_way`, which names the first call's run when that is known. The answer is kept for the declared time like any other, so the action never runs a second time under the key. To run it again, look at what the first call did and send a new key. If the first call answers after all, its answer replaces the stopped one.
