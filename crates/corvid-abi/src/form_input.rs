@@ -61,14 +61,10 @@ fn required(ty: &TypeName, read: &str, rule: Option<&Refinement>, contract: &App
     // Empty text is a `String`, and `Bytes` of none, unless a rule refuses
     // it. It is no other value, so any other box must be filled in.
     let may_be_empty = matches!(ty.head.as_str(), "String" | "Bytes");
-    if !may_be_empty || rule.is_some_and(refuses_empty_text) {
+    if !may_be_empty || rule.is_some_and(Refinement::refuses_empty_text) {
         control.settings.push_str(", required: true");
     }
     control
-}
-
-fn refuses_empty_text(rule: &Refinement) -> bool {
-    rule.refuses_blank() || rule.length_bounds().is_some_and(|(min, _)| min > 0)
 }
 
 /// An `Option`: left empty, it is `None`. A `Bool` that may be left out has
