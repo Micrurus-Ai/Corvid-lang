@@ -85,6 +85,7 @@ impl<'a> Checker<'a> {
                         body.span(),
                     ));
                 }
+                self.record_if_grounded_coercion(&body_ty, expected_ret, body.span());
                 expected_ret.clone()
             }
             _ => self.check_expr(body),
