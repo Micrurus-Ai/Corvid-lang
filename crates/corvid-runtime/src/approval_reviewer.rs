@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::approval_queue::{ApprovalQueueRecord, ApprovalQueueRuntime};
+use crate::approval_queue::{ApprovalQueueRecord, ApprovalQueueRuntime, WhetherItRan};
 use crate::route_policy::{self, PolicyRefusal, SessionCredentials};
 use crate::{authorize_route, AuthActor, RouteAuthzOutcome, RoutePolicyRequirement, SessionAuthRuntime};
 
@@ -36,8 +36,9 @@ pub struct SignIn<'a> {
 pub enum ReviewerRefusal {
     /// No approval has this id.
     NotFound { id: String },
-    /// The approval is no longer pending; `status` is how it ended.
-    AlreadyDecided { id: String, status: String },
+    /// The approval is no longer pending; `status` is how it ended, and
+    /// `ran` whether its request ran, which "denied" alone does not say.
+    AlreadyDecided { id: String, status: String, ran: WhetherItRan },
     /// The queue could not be read.
     QueueFailed { detail: String },
     /// The program declares no sign-in, so nobody can be a reviewer.
@@ -94,7 +95,9 @@ impl ReviewerRefusal {
     pub fn public_json(&self) -> serde_json::Value {
         match self {
             Self::NotFound { id } => serde_json::json!({ "error": "approval_not_found", "id": id }),
-            Self::AlreadyDecided { id, status } => serde_json::json!({ "error": "approval_already_decided", "id": id, "status": status, "detail": already_decided(status) }),
+            Self::AlreadyDecided { id, status, ran } => {
+                serde_json::json!({ "error": "approval_already_decided", "id": id, "status": status, "ran": ran.as_str(), "detail": already_decided(status, *ran) })
+            }
             // The store's own error names paths and internals; it goes to
             // the server's log (`log_detail`), never into the answer.
             Self::QueueFailed { .. } => serde_json::json!({ "error": "approval_queue_get_failed", "detail": APPROVAL_STORE_FAILED }),
@@ -177,7 +180,7 @@ pub fn reviewer_of(
             return Err(ReviewerRefusal::NotFound { id: id.to_string() });
         }
         Ok(Some(record)) if record.status == "pending" => record,
-        Ok(Some(record)) => return Err(ReviewerRefusal::AlreadyDecided { id: id.to_string(), status: record.status }),
+        Ok(Some(record)) => return Err(ReviewerRefusal::AlreadyDecided { id: id.to_string(), ran: queue.whether_it_ran(&record).unwrap_or(WhetherItRan::MayHaveRun), status: record.status }),
         Ok(None) => return Err(ReviewerRefusal::NotFound { id: id.to_string() }),
         Err(error) => return Err(ReviewerRefusal::QueueFailed { detail: error.to_string() }),
     };
@@ -196,12 +199,27 @@ pub fn reviewer_of(
 }
 
 /// How a request that can no longer be decided ended, in words, from its
-/// approval's `status`: what a reviewer's browser is shown, and what a
-/// program reads beside the status.
-fn already_decided(status: &str) -> &'static str {
+/// approval's `status` and whether it ran: what a reviewer's browser is
+/// shown, and what a program reads beside the two. A request that ran, or
+/// may have, is never told as a plain denial: a person who reads that it
+/// did not happen sends it again.
+fn already_decided(status: &str, ran: WhetherItRan) -> &'static str {
+    match (status, ran) {
+        // A step that another step of its request follows.
+        ("approved", WhetherItRan::DidNotRun) => "This was already approved. Its request has not run: it waited for another approval.",
+        ("approved", _) => "This request was already approved.",
+        ("denied", WhetherItRan::Ran) => "This request already ran without needing approval, so there is nothing to decide.",
+        ("denied", WhetherItRan::MayHaveRun) => {
+            "This request was closed after a server stopped while deciding it, so it may have run. Check whether it did before you send it again."
+        }
+        ("denied", WhetherItRan::DidNotRun) => "This request was already denied.",
+        (status, _) => already_ended(status),
+    }
+}
+
+/// The endings whose status alone says whether the request ran.
+fn already_ended(status: &str) -> &'static str {
     match status {
-        "approved" => "This request was already approved.",
-        "denied" => "This request was already denied.",
         "expired" => "Nobody decided this request in time, so it expired.",
         crate::approval_queue::NOT_NEEDED => "This request already ran without needing approval, so there is nothing to decide.",
         _ => "This request was already decided.",
@@ -218,17 +236,18 @@ mod tests {
         let cases = [
             (ReviewerRefusal::NotFound { id: id.clone() }, 404, serde_json::json!({ "error": "approval_not_found", "id": "apr-1" })),
             (
-                ReviewerRefusal::AlreadyDecided { id, status: "denied".into() },
+                ReviewerRefusal::AlreadyDecided { id, status: "denied".into(), ran: WhetherItRan::DidNotRun },
                 409,
-                serde_json::json!({ "error": "approval_already_decided", "id": "apr-1", "status": "denied", "detail": "This request was already denied." }),
+                serde_json::json!({ "error": "approval_already_decided", "id": "apr-1", "status": "denied", "ran": "no", "detail": "This request was already denied." }),
             ),
             (
-                ReviewerRefusal::AlreadyDecided { id: "apr-1".to_string(), status: "not_needed".into() },
+                ReviewerRefusal::AlreadyDecided { id: "apr-1".to_string(), status: "not_needed".into(), ran: WhetherItRan::Ran },
                 409,
                 serde_json::json!({
                     "error": "approval_already_decided",
                     "id": "apr-1",
                     "status": "not_needed",
+                    "ran": "yes",
                     "detail": "This request already ran without needing approval, so there is nothing to decide.",
                 }),
             ),
@@ -240,6 +259,27 @@ mod tests {
             assert_eq!(refusal.status(), status, "{refusal:?}");
             assert_eq!(refusal.public_json(), body, "{refusal:?}");
         }
+    }
+
+    /// "denied" also closes a request that ran, in a store an older release
+    /// wrote, and one that may have run, when a server stopped while
+    /// deciding it. Neither is told as a denial, and nor is a step called
+    /// the whole request.
+    #[test]
+    fn a_request_that_ran_is_not_told_as_a_denial() {
+        let told = |status: &str, ran| ReviewerRefusal::AlreadyDecided { id: "apr-1".into(), status: status.into(), ran }.public_json();
+        for (status, ran, word, says) in [
+            ("denied", WhetherItRan::Ran, "yes", "already ran"),
+            ("denied", WhetherItRan::MayHaveRun, "unknown", "may have run. Check whether it did before you send it again"),
+            ("approved", WhetherItRan::DidNotRun, "no", "has not run"),
+        ] {
+            let body = told(status, ran);
+            let detail = body["detail"].as_str().unwrap();
+            assert_eq!(body["ran"], word, "{body}");
+            assert!(detail.contains(says) && !detail.contains("denied"), "{body}");
+        }
+        assert_eq!(told("approved", WhetherItRan::Ran)["detail"], "This request was already approved.");
+        assert_eq!(told("expired", WhetherItRan::DidNotRun)["detail"], "Nobody decided this request in time, so it expired.");
     }
 
     /// A failure of the approval store keeps its own words for the log:
