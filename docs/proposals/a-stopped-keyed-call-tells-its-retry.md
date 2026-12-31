@@ -1,6 +1,6 @@
 # A keyed call that stopped part way tells its retry so
 
-Status: proposed 2026-12-31. It changes what a retry is answered, so it waits for the owner's written yes before it merges (`docs/stability.md`). Readiness 796.
+Status: approved by the owner in writing on 2026-12-31, relayed by the session that builds `corvid serve`. The question was "May Mac build #1711? It stops a retry from silently repeating work such as a payment. I recommend yes." and the answer was "yes to all four". What the yes covers: a retry of a call that stopped part way is answered that the first call may have done part of its work, at once when the connection dropped and after about three minutes when the server crashed (ten minutes before this change); the work runs again only under a new key; an app that retries should handle the new answer; and the change has its own heading in the release notes. Letting a keyed call finish after its caller leaves is a later step and is not part of the yes. A change to what a caller sees beyond this goes back to the owner. Readiness 796.
 
 ## The problem
 
