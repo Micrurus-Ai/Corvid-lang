@@ -275,7 +275,7 @@ impl OutagePlan {
             // A grounded number's operator is decided by the number: it is
             // lowered on the number it holds, which fails as one does.
             IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
-                if *held_number(&expr.ty) == corvid_types::Type::Float =>
+                if *crate::grounded_number::ungrounded(&expr.ty) == corvid_types::Type::Float =>
             {
                 true
             }
@@ -283,7 +283,7 @@ impl OutagePlan {
             // answer goes on to the arm below, which holds it too.
             IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
             | IrExprKind::UnOp { op: UnaryOp::Neg, .. }
-                if *held_number(&expr.ty) == corvid_types::Type::Int =>
+                if *crate::grounded_number::ungrounded(&expr.ty) == corvid_types::Type::Int =>
             {
                 true
             }
@@ -716,15 +716,6 @@ fn route_arms(ir: &IrFile) -> HashMap<DefId, Vec<Option<(DefId, String)>>> {
             Some((prompt.id, arms))
         })
         .collect()
-}
-
-/// The number a value of `ty` is: the one a `Grounded` number holds, or
-/// `ty` itself.
-fn held_number(ty: &corvid_types::Type) -> &corvid_types::Type {
-    match ty {
-        corvid_types::Type::Grounded(inner) => inner,
-        other => other,
-    }
 }
 
 /// Whether values of `ty` are computed by the runtime, whose operations on

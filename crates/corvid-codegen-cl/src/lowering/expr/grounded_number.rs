@@ -10,13 +10,7 @@
 
 use super::*;
 
-/// The plain type a grounded type wraps; any other type is itself.
-pub(in crate::lowering) fn ungrounded(ty: &Type) -> &Type {
-    match ty {
-        Type::Grounded(inner) => inner,
-        other => other,
-    }
-}
+pub(in crate::lowering) use crate::grounded_number::ungrounded;
 
 /// The number a grounded number holds, as a value of its plain type
 /// `plain`. Reads the payload and takes no reference.
