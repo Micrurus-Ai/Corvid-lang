@@ -602,6 +602,10 @@ impl Type {
             Type::Uncertain(inner) => format!("Uncertain<{}>", name(inner)),
             Type::Partial(inner) => format!("Partial<{}>", name(inner)),
             Type::ResumeToken(inner) => format!("ResumeToken<{}>", name(inner)),
+            // A format (`Csv`) is a tag only the contract reads, so the
+            // checker does not know it: the type is named without one, and
+            // never as `Upload<<unknown>>`.
+            Type::Upload(inner) if matches!(**inner, Type::Unknown) => "Upload".into(),
             Type::Upload(inner) => format!("Upload<{}>", name(inner)),
             Type::Page(inner) => format!("Page<{}>", name(inner)),
             Type::Response(inner) => format!("Response<{}>", name(inner)),

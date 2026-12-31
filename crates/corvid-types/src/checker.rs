@@ -547,6 +547,7 @@ fn typecheck_knowing_quiet_agents(
     c.check_action_paths(file);
     c.check_actor_sources(file);
     c.check_action_reserved_names(file);
+    c.check_action_files(file);
     c.check_response_boundaries(file);
     c.check_ranked_boundaries(file);
     c.check_embedding_columns(file);
