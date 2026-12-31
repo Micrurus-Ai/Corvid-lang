@@ -24,7 +24,7 @@ The program declares a rule once. The server, Corvid's own forms, an assistant's
 
 ## Tested
 
-@@GATE@@
+On Windows, in Chrome: `scripts/verify_the_starter_in_a_browser.py`, with two new checks, at a phone's width and a desk's. A box refuses a number out of its range, a fraction, a short text, an amount that is none or is left empty, and a whole number past what the page holds; it says the server's sentence, and nothing is sent. `/stock` reaches the app, and `/stockroom` and `/authors` stay the developer's. Both checks fail on a starter written by an earlier build. `scripts/verify_react_package.py`, the form's own tests, the tests of `corvid-abi`, `corvid-public-json` and the pages' forms, `verify --corpus` and the launch check pass.
 
 ## Not tested
 
