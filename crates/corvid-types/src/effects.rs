@@ -702,6 +702,7 @@ pub use cost::{
     numeric_constraint_value, render_cost_tree,
     compute_prompt_cost, cost_bound, plan_bound, program_models, prompt_calls, CallModel, CostBound, CostPlan, PlanKind, PlanStep, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
+pub(crate) use grounded::bind_pattern_locals;
 pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,
     ProvenanceViolation,

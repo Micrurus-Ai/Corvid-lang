@@ -244,7 +244,9 @@ moment, its process killed included, has the row and its record or
 neither, on SQLite and on PostgreSQL. A write outside an `atomic:` block
 runs in a transaction of its own for this; a write inside a block is
 recorded with the block, together with the reads the block made before it,
-and a block that was undone leaves no record. The record table is made the
+and a block that was undone leaves no record. A record names the queue as
+well as the job, so several queues may write to one database, and a new
+queue beside a database that was kept starts fresh. The record table is made the
 first time a job writes to a database. If it cannot be made or written,
 the write is not kept and the job fails, naming the table.
 
