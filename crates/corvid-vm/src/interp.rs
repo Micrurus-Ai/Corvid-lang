@@ -2456,7 +2456,11 @@ impl<'ir> Interpreter<'ir> {
                 // Kept to scrub a secret the tool echoes out of the step
                 // event below; the program's value is never scrubbed.
                 let mut echo_scrub: Option<corvid_runtime::RevealedToolArguments> = None;
-                let result_value = if let Some((connector, op)) =
+                let result_value = if let Some(mock) = self.mock_tools.get(def_id).copied() {
+                    // Before anything that would do the work: a test that
+                    // mocks a connector's operation sends nothing.
+                    self.eval_mock_body(mock, callee_name, arg_values, span).await?
+                } else if let Some((connector, op)) =
                     self.connector_ops_by_id.get(def_id).copied()
                 {
                     // Slice 52g-3c: a connector operation. Dispatch it in
@@ -2492,8 +2496,6 @@ impl<'ir> Interpreter<'ir> {
                         }
                     }
                     outcome?
-                } else if let Some(mock) = self.mock_tools.get(def_id).copied() {
-                    self.eval_mock_body(mock, callee_name, arg_values, span).await?
                 } else if is_stdlib_db_tool(callee_name) {
                     // Phase 33S3b — typed-Value dispatch for the
                     // executing SQLite stdlib tools. `db_open`

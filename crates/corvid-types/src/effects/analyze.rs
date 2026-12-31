@@ -411,7 +411,7 @@ fn imported_call(callee: &corvid_ast::Expr, file: &corvid_ast::File, resolved: &
 
 /// A tool, prompt or agent of this file that a call reaches.
 enum CalleeDecl<'a> {
-    Tool(&'a corvid_ast::ToolDecl),
+    Tool(CalledTool<'a>),
     Prompt(&'a corvid_ast::PromptDecl),
     Agent(DefId, &'a corvid_ast::AgentDecl),
 }
@@ -428,7 +428,7 @@ fn callee_decl<'a>(
     if let Some(def_id) = super::method_call_target(callee, methods) {
         let method = super::method_decl(file, resolved, def_id)?;
         return match method.kind {
-            corvid_ast::ExtendMethodKind::Tool(tool) => Some(CalleeDecl::Tool(tool)),
+            corvid_ast::ExtendMethodKind::Tool(tool) => Some(CalleeDecl::Tool(tool.into())),
             corvid_ast::ExtendMethodKind::Prompt(prompt) => Some(CalleeDecl::Prompt(prompt)),
             corvid_ast::ExtendMethodKind::Agent(agent) => Some(CalleeDecl::Agent(def_id, agent)),
         };
@@ -808,24 +808,44 @@ pub(crate) fn python_call_target<'a>(
     })
 }
 
-pub(crate) fn find_tool<'a>(
-    file: &'a corvid_ast::File,
-    name: &str,
-) -> Option<&'a corvid_ast::ToolDecl> {
-    file.decls.iter().find_map(|d| match d {
-        corvid_ast::Decl::Tool(t) if t.name.name == name => Some(t),
-        _ => None,
-    })
+/// What a call of a tool is judged by, whichever way the tool is written:
+/// as a `tool`, or as an operation of a `connector`. Both resolve as
+/// `DeclKind::Tool`, and a call of one is a call of the other to every
+/// analysis.
+#[derive(Clone, Copy)]
+pub(crate) struct CalledTool<'a> {
+    pub effect: corvid_ast::Effect,
+    pub effect_row: &'a corvid_ast::EffectRow,
 }
 
-/// Find a connector `operation` by name (slice 52h-3).
-///
-/// A connector operation resolves as `DeclKind::Tool` (slice 52g-3a) but
-/// lives inside a `Decl::Connector`, NOT a `Decl::Tool` — so `find_tool`
-/// cannot see it. Without this lookup the cost analyzer silently dropped
-/// every connector call, and `@budget` was unsound for connector-using
-/// programs: a `$2.00` operation contributed `$0`. Commodity features
-/// must compose with the moat, so cost analysis has to see them.
+impl<'a> From<&'a corvid_ast::ToolDecl> for CalledTool<'a> {
+    fn from(tool: &'a corvid_ast::ToolDecl) -> Self {
+        Self { effect: tool.effect, effect_row: &tool.effect_row }
+    }
+}
+
+impl<'a> From<&'a corvid_ast::OperationDecl> for CalledTool<'a> {
+    fn from(op: &'a corvid_ast::OperationDecl) -> Self {
+        Self { effect: op.effect, effect_row: &op.effect_row }
+    }
+}
+
+/// The tool `name` of `file`, a connector's operation among them. An
+/// analysis that saw only `tool` declarations dropped every operation, so
+/// `@budget`, then `@reversible` and the confidence gate, let through what
+/// they refuse of a tool.
+pub(crate) fn find_tool<'a>(file: &'a corvid_ast::File, name: &str) -> Option<CalledTool<'a>> {
+    file.decls
+        .iter()
+        .find_map(|d| match d {
+            corvid_ast::Decl::Tool(t) if t.name.name == name => Some(t.into()),
+            _ => None,
+        })
+        .or_else(|| find_connector_operation(file, name).map(CalledTool::from))
+}
+
+/// The connector operation `name`, for what only an operation has: the
+/// requests one call of it makes.
 pub(super) fn find_connector_operation<'a>(
     file: &'a corvid_ast::File,
     name: &str,
