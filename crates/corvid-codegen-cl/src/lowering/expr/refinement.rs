@@ -272,6 +272,8 @@ fn emit_rule_check(
     let before = lower_string_literal(builder, module, runtime, &before, span)?;
     let after = lower_string_literal(builder, module, runtime, &after, span)?;
     let stop = module.declare_func_in_func(runtime.rules.refused, builder.func);
+    // The runtime shows the value as its public JSON, read from one word.
+    let value = crate::lowering::public_json::value_word(builder, value);
     if holds {
         super::set_runtime_may_hold(builder, module, runtime, true);
         builder.ins().call(stop, &[value, plan, plan_len, table, before, after, place]);

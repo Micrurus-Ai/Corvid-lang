@@ -48,9 +48,30 @@ agent manager_then_finance(id: Int) -> String:
         Ok(saved) -> "paid " + saved.id.to_string()
         Err(_) -> "already paid"
 
+agent finance_when_large(id: Int) -> String:
+    if Payment.where(paid -> paid.id == id + 1000).count() > 0:
+        approve Release(id) by "finance"
+    else:
+        approve Release(id)
+    return match Payment.insert(Payment(id, "paid")):
+        Ok(saved) -> "paid " + saved.id.to_string()
+        Err(_) -> "already paid"
+
 traces: none
 
 server books_api:
+    route POST "/mark-large" body Ask -> json String requires authenticated:
+        return match Payment.insert(Payment(body.id + 1000, "large")):
+            Ok(_) -> "marked"
+            Err(_) -> "already marked"
+
+    route GET "/paid" -> json List<Int>:
+        return Payment.all().map(paid -> paid.id)
+
+    @approval(role: "manager", risk: "payment", data: "supplier", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true, reviewers: may_repeat)
+    route POST "/finance-when-large" body Ask -> json String requires authenticated:
+        return finance_when_large(body.id)
+
     @approval(role: "manager", risk: "payment", data: "supplier", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true, reviewers: different)
     route POST "/two-signatures" body Ask -> json String requires authenticated:
         return two_signatures(body.id)
@@ -198,5 +219,32 @@ fn a_step_named_by_a_role_waits_for_that_roles_reviewers() {
         assert_eq!(status, 403, "a manager does not decide the finance step: {refused}");
         let (status, done) = books.decide(&second, "approve", &books.fay);
         assert_eq!((status, &done["result"]), (200, &json!("paid 3")), "{on:?}: {done}");
+    }
+}
+
+/// The facts change while a request waits for a manager, and the same
+/// `approve` now asks finance. The manager's approval does not stand for
+/// finance's: nothing runs, and the answer says whose approval it needs.
+/// It once released the payment, because only the call was compared.
+#[test]
+fn a_managers_approval_does_not_stand_where_finance_is_now_asked() {
+    for on in BOTH {
+        let books = books(on);
+        let small = books.ask("/finance-when-large", 1);
+        let (status, done) = books.decide(&small, "approve", &books.mo);
+        assert_eq!((status, &done["result"]), (200, &json!("paid 1")), "{on:?}: the manager decides what is still theirs: {done}");
+
+        let waiting = books.ask("/finance-when-large", 2);
+        let (status, marked) = books.send("POST", "/mark-large", &json!({"id": 2}).to_string(), &books.clerk);
+        assert_eq!((status, &marked), (200, &json!("marked")), "{on:?}");
+        let (status, refused) = books.decide(&waiting, "approve", &books.mo);
+        assert_eq!((status, &refused["error"]), (409, &json!("approval_changed")), "{on:?}: {refused}");
+        assert_eq!(
+            refused["detail"],
+            "`Release(2)` now needs the approval of `finance`, and it was put before `manager`, so nothing ran. Deny this approval and ask the person to send the request again.",
+            "{on:?}: {refused}"
+        );
+        let (_, paid) = books.send("GET", "/paid", "", &books.clerk);
+        assert_eq!(paid, json!([1, 1002]), "{on:?}: payment 2 was not made");
     }
 }

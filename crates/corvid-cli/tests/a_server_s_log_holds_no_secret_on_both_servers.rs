@@ -116,6 +116,7 @@ def greet(name):
     print("talking with key " + key, file=sys.stderr, flush=True)
     print("searching with key " + os.environ["SEARCH_QUERY_KEY_PLAIN"], file=sys.stderr, flush=True)
     print(os.environ["TALKER_SIGNING_KEY"], file=sys.stderr)
+    print("tidied " + os.environ["TALKER_SIGNING_KEY"].strip(), file=sys.stderr)
     logging.warning("logging with key %s", key)
     sys.stderr.buffer.write(b"bytes with key " + key.encode() + b"\n")
     sys.stderr.buffer.flush()
@@ -137,8 +138,10 @@ def greet(name):
 const TALKER_KEY: &str = "fake-talker-key-in-a-log";
 
 /// A key of several lines, as a signing key is. It is recognised only
-/// when the log is handed the whole of it at once.
-const SIGNING_KEY: &str = "-----FAKE KEY-----\nfake-second-line-in-a-log\nfake-third-line-in-a-log\n-----END FAKE KEY-----";
+/// when the log is handed the whole of it at once. It ends in a line
+/// break, as a key read from a file does: `print` hands the log the key
+/// without that break, and the key was then not recognised.
+const SIGNING_KEY: &str = "-----FAKE KEY-----\nfake-second-line-in-a-log\nfake-third-line-in-a-log\n-----END FAKE KEY-----\n";
 
 /// A key written inside an address's query, encoded there; the variable
 /// holding the address is not named like a secret, so only the address

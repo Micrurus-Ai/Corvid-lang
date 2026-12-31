@@ -405,6 +405,7 @@ impl DecisionServer for Deciding<'_> {
             handler: held.agent.clone(),
             arguments,
             granted: approver.calls().to_vec(),
+            decided_by: approver.roles().clone(),
             next_id: approver.next_id().to_string(),
             check: false,
             kept,
@@ -502,7 +503,7 @@ impl Deciding<'_> {
             return Err(changed(format!("`{agent}` now takes {takes} arguments, not {}", held.arguments.len())));
         }
         let arguments = held.arguments.iter().map(crate::kept_uploads::as_run_argument).collect();
-        let run = HeldRun { handler: agent.clone(), arguments, granted: Vec::new(), next_id: String::new(), check: true, kept: Vec::new(), record_key: None };
+        let run = HeldRun { handler: agent.clone(), arguments, granted: Vec::new(), decided_by: Default::default(), next_id: String::new(), check: true, kept: Vec::new(), record_key: None };
         let HeldRan { stdout, .. } = self.run_held(&run).map_err(CannotRestore::Store)?;
         match stdout.lines().find_map(|line| serde_json::from_str::<HeldCheck>(line).ok()) {
             Some(HeldCheck { changed: None }) => Ok(()),
