@@ -36,7 +36,8 @@ pub enum ParseErrorKind {
     /// Expected the start of a block (indent) but found something else.
     ExpectedBlock,
     /// `pattern -> return x`: a match arm gives a value, and `return`
-    /// belongs before the `match`.
+    /// belongs before the `match`. `pattern -> pass` has this code too: an
+    /// arm that does nothing gives `nothing`.
     ReturnInMatchArm,
     /// `pattern -> pass`: `pass` is a statement, and an arm that does
     /// nothing gives `nothing`.
