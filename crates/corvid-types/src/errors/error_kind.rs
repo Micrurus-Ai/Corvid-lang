@@ -217,6 +217,11 @@ pub enum TypeErrorKind {
     /// `ask` answering with, or `choose` offering, a `Secret`.
     SecretShownToPerson { builtin: String, at: String },
 
+    /// A tool, or a function imported from Python, whose every answer
+    /// holds a `Secret`. Its answer arrives as JSON, which has no secret,
+    /// so every call fails.
+    SecretAnswered { function: String, at: String },
+
 
     /// A tool or agent referenced without `()`.
     /// E.g. `x = get_order` instead of `x = get_order(id)`.
@@ -1079,6 +1084,7 @@ impl TypeErrorKind {
             Self::SecretTableColumn { .. } => "E0601",
             Self::ReservedTypeName { .. } => "E0308",
             Self::SecretShownToPerson { .. } => "E0106",
+            Self::SecretAnswered { .. } => "E0120",
             Self::BareFunctionReference { .. } => "E0206",
             Self::InvalidTryPropagate { .. } => "E0213",
             Self::TryPropagateReturnMismatch { .. } => "E0214",
@@ -1405,6 +1411,9 @@ impl TypeErrorKind {
             }
             Self::ReservedTypeName { name } => {
                 format!("`{name}` is a built-in type, so a program cannot declare its own `{name}`")
+            }
+            Self::SecretAnswered { function, at } => {
+                format!("`{function}` cannot answer with a `Secret`{at}: its answer arrives as JSON, which has no secret, so every call would fail")
             }
             Self::SecretShownToPerson { builtin, at } => match builtin.as_str() {
                 "ask" => format!("`ask` cannot answer with a `Secret`{at}: a person's answer is recorded in the trace"),
@@ -2175,6 +2184,7 @@ impl TypeErrorKind {
                 "read a signing key with `secret(name)` from std/secrets, so it never reaches a trace; a key the program holds as bytes, such as `Bytes.from_hex(text)?`, works too".into(),
             ),
             Self::SecretAtBoundary { hint, .. } => Some(hint.clone()),
+            Self::SecretAnswered { .. } => Some(crate::secret_answers::WRITE_INSTEAD.to_string()),
             Self::ReservedTypeName { name } => Some(format!("give your type another name, such as `{name}Value`")),
             Self::SecretTableColumn { .. } => Some(
                 "to use the value again, give the table's database a data key, `encryption: key(secret(\"BILLING_DATA_KEY\"))`, and declare the column `Secret`; it is stored sealed to its row. To only check a value later, store its hash, `hash_password(value, owasp_2023())` from std/crypto, in a `String` column and check it with `value.verify_password(hash)`".into(),

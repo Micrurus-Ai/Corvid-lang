@@ -30,6 +30,7 @@ mod bound_lambda_types;
 mod bytes;
 mod hmac;
 mod secrets;
+mod secret_answers;
 mod comparison_literals;
 mod passwords;
 mod signatures;

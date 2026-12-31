@@ -2436,9 +2436,10 @@ fn is_secret_value_read(name: &str) -> bool {
 /// Exact-name gate for the tools whose result the interpreter holds as a
 /// `Secret`: `secret(name) -> Result<Secret, String>` and
 /// `random_token(bytes) -> Secret`. The interpreter reads this gate
-/// too, so the two cannot name different tools.
+/// too, and the checker reads the list behind it, so none of the three can
+/// name different tools.
 pub fn is_stdlib_secret_value_tool(name: &str) -> bool {
-    is_secret_value_read(name) || super::crypto_tools::is_random_token_tool(name)
+    corvid_types::secret_answers::runtime_answers_a_secret(name)
 }
 
 /// Exact-name gate for the executing cache surface.

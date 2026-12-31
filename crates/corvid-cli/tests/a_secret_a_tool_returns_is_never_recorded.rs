@@ -14,7 +14,7 @@ use std::process::{Command, Output, Stdio};
 const TEXT: &str = "obviously-fake-password";
 
 const PROGRAM: &str = r#"import python "./vault" as vault effects: pure:
-    fn login() -> Login
+    fn login() -> Option<Login>
     fn account() -> Account
 
 type Login:
@@ -31,8 +31,9 @@ traces:
 
 agent signed_in() -> String:
     account = vault.account()
-    login = vault.login()
-    return account.name + login.name
+    return match vault.login():
+        Some(login) -> account.name + login.name
+        None -> account.name
 
 agent main() -> String:
     return signed_in()

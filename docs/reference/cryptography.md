@@ -253,10 +253,13 @@ Each of these is a compile error that names the place and says what to write ins
 | A table column holding a secret, in a database without a data key | A secret is stored only sealed. To use the value again, give the database `encryption: key(secret("NAME"))` and declare the column `Secret`: it is sealed with XChaCha20-Poly1305 to its table, column and row, and cannot be filtered, ordered, made unique or sent through a `live` ([encryption at rest](../proposals/encryption-at-rest.md)). To only check a value later, store `hash_password(value, owasp_2023())` in a `String` column and check it with `value.verify_password(hash)`. Never store the text |
 | A prompt parameter or result holding a secret, including a function a model can call | No secret may reach a model, and a model cannot produce one |
 | A connector operation's parameter or result holding a secret | A connector's credential is declared once, as its `auth`, and never travels in its operations |
+| A tool of your own, or a function imported from Python, whose every answer holds a secret: `-> Secret`, `-> Credentials` | Its answer arrives as JSON, which has no secret, so every call would fail (E0120). Only `secret` and `random_token` answer with one |
 | `ask(question, Secret)`, `choose(secrets)` | A person's answer is recorded, and `choose` shows its options |
 | `agent main` taking or returning a secret | `main` is run from the command line, which prints its result and passes arguments as text |
 
 A record holding a secret counts wherever the secret would: `Credentials` with a `password: Secret` field is refused as a route body, a prompt parameter or a table column, and the message names the field. A literal is never a secret: `sign_webhook("whsec_...", body)` is a type error, so a key cannot be written into source by mistake.
+
+A tool whose answer can hold a secret and does not have to, such as `-> Option<Secret>` or `-> List<Credentials>`, is a warning (W0218). An answer without a secret works. An answer with one fails the call. It stops compiling in a release on or after 2027-06-30.
 
 `corvid run` also refuses to run a file whose only agent returns a secret, because it would print the result.
 
