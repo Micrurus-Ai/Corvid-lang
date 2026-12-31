@@ -2,7 +2,17 @@ use corvid_trace_schema::{append_event_line_beside, append_event_value_beside, s
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
+
+/// Say that a run is not recorded, or no longer is. A trace that cannot be
+/// written never stops a program, and whoever reads the traces has to know
+/// that some are missing. Each of the two is said once: a server opens a
+/// trace for every request.
+fn say_once(said: &Once, what: &str, path: &Path, why: &std::io::Error) {
+    said.call_once(|| crate::say!("corvid: warning: {what}: the trace `{}` cannot be written ({why}). The program goes on without it", path.display()));
+}
+static NOT_OPENED: Once = Once::new();
+static NOT_WRITTEN: Once = Once::new();
 
 #[derive(Clone)]
 pub(crate) struct JsonlTraceWriter {
@@ -31,6 +41,8 @@ impl JsonlTraceWriter {
                 .append(true)
                 .open(&path)
         })()
+        // An empty path is a tracer that is to write nowhere.
+        .inspect_err(|why| if !path.as_os_str().is_empty() { say_once(&NOT_OPENED, "nothing is recorded", &path, why) })
         .ok()
         .map(BufWriter::new);
         Self {
@@ -71,11 +83,13 @@ impl JsonlTraceWriter {
         if let Ok(mut guard) = self.inner.file.lock() {
             if let Some(file) = guard.as_mut() {
                 let Ok(line) = serialize_event_line(event) else { return };
-                let _ = match redaction.redact_event_line(event, &line) {
+                let written = match redaction.redact_event_line(event, &line) {
                     Some(redacted) => append_event_value_beside(file, redacted, &self.inner.values),
                     None => append_event_line_beside(file, event, line, &self.inner.values),
                 };
-                let _ = file.flush();
+                if let Err(why) = written.and_then(|()| file.flush()) {
+                    say_once(&NOT_WRITTEN, "some of what ran is not recorded", &self.inner.path, &why);
+                }
             }
         }
     }
