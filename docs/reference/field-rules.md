@@ -401,7 +401,10 @@ column. It is `Ok(value)` when the rule takes the value and
 
 An action, or a route that answers `json`, whose error is `Refused`
 answers a returned one as a refused input is answered: `400`, and the
-entry a refused parameter gets.
+entry a refused parameter gets. When it returns `Ok(person)` it answers
+`200` with `{"tag": "ok", "ok": {...}}`, as every `Result` does. An action
+that answered the plain record before has changed its answer, so change
+its callers with it.
 
 ```json
 {
