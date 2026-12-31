@@ -43,6 +43,7 @@ mod uncertain_values;
 mod constant_eval;
 mod calc_rules;
 mod deep_programs;
+mod recorded_stops;
 
 /// Compile source text all the way down to IR. Panics on any frontend
 /// error — tests should pass clean programs.

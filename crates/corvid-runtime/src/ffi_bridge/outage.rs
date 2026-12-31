@@ -332,9 +332,22 @@ use super::stop_place::StopPlace;
 pub(crate) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
     // Another thread is ending the process: its answer and line are the run's.
     super::process_end::hold_if_ended_elsewhere();
+    // The run's trace ends as the interpreter's does: every agent still
+    // open, then the run, failed with what the program says it stopped
+    // with.
+    crate::native_trace::run_stopped(stopped_with(message));
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     say!("{message}");
     super::process_end::end_process(status);
+}
+
+/// What a stop's `message` says the program stopped with: its first line,
+/// without the opening every stop is written with here (`error: ` before
+/// the interpreter's words and their place, `corvid: runtime error: `, or
+/// `corvid: `), the words a reader of the run's trace is given.
+fn stopped_with(message: &str) -> &str {
+    let first = message.lines().next().unwrap_or_default();
+    ["error: ", "corvid: runtime error: ", "corvid: "].iter().find_map(|opening| first.strip_prefix(opening)).unwrap_or(first)
 }
 
 /// A list read past its end, at `place` (a [`StopPlace`] record's
@@ -900,5 +913,20 @@ mod tests {
         corvid_deadline_end();
         corvid_deadline_end();
         CATCHING.store(false, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod stopped_with_tests {
+    use super::stopped_with;
+
+    /// Each opening a stop is written with is left out, and the place
+    /// after the interpreter's words too.
+    #[test]
+    fn a_stop_is_recorded_with_the_words_it_says() {
+        assert_eq!(stopped_with("error: unusable reply: prompt `decide`: expected Bool, found a string\n --> a.cor:8:12"), "unusable reply: prompt `decide`: expected Bool, found a string");
+        assert_eq!(stopped_with("corvid: runtime error: division by zero, at line 2"), "division by zero, at line 2");
+        assert_eq!(stopped_with("corvid: the run's replay ended"), "the run's replay ended");
+        assert_eq!(stopped_with("held words"), "held words");
     }
 }

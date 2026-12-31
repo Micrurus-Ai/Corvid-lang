@@ -223,7 +223,9 @@ def run_engine(cli, target, program, work, timeout, options=()):
     for the other. `options` are `corvid run`'s own, before the file."""
     from book_runs import offline_environment
 
-    folder = Path(tempfile.mkdtemp(prefix=f"{target}-", dir=work))
+    # Its real path: on macOS the temporary folder is reached through a
+    # link (/var is /private/var), and a program says the real one.
+    folder = Path(tempfile.mkdtemp(prefix=f"{target}-", dir=work)).resolve()
     env = offline_environment(folder)
     home, file, arguments = program.lay_out(cli, folder, env)
     try:
