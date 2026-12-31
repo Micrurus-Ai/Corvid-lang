@@ -82,7 +82,7 @@ corvid test <file> --update-baseline    # record the evals' scores in .corvid-ev
 
 ### Test switches
 
-`--for-tests` on `corvid serve`, `corvid run`, `corvid act`, `corvid build`, `corvid jobs run` and `corvid schedule run` asks for a run made for tests. Only such a run honours a test switch: `CORVID_TEST_MOCK_LLM=1` (a stand-in answers every model call), `CORVID_TEST_MOCK_TOOLS` and `CORVID_TEST_MOCK_INT_TOOLS` (the tools they name answer from a list, or return a fixed number) and `CORVID_APPROVE_AUTO=1` (every approval asked at the terminal is answered yes).
+`--for-tests` on `corvid serve`, `corvid run`, `corvid act`, `corvid build`, `corvid jobs run` and `corvid schedule run` asks for a run made for tests. Only such a run honours a test switch: `CORVID_TEST_MOCK_LLM=1` (a stand-in answers every model call), `CORVID_TEST_MOCK_TOOLS` and `CORVID_TEST_MOCK_INT_TOOLS` (the tools they name answer from a list, or return a fixed number) `CORVID_APPROVE_AUTO=1` (every approval asked at the terminal is answered yes) and `CORVID_TEST_STILL_RUNNING_EVERY_MS` (a keyed action call that still runs says so every so many milliseconds, in place of every minute).
 
 - `corvid serve`, `corvid jobs run` and `corvid schedule run` refuse to start with a switch set unless they are given `--for-tests`. The refusal names each switch that is set and exits 1.
 - `corvid run` and `corvid act` honour the model and tool stand-ins without the flag. They honour `CORVID_APPROVE_AUTO` only with `--for-tests`, and refuse to start with it set otherwise. The flag goes before the program's arguments (`corvid run --for-tests src/main.cor 42`) and before an action's own flags; `corvid act` does not take it with `--server`.
