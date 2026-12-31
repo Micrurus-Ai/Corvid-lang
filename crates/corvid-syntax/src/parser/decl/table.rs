@@ -140,6 +140,7 @@ impl<'a> Parser<'a> {
             variants: Vec::new(),
             alias: None,
             json_case: None,
+            deprecated_type: None,
             visibility,
             span: start.merge(end),
         };

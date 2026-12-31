@@ -63,6 +63,9 @@ pub enum TypeWarningKind {
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
     /// It compiles for the same period.
     LambdaKeywordDeprecated,
+    /// A type with options declared as `type` with a `|` before each one,
+    /// the spelling before `choice`. It compiles for the same period.
+    TypeWithOptionsDeprecated { name: String, first_option: String },
     /// A server whose routes answer `html` and that does not say what
     /// language its pages are written in, so a page with no `lang` of its
     /// own leaves a screen reader to guess the voice. A warning, not an
@@ -130,6 +133,7 @@ impl TypeWarningKind {
             Self::FnKeywordDeprecated { .. } => "W0211",
             Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
+            Self::TypeWithOptionsDeprecated { .. } => "W0217",
             Self::PagesSayNoLanguage { .. } => "W0702",
             Self::ServerSetsNoTimeLimit { .. } => "W0704",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
@@ -148,7 +152,7 @@ impl TypeWarningKind {
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704", "W0217"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -229,6 +233,9 @@ impl TypeWarningKind {
                     )
                 }
             }
+            Self::TypeWithOptionsDeprecated { name, .. } => {
+                format!("a type with options is declared with `choice` now: write `choice {name}:`, with no `|` before an option")
+            }
             Self::IrreversibleEffectWithoutTrust { effect } => format!(
                 "the effect `{effect}` cannot be undone (`reversible: false`) and does not say who may perform it, so any tool or agent that uses it runs it with nobody asked"
             ),
@@ -293,6 +300,9 @@ impl TypeWarningKind {
             Self::LambdaKeywordDeprecated => Some(
                 "`fn (x) -> ...` still compiles for now and will stop compiling in a later release; `corvid upgrade apply` rewrites it".into(),
             ),
+            Self::TypeWithOptionsDeprecated { name, first_option } => Some(format!(
+                "write `choice {name}:` and `{first_option}` on a line of its own under it. `type` with `|` still compiles for now and will stop compiling in a later release; `corvid upgrade apply` rewrites it"
+            )),
             Self::FnKeywordDeprecated { .. } => Some(
                 "`fn` still compiles for now and will stop compiling in a later release; `corvid upgrade apply` rewrites it. A calc is a function that only computes".into(),
             ),

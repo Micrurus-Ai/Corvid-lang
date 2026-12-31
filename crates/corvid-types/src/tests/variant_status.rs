@@ -16,7 +16,7 @@ fn refusals(program: &str) -> Vec<(String, String, String)> {
 }
 
 fn case_with_status(status: u64) -> String {
-    format!("public type LendError:\n    @status({status})\n    | NotFound\n    | Banned\n")
+    format!("public choice LendError:\n    @status({status})\n    NotFound\n    Banned\n")
 }
 
 #[test]

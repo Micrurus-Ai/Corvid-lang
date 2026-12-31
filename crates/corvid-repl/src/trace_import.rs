@@ -308,6 +308,7 @@ fn infer_typeref(
             type_decls.push(TypeDecl {
                 alias: None,
                 json_case: None,
+                deprecated_type: None,
                 variants: Vec::new(),
                 name: Ident::new(type_name.clone(), *sp),
                 fields,
