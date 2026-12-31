@@ -144,12 +144,7 @@ pub async fn run_checks_at_path_only(
             });
         }
     };
-    // A test never opens the application's database: every table operation
-    // of the run goes to a database made for the test from the program's
-    // declarations. The program compiled above, so its tables are read.
-    if let Ok(schemas) = crate::table_schema::table_schemas(&source, path) {
-        runtime.give_tests_their_own_databases(schemas);
-    }
+    keep_from_the_applications_database(&source, path, runtime);
     let only = only.map(|text| {
         let run = OnlyRun {
             text: text.to_string(),
@@ -185,6 +180,16 @@ pub async fn run_checks_at_path_only(
         Some(run) => chosen_baseline_outcome(path, &evals, &run.text),
     };
     Ok(CorvidTestReport { source_path: path.to_path_buf(), compile_diagnostics: Vec::new(), tests, evals, baseline, only })
+}
+
+/// A test or an eval never opens the application's database: every table
+/// operation of the run goes to a database made for the one that is running,
+/// from the declarations of `source`, which has compiled. `corvid test` and
+/// `corvid eval` both call this, so an eval finds the same tables under each.
+pub(crate) fn keep_from_the_applications_database(source: &str, path: &Path, runtime: &Runtime) {
+    if let Ok(schemas) = crate::table_schema::table_schemas(source, path) {
+        runtime.give_tests_their_own_databases(schemas);
+    }
 }
 
 /// Name each assertion by what is written in the source, such as
