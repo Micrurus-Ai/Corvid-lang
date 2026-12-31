@@ -421,6 +421,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_prompt_select_by_requirements`: the model for a prompt with
     /// a `requires:` or an `output_format:`.
     pub prompt_select_by_requirements: FuncId,
+    /// `corvid_prompt_images_in_text` and `corvid_prompt_images_count`: an
+    /// argument whose images are known only as the program runs.
+    pub prompt_images_in_text: FuncId,
+    pub prompt_images_count: FuncId,
     pub citation_check: FuncId,
     pub trace_run_started: FuncId,
     /// `corvid_trace_run_completed_json`: a run's result as public JSON text.

@@ -196,19 +196,36 @@ fn an_image_on_a_model_with_no_ceiling_is_unknown_and_never_free() {
     assert_eq!(known(bound(LOOK, "main", &free)), Decimal::ZERO);
 }
 
-/// An image that may be left out, or one of a list, is placed in the text
-/// as its record, the file's content in it, which nothing bounds. It was
-/// counted as the seven bytes of `[image]` and no picture.
+/// An image that may be left out counts as one that is sent, and a list
+/// counts the most its `where` allows, each at its model's ceiling, with
+/// what stands for them in the text.
 #[test]
-fn an_image_that_is_placed_as_text_has_no_bound() {
-    for wrapped in ["Option<PromptImage>", "List<PromptImage>"] {
-        let src = LOOK.replace("photo: PromptImage", &format!("photo: {wrapped}"));
+fn an_optional_image_and_a_bounded_list_count_at_their_most() {
+    let bound_of = |ty: &str| known(bound(&LOOK.replace("look(photo: PromptImage)", &format!("look(photo: {ty})")).replace("main(photo: PromptImage)", &format!("main(photo: {ty})")), "main", &PRICED));
+    assert_eq!(bound_of("Option<PromptImage>"), bound_of("PromptImage"), "one picture at most");
+    let three = bound_of("List<PromptImage> where len_between(1, 3)");
+    let input = "Describe ".len() as u64 + "[image], ".len() as u64 * 3 + 16 + 64 + 1_568 * 3;
+    let expected = Decimal::from_int(input as i64)
+        .checked_add(&Decimal::from_int(200 * 5))
+        .unwrap()
+        .checked_mul(&Decimal::parse("0.000001").unwrap())
+        .unwrap();
+    assert_eq!(three, expected);
+    assert_eq!(bound_of("Option<List<PromptImage>> where len_between(1, 3)"), expected, "a list that may be left out");
+}
+
+/// A list of images with no most has no bound, said once, with what to
+/// write, whether or not the template places it.
+#[test]
+fn a_list_of_images_with_no_most_has_no_bound() {
+    let listed = LOOK.replace("photo: PromptImage", "photo: List<PromptImage>");
+    for src in [listed.clone(), listed.replace("Describe {photo}", "Describe them")] {
         let reasons = match bound(&src, "main", &PRICED) {
             CostBound::Unknown(reasons) => reasons,
-            CostBound::Known(amount) => panic!("{wrapped}: expected an unknown bound, got {amount}"),
+            CostBound::Known(amount) => panic!("expected an unknown bound, got {amount}"),
         };
-        assert_eq!((reasons.len(), reasons[0].kind), (1, UnknownKind::NoMaxLength), "{wrapped}: {reasons:#?}");
-        assert!(reasons[0].message.contains("only by a parameter that is a PromptImage itself"), "{}", reasons[0].message);
+        assert_eq!((reasons.len(), reasons[0].kind), (1, UnknownKind::NoMaxLength), "{reasons:#?}");
+        assert!(reasons[0].message.contains("sends the images of photo") && reasons[0].message.contains("where len_between(1, N)"), "{}", reasons[0].message);
     }
 }
 

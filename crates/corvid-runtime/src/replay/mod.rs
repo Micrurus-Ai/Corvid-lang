@@ -2,6 +2,7 @@ mod approval_outcome;
 mod cursor;
 mod differential;
 mod event_classify;
+mod image_arguments;
 mod model_calls;
 pub use model_calls::ReplayedModelCall;
 mod mutation;
@@ -818,7 +819,8 @@ impl ReplaySource {
             } if expected_prompt == prompt
                 && expected_model.as_deref() == recorded_model
                 && expected_model_version.as_deref() == recorded_model_version
-                && Self::rendered_matches(expected_rendered.as_deref(), rendered)
+                && (Self::rendered_matches(expected_rendered.as_deref(), rendered)
+                    || expected_rendered.as_deref().is_some_and(|text| image_arguments::as_sent_today(text, expected_args).iter().any(|text| Self::rendered_matches(Some(text), rendered))))
                 && Self::llm_args_match(expected_args, args)
                 && reply_type::matches(expected_output_schema.as_ref(), output_schema)
         )
@@ -1545,6 +1547,36 @@ mod tests {
         assert!(!matches_recorded(&recorded, "Who is \"the oldest\""));
         assert!(!matches_recorded("Who is \"the oldest\"", "Who is \"the youngest\""));
         assert!(matches_recorded("Who is \"the oldest\"", "Who is \"the oldest\""));
+    }
+
+    /// A call recorded when an image that may be left out, or a list of
+    /// images, was written into the text matches the call that sends it as
+    /// pictures. Another image, or other words around it, is another call.
+    #[test]
+    fn a_call_recorded_with_its_images_as_text_matches_one_that_sends_them() {
+        let image = |data: &str| serde_json::json!({ "media_type": "image/png", "data_base64": data });
+        let matches = |recorded_arg: serde_json::Value, live_arg: serde_json::Value, live: &str| {
+            let recorded = TraceEvent::LlmCall {
+                output_type: None,
+                ts_ms: 1,
+                run_id: "run".into(),
+                prompt: "look".into(),
+                model: None,
+                model_version: None,
+                rendered: Some(format!("Look at {recorded_arg}.")),
+                args: vec![recorded_arg],
+                sampling: None,
+                output_schema: None,
+            };
+            ReplaySource::llm_call_matches(&recorded, "look", None, None, live, &[live_arg], None)
+        };
+        let two = serde_json::json!([image("AAAA"), image("BBBB")]);
+        assert!(matches(image("AAAA"), image("AAAA"), "[user] Look at [image]."), "the first request is a user's message");
+        assert!(matches(image("AAAA"), image("AAAA"), "Look at [image]."), "a repair's retry is its bare text");
+        assert!(matches(two.clone(), two.clone(), "Look at [image], [image]."));
+        assert!(!matches(image("AAAA"), image("BBBB"), "Look at [image]."), "another picture");
+        assert!(!matches(image("AAAA"), image("AAAA"), "Study [image]."), "other words");
+        assert!(!matches(serde_json::json!("AAAA"), serde_json::json!("AAAA"), "Look at [image]."), "text is not an image");
     }
 
     /// A made-up secret, set in the environment by the tests that use it.
