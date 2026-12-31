@@ -351,7 +351,8 @@ def check_a_refusal_shown_without_a_reload(browser, url, server):
     story.fill("x\n")
     assert message(story) != "", f"{server}: two characters are let through where three are the least"
     connection(False)
-    assert send() == 200, f"{server}: three characters, as the browser sends them, are held back"
+    # The browser's own send of an accepted action is answered with the way back to the page.
+    assert send() == 303, f"{server}: three characters, as the browser sends them, are not accepted"
     page.close()
 
 

@@ -15,7 +15,7 @@ Found in the review of #1571.
 
 ## Tested
 
-On Windows, in Chrome, on `corvid serve` and on a built server: `scripts/verify_a_generated_form_carries_its_rules.py` with two new cases, a form in a region and a form on a page with a live connection. In each, 199 letters and a line end are let through and accepted, and 201 characters are held back. The old scripts refused the first in a trial on a page of their own. The project board's check, the check of the rules' words and the runtime's own tests pass. The live connection in this check is a stand-in that sends the form as the page script does. `verify --corpus` and the launch check pass. The three other fixes of the same day were in the tree with it.
+On Windows, in Chrome, on `corvid serve` and on a built server: `scripts/verify_a_generated_form_carries_its_rules.py` with two new cases, a form in a region and a form on a page with a live connection. In each, 199 letters and a line end are let through and accepted, and 201 characters are held back. The old scripts refused the first in a trial on a page of their own. The project board's check, the check of the rules' words and the runtime's own tests pass. A connection that opens and closes while a form is filled in is held at the least and the greatest length. `sdk/typescript/client/test/live.mjs` holds the connection's answer to what it then does; it was run by hand, since no CI job runs that file. The live connection in the browser check is a stand-in that sends the form as the page script does. `verify --corpus` and the launch check pass. The three other fixes of the same day were in the tree with it.
 
 ## Not tested
 
