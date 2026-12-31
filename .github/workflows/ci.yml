@@ -49,15 +49,15 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.dependencies != 'false' }}
     uses: ./.github/workflows/dependency-advisories.yml
 
-  # The workspace's tests, split across four runners. Run as one job they
-  # took about 39 minutes, 28 of them running test binaries one after
-  # another, and every job below waits for them. What each shard runs is
-  # written once, in .github/scripts/workspace-test-shard.sh; `rest` takes
-  # every package the others do not name, so a new crate is tested
-  # without touching the list. The shards were balanced from measured
-  # runs: on 2026-12-17 `cli` took 30 to 46 minutes against about 20 for
-  # the others, 13.5 of them in one test file, so the corvid-cli tests
-  # that build and run a program moved to `built-programs`.
+  # The workspace's tests, split across five runners. A runner runs its
+  # test binaries one after another, and every job below waits for the
+  # slowest. What each shard runs is written once, in
+  # .github/scripts/workspace-test-shard.sh; `rest` takes every package the
+  # others do not name, so a new crate is tested without touching the list.
+  # corvid-cli's test files are dealt to `cli-1` to `cli-3` by
+  # scripts/test_shard.py, so a new file has a shard with no list to edit.
+  # As one shard they ran 93 minutes on 2026-12-31, against 13 to 45 for
+  # the others.
   #
   # The `native` shard reads no documentation, so for a change to
   # documentation alone its steps are skipped and it passes at once. A
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [cli, built-programs, native, rest]
+        shard: [cli-1, cli-2, cli-3, native, rest]
     steps:
       - name: Nothing to test for a change to documentation alone, or in a pull request's short check
         if: env.SKIPPED_FOR_DOCUMENTATION == 'true'
@@ -151,14 +151,14 @@ jobs:
           echo "CORVID_SERVER_BUILD_CACHE=$RUNNER_TEMP/generated-servers" >> "$GITHUB_ENV"
           echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
 
-      # The libraries compiled there, kept from run to run for the two
-      # shards that build servers. Saved by the `cli` shard on `main` only,
+      # The libraries compiled there, kept from run to run for the three
+      # shards that build servers. Saved by the `cli-1` shard on `main` only,
       # after anything a stopped build left of a server is removed (the
       # step after the tests), so the cache holds the libraries and nothing
       # else.
       - name: Restore the libraries built servers share
         id: server-libraries
-        if: env.SKIPPED_FOR_DOCUMENTATION != 'true' && (matrix.shard == 'cli' || matrix.shard == 'built-programs')
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true' && startsWith(matrix.shard, 'cli-')
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/generated-servers
@@ -176,7 +176,7 @@ jobs:
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: workspace-${{ matrix.shard }}
+          shared-key: workspace-${{ startsWith(matrix.shard, 'cli-') && 'cli' || matrix.shard }}
           cache-workspace-crates: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -292,7 +292,7 @@ jobs:
       # something only when a build was stopped part-way.
       - name: Remove anything a stopped build left of a server, keeping the libraries
         id: server-libraries-kept
-        if: matrix.shard == 'cli' && github.ref == 'refs/heads/main' && steps.server-libraries.outputs.cache-hit != 'true' && env.SKIPPED_FOR_DOCUMENTATION != 'true'
+        if: matrix.shard == 'cli-1' && github.ref == 'refs/heads/main' && steps.server-libraries.outputs.cache-hit != 'true' && env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           set -euo pipefail
           find "$CORVID_SERVER_BUILD_CACHE" -name 'corvid_generated_*' -prune -exec rm -rf {} +

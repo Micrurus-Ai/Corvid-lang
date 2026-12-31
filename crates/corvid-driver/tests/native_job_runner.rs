@@ -189,6 +189,13 @@ agent ranked(found: Ranked<Note>) -> String:
 agent listed(found: List<Ranked<Note>>) -> Int:
     return found.length()
 
+type Mixed:
+    found: List<Ranked<Note>>
+    values: Tensor<Float32, [2]>
+
+agent mixed(m: Mixed) -> Int:
+    return m.found.length()
+
 action claim(card: Int, by: Caller) -> Int requires permission("cards.edit"):
     return card
 "#;
@@ -233,23 +240,33 @@ async fn a_program_with_a_caller_action_builds_a_runner_for_its_other_agents() {
         };
         assert_eq!(found, kind, "{task}: {native:?}");
     }
-    // A list of search results: the interpreter reads `[]` and refuses an
-    // item at `found[0]`; the runner, which would read the item as a record,
-    // refuses the agent by name until it reads one as the interpreter does.
-    for (payload, interpreted_kind) in [(json!([[]]), "success"), (json!([[{"item": {"text": "a"}, "score": 0.5}]]), "PayloadType")] {
-        let job = queue.enqueue("listed", payload.clone(), 0, 0.0, None, None).expect("enqueue");
+    // A list of search results: both read `[]`, and both refuse an item at
+    // `found[0]` in the decoder's words, though native code holds a search
+    // result as a record it could read. The runner reads the argument by
+    // the program's own type first.
+    // A record holding such a list beside a tensor: the check reads the
+    // tensor as the interpreter does, so an empty list runs on both.
+    let tensor = json!({"element": "Float32", "shape": [2], "data": [1, 2]});
+    let mixed = [
+        ("mixed", json!([{"found": [], "values": tensor.clone()}]), "success", ""),
+        ("mixed", json!([{"found": [{"item": {"text": "a"}, "score": 0.5}], "values": tensor}]), "PayloadType", "param `m`: at `found[0]`"),
+    ];
+    let listed = [
+        ("listed", json!([[]]), "success", ""),
+        ("listed", json!([[{"item": {"text": "a"}, "score": 0.5}]]), "PayloadType", "param `found`: at `[0]`"),
+    ];
+    for (task, payload, kind, place) in listed.into_iter().chain(mixed) {
+        let job = queue.enqueue(task, payload.clone(), 0, 0.0, None, None).expect("enqueue");
         let interpreted = run_interpreted(&ir, &job).await;
-        match &interpreted {
-            JobOutcome::Success { .. } => assert_eq!(interpreted_kind, "success", "{payload}: {interpreted:?}"),
+        let (native, _, _) = run_natively(&built, &queue_path, &job);
+        assert_eq!(native, interpreted, "{payload}: the runner's outcome is the interpreter's");
+        match &native {
+            JobOutcome::Success { .. } => assert_eq!(kind, "success", "{payload}: {native:?}"),
             JobOutcome::Failure { failure_kind, failure_fingerprint, .. } => {
-                assert_eq!(failure_kind, interpreted_kind, "{payload}: {interpreted:?}");
-                assert!(failure_fingerprint.contains("param `found`: at `[0]`"), "{failure_fingerprint}");
+                assert_eq!(failure_kind, kind, "{payload}: {native:?}");
+                assert!(failure_fingerprint.contains(place), "{failure_fingerprint}");
             }
             other => panic!("{other:?}"),
         }
-        let (native, _, _) = run_natively(&built, &queue_path, &job);
-        let JobOutcome::Failure { failure_kind, failure_fingerprint, .. } = &native else { panic!("{native:?}") };
-        assert_eq!(failure_kind, "NativeUnsupported", "{native:?}");
-        assert!(failure_fingerprint.contains("holds a `Ranked<Note>`, which has no JSON form"), "{failure_fingerprint}");
     }
 }

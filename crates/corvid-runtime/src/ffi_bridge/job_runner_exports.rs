@@ -194,6 +194,40 @@ pub unsafe extern "C" fn corvid_job_argument(index: i64, plan: *const u8, plan_l
     }
 }
 
+/// [`corvid_job_argument`] for a parameter whose type holds one with no
+/// JSON form (a `List<Ranked<Note>>`), which native code holds as a record
+/// of its own and so would read. The argument is first read by `check`, a
+/// plan of the parameter's type as the program writes it, by the one
+/// decoder the interpreter's executor uses: `[]` passes, and an item is
+/// refused at its own place (`at `[0]``) in its words. Only then is it
+/// decoded by `plan`, as native code holds it.
+///
+/// # Safety
+/// `check` and `check_len` describe the parameter's type as written, and
+/// `plan`, `plan_len` and `typeinfos` as native code holds it, each as for
+/// `corvid_json_decode_typed`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_job_argument_by_written_type(
+    index: i64,
+    check: *const u8,
+    check_len: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+) -> i64 {
+    let selected = selected();
+    let (Some(argument), Some(param)) = (selected.arguments.get(index as usize), selected.params.get(index as usize)) else {
+        stop(format!("internal compiler error: the job runner read argument {index} of `{}`", selected.agent))
+    };
+    // SAFETY: `check` is a plan of the parameter's written type, as the
+    // caller promises.
+    if let Some(problem) = unsafe { super::text_reads_as_its_type::why_json_is_not_the_plans_type(check, check_len, argument) } {
+        finish(job_arguments::argument_refused(&selected.agent, param, &problem))
+    }
+    // SAFETY: as the caller promises for `plan`, `plan_len` and `typeinfos`.
+    unsafe { corvid_job_argument(index, plan, plan_len, typeinfos) }
+}
+
 /// The selected agent returned `value`: its public JSON is printed, and the
 /// job's success is recorded with the result's fingerprint. Returns 0, a
 /// word, as every runner call does.
