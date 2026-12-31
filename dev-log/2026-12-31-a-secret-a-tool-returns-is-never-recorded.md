@@ -13,7 +13,7 @@ The runtime records a tool's reply in one place, `dispatch_tool`, and did not kn
 - **The reply is read by its declared type before anything records it,** when that type can hold a `Secret` (`holds_secret`). The runtime takes the reader from the interpreter, so there is still one decoder.
 - **What was decoded is recorded, not what was sent.** The decoder passes over a field the type does not name, so `{"name": "ana", "pasword": "…"}` fits an `Account` whose `password` is optional. Desktop pointed this out. Leaving every such reply out of the trace was simpler, but `None`, `[]` and an `Err` work today and would no longer replay.
 - **A reply that does not fit is recorded as the failure alone.** A replay reaches the same failure from it.
-- **The failure quotes nothing that was sent.** It says what was expected and where. A decoder's error can quote the reply: a choice's name (`expected one of Closed, Open, found "…"`), the number a rule refused, or a map's key in the path. A test found this one.
+- **The failure quotes nothing that was sent.** It says what was expected and where. A decoder's error can quote the reply: a choice's name (`expected one of Closed, Open, found "…"`), the number a rule refused, or a map's key in the path. A test found this one. The place is shown up to the first name the program did not declare. The first version left the place out only for a type with a map in it; the automated review found that `Uncertain<Secret>` in a record's field refuses a key it does not know and puts it in the place too.
 - **A type that cannot hold a `Secret` is recorded as before,** fit or not. A developer needs to see what the tool sent.
 
 ## What else changes
