@@ -143,3 +143,61 @@ fn an_arm_whose_agent_ignores_its_argument_leaves_the_parents_value_whole() {
         16,
     );
 }
+
+/// Runs `src` on the interpreter and as a built binary under the leak
+/// detector, and holds that both answer `expected`.
+fn both_engines_answer(src: &str, expected: i64) {
+    let ir = ir_of(src);
+    let interpreted = interpret_with_slow_tool(&ir).expect("interpreter run");
+    assert_eq!(interpreted, corvid_vm::Value::Int(expected), "interpreter");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let (stdout, stderr, status) = run_with_leak_detector(&bin);
+    assert!(status.success(), "compiled binary failed: {status:?} stderr={stderr}");
+    assert_eq!(stdout.trim(), expected.to_string(), "stderr={stderr}");
+    assert_no_leaks(&stderr, src);
+}
+
+/// The interpreter with `slow_answer` answering after the time it is given,
+/// as the test tools library's does natively.
+fn interpret_with_slow_tool(ir: &corvid_ir::IrFile) -> Result<corvid_vm::Value, corvid_vm::InterpError> {
+    let runtime = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .tool("slow_answer", |args| async move {
+            let ms = args[0].as_i64().unwrap_or(0);
+            tokio::time::sleep(std::time::Duration::from_millis(ms.max(0) as u64)).await;
+            Ok(serde_json::json!(ms))
+        })
+        .build();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { corvid_vm::run_agent(ir, entry_name(ir), vec![], &runtime).await })
+}
+
+/// A `parallel:` block and a `parallel for` that call the same agent
+/// directly each run with their own plan. Both used to be looked up by the
+/// agent they call, so the `parallel for`'s one-arm plan replaced the
+/// block's two-arm one and the built program stopped at the block.
+#[test]
+fn a_block_and_a_parallel_for_calling_one_agent_keep_their_own_plans() {
+    let src = "\
+tool slow_answer(ms: Int) -> Int
+
+agent wait_for(ms: Int) -> Int:
+    return slow_answer(ms)
+
+agent main() -> Int:
+    x = 1
+    y = 2
+    parallel:
+        a = wait_for(x)
+        b = wait_for(y)
+    drained = parallel for ms in [3, 4, 5], at most 3:
+        wait_for(ms)
+    return a + b + drained[0] + drained[1] + drained[2]
+";
+    both_engines_answer(src, 15);
+}
