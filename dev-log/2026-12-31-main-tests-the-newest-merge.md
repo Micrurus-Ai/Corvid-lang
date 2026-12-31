@@ -8,6 +8,6 @@ The rule was made on 19 December for two sessions that were to push straight to 
 
 **Done by hand the same day.** The waiting runs of older merges were cancelled, 28 of `ci` and 25 of the other three workflows, each for a commit the queue had tested. Any can be run again.
 
-**Lost.** A fault that shows only after a merge, and not in the queue, is found on a run that covers several merges, so finding which one brought it takes a look at each.
+**Lost.** A red run on `main` now covers every merge since the last green one, so each is read before the newest is blamed. And a release can be tagged only on a merge that had a run of its own. Mac named both; they are in [working in parallel](../docs/internals/parallel-backend-sessions.md#pushing-to-main).
 
 **Tested.** The four files read as YAML, and the expression was read against GitHub's documentation of `push` events. Whether GitHub groups the runs so is seen only once this is on `main`.
