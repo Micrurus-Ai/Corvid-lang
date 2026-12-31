@@ -8,7 +8,7 @@ A program's own tool, or an imported Python function, could be declared to answe
 
 - **An error where no answer can work, a warning where some can.** `-> Secret` never worked. `-> Option<Secret>` works while the function answers `None`, so refusing it at once would break a program that runs. It is a warning in `STOPS_COMPILING`, dated as W0704 is.
 - **What is not known to always hold a secret is only warned about.** The walk that decides "always" names the wrappers it is sure of. A wrapper it does not name gives a warning, so a new wrapper cannot refuse a program that works. Whether a type holds a secret at all is still asked through `Type::parts`, which has no catch-all, so nothing is passed over.
-- **One list of the tools the runtime answers for.** `secret` and `random_token` are the two that can answer with a secret. The runtime had that list. It is now in `corvid-types`, where the checker can read it, and the runtime calls it. It holds each tool's answer too: a program that declares `tool secret(name: String) -> Login` is refused.
+- **One list of the tools the runtime answers for.** `secret` and `random_token` are the two that can answer with a secret. The runtime had that list. It is now in `corvid-types`, where the checker can read it, and the runtime calls it. It holds each tool's answer too: a program that declares `tool secret(name: String) -> Login` is refused. The names count for a tool only. A Python function named `random_token` is called in Python, so it is refused too; the automated review found that the first version let it through.
 - **A code of its own, E0120, and not E0105.** E0105 says a secret's text would leave the program. Here it could never come in.
 
 ## The other ways a tool is answered

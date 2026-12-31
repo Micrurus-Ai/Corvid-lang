@@ -21,11 +21,11 @@ impl Checker<'_> {
     pub(super) fn check_secret_answers(&mut self, file: &File) {
         for decl in &file.decls {
             match decl {
-                Decl::Tool(tool) => self.check_secret_answer(&tool.name, &tool.return_ty),
+                Decl::Tool(tool) => self.check_tool_answer(&tool.name, &tool.return_ty),
                 Decl::Extend(extend) => {
                     for method in &extend.methods {
                         if let ExtendMethodKind::Tool(tool) = &method.kind {
-                            self.check_secret_answer(&tool.name, &tool.return_ty);
+                            self.check_tool_answer(&tool.name, &tool.return_ty);
                         }
                     }
                 }
@@ -39,11 +39,18 @@ impl Checker<'_> {
         }
     }
 
+    /// The runtime answers a tool by its name, a method's too. A Python
+    /// function is called in Python, whatever it is named, so this
+    /// exemption is not for one.
+    fn check_tool_answer(&mut self, name: &Ident, return_ty: &TypeRef) {
+        let by_the_runtime = self.type_refs.get(&return_ty.span()).is_some_and(|ty| runtime_answers_with(&name.name, ty));
+        if !by_the_runtime {
+            self.check_secret_answer(name, return_ty);
+        }
+    }
+
     fn check_secret_answer(&mut self, name: &Ident, return_ty: &TypeRef) {
         let Some(resolved) = self.type_refs.get(&return_ty.span()).cloned() else { return };
-        if runtime_answers_with(&name.name, &resolved) {
-            return;
-        }
         let Some(at) = self.secret_reached(&resolved) else { return };
         let function = name.name.clone();
         if self.every_value_holds_a_secret(&resolved, &mut Vec::new()) {

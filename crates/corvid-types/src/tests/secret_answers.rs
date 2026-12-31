@@ -119,6 +119,15 @@ fn a_python_function_and_an_added_method_are_held_to_it() {
     let said = said_of(python);
     assert!(said[0].starts_with("E0120 `login`") && said[1].starts_with("W0218 `find`") && said.len() == 2, "{said:?}");
 
+    // A name the runtime answers for is its own only as a tool: a Python
+    // function of that name is called in Python.
+    let named_alike = "import python \"vault\" as vault effects: pure:
+    fn random_token(bytes: Int) -> Secret
+    fn secret(name: String) -> Result<Secret, String>
+";
+    let said = said_of(named_alike);
+    assert!(said.len() == 2 && said[0].starts_with("E0120 `random_token`") && said[1].starts_with("W0218 `secret`"), "{said:?}");
+
     let method = "type User:
     name: String
 
