@@ -18,6 +18,8 @@ An answer from the prompt cache came back with a count of no tokens. A provider 
 
 On Linux (WSL), on both engines: a prompt asked the same question three times under a budget that holds one charge stops when it is not `cacheable`, and runs, and replays, when it is. A declared cost is spent once for a question asked twice, read from what each arm of a `parallel:` block reports. The libraries of the runtime (1,340) and the interpreter (353), and the tests of a call that moves to another model, of function-calling prompts and of the cache on both engines.
 
+On the build of 30 December, `corvid run` stops the test's program at its second question ("used $0.0640 over budget $0.0600"), and a replay of the run recorded here stops there too.
+
 ## Not tested
 
-The new test on the code before: the fault was read there, not run. A durable job that runs again after a saved answer. A real provider. Windows and macOS before the pull request's own run.
+The built program on the code before: only its replay was at fault. A durable job that runs again after a saved answer. A real provider. Windows and macOS before the pull request's own run.
