@@ -2506,24 +2506,6 @@ action pay(amount: Decimal where between(0.30, 999.99), copies: Int where betwee
     /// field carries), and in the server's words; a range joined to it is
     /// published as a range alone is.
     #[test]
-    fn a_rule_is_read_back_from_its_bounds() {
-        let decimal = |text| corvid_decimal::Decimal::parse(text).unwrap();
-        let words = || Some("As we ask".to_string());
-        for (ty, rule) in [
-            ("Int", Refinement::Between { min: 1, max: 9, message: words() }),
-            ("Option<Int>", Refinement::Between { min: 1, max: 9, message: None }),
-            ("String", Refinement::LenBetween { min: 0, max: 5, message: None }),
-            ("String", Refinement::NotBlank { length: None, message: words() }),
-            ("String", Refinement::NotBlank { length: Some((2, 5)), message: None }),
-            ("Decimal", Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("5"), message: words() }),
-            ("Decimal", Refinement::AtMostPlaces { places: 2, range: None, message: None }),
-        ] {
-            assert_eq!(ContractBounds::of(Some(&rule), ty).rule(), Some(rule), "{ty}");
-        }
-        assert_eq!(ContractBounds::default().rule(), None);
-    }
-
-    #[test]
     fn decimal_places_are_published_as_a_number_a_pattern_and_in_words() {
         let contract = contract_for(
             "\
@@ -2567,6 +2549,25 @@ action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), we
         assert_eq!(weight["x-corvid-max-decimal-places"], 3);
         assert_eq!(weight["description"], "an exact decimal number written as a string, such as \"19.99\"; an amount with at most 3 decimal places");
         assert!(weight.get("x-corvid-minimum").is_none() && weight.get("minimum").is_none(), "{weight}");
+    }
+
+    /// What the starter reads: the rule a slot was declared with.
+    #[test]
+    fn a_rule_is_read_back_from_its_bounds() {
+        let decimal = |text| corvid_decimal::Decimal::parse(text).unwrap();
+        let words = || Some("As we ask".to_string());
+        for (ty, rule) in [
+            ("Int", Refinement::Between { min: 1, max: 9, message: words() }),
+            ("Option<Int>", Refinement::Between { min: 1, max: 9, message: None }),
+            ("String", Refinement::LenBetween { min: 0, max: 5, message: None }),
+            ("String", Refinement::NotBlank { length: None, message: words() }),
+            ("String", Refinement::NotBlank { length: Some((2, 5)), message: None }),
+            ("Decimal", Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("5"), message: words() }),
+            ("Decimal", Refinement::AtMostPlaces { places: 2, range: None, message: None }),
+        ] {
+            assert_eq!(ContractBounds::of(Some(&rule), ty).rule(), Some(rule), "{ty}");
+        }
+        assert_eq!(ContractBounds::default().rule(), None);
     }
 
     /// A built-in rule's own words are published where the rule is said
