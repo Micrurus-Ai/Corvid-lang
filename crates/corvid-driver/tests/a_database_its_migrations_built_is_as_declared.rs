@@ -311,6 +311,28 @@ fn a_role_that_may_only_read_finds_the_tables_as_declared() {
     assert!(found.iter().any(|line| line.contains("`shelves`") && line.contains("`title`")), "{found:#?}");
 }
 
+/// A column that a key's index only carries is no part of the key.
+#[test]
+fn a_column_a_keys_index_carries_is_not_a_key_column() {
+    let program = "database desk:
+    engine: sqlite
+    location: \"desk.sqlite\"
+
+table Ticket:
+    key id: Int
+    subject: String
+";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, program).unwrap();
+    let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
+    let folder = tempfile::tempdir().unwrap();
+    let covering = "CREATE TABLE \"Ticket\" (\"id\" BIGINT NOT NULL, \"subject\" TEXT NOT NULL, \"revision\" BIGINT NOT NULL, PRIMARY KEY (\"id\") INCLUDE (\"subject\"));";
+    std::fs::write(folder.path().join("001_hand_written.sql"), covering).unwrap();
+    let Some(found) = found_on_postgres(folder.path(), &schemas, "") else { return };
+    assert_eq!(found, Vec::<String>::new());
+}
+
 /// An index a person wrote under their own name serves the query it
 /// fits, on both engines: a database holding it is accepted, and one whose
 /// index is on another column is still found.

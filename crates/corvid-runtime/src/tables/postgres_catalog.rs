@@ -19,7 +19,9 @@ use tokio_postgres::Row;
 pub const STORED_COLUMNS_SQL: &str =
     // The key is read from `pg_catalog`: `information_schema` shows a
     // constraint only to a role that may change the table, so to one that
-    // may only read it every table seemed to have no key.
+    // may only read it every table seemed to have no key. A column the
+    // key's index only carries, `PRIMARY KEY (id) INCLUDE (title)`, comes
+    // after its key columns and is none.
     // A pgvector column reports `USER-DEFINED`; its type with the
     // dimension, `vector(3)`, is what the planner reads.
     "SELECT c.column_name::text,
@@ -34,8 +36,9 @@ pub const STORED_COLUMNS_SQL: &str =
                 SELECT 1 FROM pg_catalog.pg_index i
                 JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
-                JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (i.indkey::int2[])
-                WHERE i.indisprimary AND n.nspname = c.table_schema
+                CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+                WHERE i.indisprimary AND k.position <= i.indnkeyatts AND n.nspname = c.table_schema
                   AND t.relname = c.table_name AND a.attname = c.column_name
             ),
             c.is_identity = 'YES'
