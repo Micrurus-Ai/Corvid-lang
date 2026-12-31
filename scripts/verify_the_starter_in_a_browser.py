@@ -13,6 +13,10 @@ page Corvid writes:
 - every control and button has a name a screen reader can say, its own;
 - a result and a streamed item arrive in a live region that was on the page
   before them, and a refusal is an alert;
+- a box holds its input's rule and says the server's sentence for it: a
+  number out of its range, a text too short, an amount left empty or that is
+  none, and a whole number the page cannot hold exactly; nothing is sent;
+- the page's server passes `/stock` on to the app and keeps `/stockroom`;
 - text that is not JSON is said beside its box, which is marked, described
   by the sentence and given focus, and nothing is sent;
 - focus is drawn at 3:1 and text at 4.5:1, in light and in dark;
@@ -109,9 +113,49 @@ def a_box_that_is_not_json_is_said(page):
 def a_refusal_is_an_alert(page):
     form = the_form(page, "find")
     form.get_by_role("combobox", name="size", exact=True).select_option("Small")
-    form.get_by_role("textbox", name="price", exact=True).fill("x" * 300)
+    form.get_by_role("textbox", name="price", exact=True).fill("9" * 300)
     form.get_by_role("button", name="Run find", exact=True).press("Enter")
     expect(form.get_by_role("alert")).to_contain_text("400")
+
+
+def a_box_holds_its_rule(page):
+    form = the_form(page, "book")
+    sent = []
+    page.on("request", lambda request: sent.append(request.post_data_json) if request.url.endswith("/actions/book") else None)
+    boxes = {name: form.get_by_label(name, exact=True) for name in ("seats", "who", "fee", "serial")}
+    good = {"seats": "3", "who": "Ada", "fee": "12.50", "serial": "9007199254740991"}
+    for name, typed in good.items():
+        boxes[name].fill(typed)
+    send = form.get_by_role("button", name="Run book", exact=True)
+    for name, typed, sentence in (
+        ("seats", "10", "Write a number between 1 and 9."),
+        ("seats", "1.5", "Write a whole number."),
+        ("who", "A", "Write text of 2 to 5 characters."),
+        ("fee", "a lot", "Write an amount such as 12.50."),
+        # Left empty, in the browser's own words.
+        ("fee", "", None),
+        ("serial", "9007199254740993", "Write a number between -9007199254740991 and 9007199254740991."),
+    ):
+        box = boxes[name]
+        box.fill(typed)
+        send.press("Enter")
+        said = box.evaluate("box => box.validationMessage")
+        assert said and sentence in (None, said), f"`{typed}` in `{name}` is told {said!r}"
+        expect(box).to_be_focused()
+        box.fill(good[name])
+        assert box.evaluate("box => box.validationMessage") == "", f"`{name}` corrected is still refused"
+    assert not sent, f"a refused form was sent: {sent}"
+    send.press("Enter")
+    expect(form.get_by_role("status")).to_have_text("9007199254740991")
+    assert sent == [{"seats": 3, "who": "Ada", "fee": "12.50", "serial": 9007199254740991}], f"the form sent {sent}"
+
+
+def only_corvids_paths_are_passed_on(page):
+    asked = "path => fetch(path, { headers: { Accept: 'text/html' } }).then(answer => answer.text())"
+    for path in ("/stock", "/stock?from=here"):
+        assert page.evaluate(asked, path).strip() == "7", f"{path} is not passed on to the app"
+    for path in ("/stockroom", "/authors"):
+        assert '<div id="root">' in page.evaluate(asked, path), f"{path}, a page of the developer's own, is passed on to the app"
 
 
 def a_stream_is_said_as_it_arrives(page):
@@ -142,7 +186,7 @@ def it_fits_its_window(page):
     assert wide <= shown, f"the page is {wide} px wide in a window of {shown} px"
 
 
-CHECKS = [a_form_is_sent_by_keyboard, a_box_that_is_not_json_is_said, a_refusal_is_an_alert, a_stream_is_said_as_it_arrives, it_reads_and_shows_focus, it_fits_its_window]
+CHECKS = [a_form_is_sent_by_keyboard, a_box_that_is_not_json_is_said, a_box_holds_its_rule, only_corvids_paths_are_passed_on, a_refusal_is_an_alert, a_stream_is_said_as_it_arrives, it_reads_and_shows_focus, it_fits_its_window]
 
 
 def check(address: str, channel: str) -> list[str]:
