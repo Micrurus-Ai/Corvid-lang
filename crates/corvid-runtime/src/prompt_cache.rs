@@ -37,9 +37,11 @@ impl PromptCache {
         self.entries.lock().unwrap().insert(fingerprint, response);
     }
 
+    /// `response`, kept, as a later call is given it: at no cost.
     pub fn cached_response(response: LlmResponse) -> LlmResponse {
         LlmResponse {
             usage: TokenUsage::default(),
+            from_cache: true,
             ..response
         }
     }

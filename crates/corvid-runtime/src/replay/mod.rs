@@ -969,6 +969,7 @@ impl ReplaySource {
         let rendered = self.redaction.recorded_text(rendered);
         let rendered: &str = &rendered;
         let mut replayed_chunk_boundaries: Option<Vec<u64>> = None;
+        let mut from_cache = false;
         // A streamed prompt's result is recorded when its stream ends,
         // after the events of the loop that read it, so it is read from
         // wherever it lies ahead; any other call's result comes next.
@@ -1017,6 +1018,7 @@ impl ReplaySource {
                             ),
                         )
                         .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema, live_req.output_type))?;
+                    from_cache = cursor.answered_from_cache(&self.events);
                     let result_step = display_step(cursor.next_event_step(&self.events));
                     let recorded_result = match next_result(&mut cursor) {
                         TraceEvent::LlmResult {
@@ -1115,6 +1117,9 @@ impl ReplaySource {
                 self.scrubbed_results.warn_if_redacted("prompt", prompt, &recorded_result);
                 let mut resp = LlmResponse::new(recorded_result, TokenUsage::default());
                 resp.chunk_boundaries = replayed_chunk_boundaries;
+                // It cost the recorded run nothing, so a budget that run
+                // stayed within is not passed by its replay.
+                resp.from_cache = from_cache;
                 Ok(resp)
             }
             ReplayMode::Differential { .. } => {

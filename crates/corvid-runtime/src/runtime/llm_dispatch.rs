@@ -34,6 +34,11 @@ fn answer_for_the_record(resp: &LlmResponse) -> serde_json::Value {
     if let Some(confidence) = resp.confidence {
         answer["confidence"] = serde_json::json!(confidence);
     }
+    // An answer the cache gave costs nothing when the run is run again,
+    // as it did the first time.
+    if resp.from_cache {
+        answer["from_cache"] = serde_json::json!(true);
+    }
     answer
 }
 
@@ -1738,7 +1743,7 @@ impl Runtime {
             if let Some(model) = &answered_by {
                 actual_model = model.clone();
             }
-            LlmResponse { answered_by, confidence: recorded["confidence"].as_f64(), ..LlmResponse::new(recorded["response"].clone(), usage) }
+            LlmResponse { answered_by, confidence: recorded["confidence"].as_f64(), from_cache: recorded["from_cache"] == true, ..LlmResponse::new(recorded["response"].clone(), usage) }
         } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
@@ -1860,7 +1865,7 @@ impl Runtime {
         }
         if matches!(journaled, super::job_journal::Journaled::Served(_)) {
             self.record_journaled_usage(req.prompt, &actual_model, actual_adapter.clone(), resp.usage, batch);
-        } else {
+        } else if !resp.from_cache {
             // Tokens the provider did not report are bounded by bytes, as a
             // stream's are (`bounded_usage`), so the ledger and a native
             // budget are charged the bound, never $0.

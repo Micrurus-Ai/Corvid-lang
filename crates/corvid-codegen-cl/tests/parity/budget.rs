@@ -197,3 +197,69 @@ fn a_compiled_fan_out_is_refused_before_it_starts_when_the_budget_left_cannot_co
     let reason = corvid_runtime::parallel_group::fan_out_over_budget_message(5, 0.10, 0.40);
     assert!(stderr.contains(&reason), "expected `{reason}`; stderr={stderr}");
 }
+
+/// The cost each arm of a `parallel:` block reports in the trace at `path`,
+/// the least first.
+fn arm_spends(path: &std::path::Path) -> Vec<f64> {
+    let text = std::fs::read_to_string(path).expect("a trace");
+    let mut spends: Vec<f64> = text
+        .lines()
+        .filter(|line| line.contains("parallel.branch.finished"))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["payload"]["cost"].as_f64().unwrap())
+        .collect();
+    spends.sort_by(f64::total_cmp);
+    spends
+}
+
+/// A `cacheable` prompt's saved answer costs nothing: no model is asked, so
+/// the cost its prompt declares, which says what asking costs, is spent once
+/// for a question asked twice, on both engines. The spend is read from the
+/// trace: a budget cannot show it, since the compiler counts a declared cost
+/// for every call.
+#[test]
+fn a_saved_answer_is_not_charged_the_cost_its_prompt_declares() {
+    for (cacheable, spent) in [("false", 0.4), ("true", 0.2)] {
+        let src = r#"effect pricey:
+    cost: $0.2
+
+prompt answer(q: String) -> String uses pricey:
+    cacheable: CACHED
+    "Answer {q}."
+
+agent twice() -> String:
+    first = answer("one")
+    return first + answer("one")
+
+agent once() -> String:
+    return "none"
+
+agent main() -> String:
+    parallel:
+        a = twice()
+        b = once()
+    return a + b
+"#
+        .replace("CACHED", cacheable);
+        let ir = ir_of(&src);
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let runtime = corvid_runtime::Runtime::builder()
+            .llm(std::sync::Arc::new(corvid_runtime::MockAdapter::new("plain").reply("answer", serde_json::json!("an answer"))))
+            .default_model("plain")
+            .trace_to(tmp.path())
+            .build();
+        tokio::runtime::Runtime::new().unwrap().block_on(corvid_vm::run_agent(&ir, "main", vec![], &runtime)).expect("interpreter run");
+        assert_eq!(arm_spends(runtime.tracer().path()), [0.0, spent], "interpreter, cacheable: {cacheable}");
+
+        let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()]).expect("compile + link");
+        let trace = tmp.path().join("native.jsonl");
+        let output = native_command(&bin)
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_RESPONSE", "an answer")
+            .env("CORVID_MODEL", "plain")
+            .env("CORVID_TRACE_PATH", &trace)
+            .output()
+            .expect("run compiled binary");
+        assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(arm_spends(&trace), [0.0, spent], "native, cacheable: {cacheable}");
+    }
+}

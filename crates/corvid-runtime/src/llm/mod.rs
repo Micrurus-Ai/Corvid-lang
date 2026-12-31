@@ -252,6 +252,11 @@ pub struct LlmResponse {
     /// the answer charges it at this model's price
     /// ([`Self::charged_model`]).
     pub answered_by: Option<String>,
+    /// Whether the answer is one the prompt's cache kept (`cacheable`).
+    /// No model was asked, so it costs nothing: whoever charges an answer
+    /// asks this first. No count of tokens says it, since a provider that
+    /// reports none is charged a bound.
+    pub from_cache: bool,
 }
 
 impl LlmResponse {
@@ -269,6 +274,7 @@ impl LlmResponse {
             device: None,
             recorded_from: None,
             answered_by: None,
+            from_cache: false,
         }
     }
 

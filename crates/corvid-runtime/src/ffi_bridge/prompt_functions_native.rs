@@ -174,7 +174,7 @@ impl PromptFunctions for NativeFunctions<'_> {
         // The turn's price was recorded as it answered, in the runtime's
         // dispatch; a model whose price charges nothing is charged the
         // prompt's declared cost, as the interpreter charges each turn.
-        match self.declared {
+        match self.declared.filter(|_| !response.from_cache) {
             Some(declared) => super::prompt_exports::charge_declared_when_unpriced(self.state, response.charged_model(self.model), declared)
                 .map_err(NativeStop::Charge),
             None => Ok(()),

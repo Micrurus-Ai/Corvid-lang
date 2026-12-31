@@ -165,7 +165,7 @@ fn ensemble_answer(
     // recorded; answers the decoded value, its text for the vote, its
     // confidence (the model's, never above the prompt's) and its tokens.
     let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String, f64, u64), EnsembleFailure> {
-        if let Some(declared) = call.declared {
+        if let Some(declared) = call.declared.filter(|_| !response.from_cache) {
             charge_declared_when_unpriced(state, response.charged_model(model), declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
         let recorded_from = response.recorded_from.clone();
@@ -784,7 +784,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 reply_calibration = response.calibration;
                 reply_usage = response.usage;
                 reply_recorded_from = response.recorded_from.clone();
-                if let Some(declared) = declared {
+                if let Some(declared) = declared.filter(|_| !response.from_cache) {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
                     // broken configuration is a deployment bug, not a
