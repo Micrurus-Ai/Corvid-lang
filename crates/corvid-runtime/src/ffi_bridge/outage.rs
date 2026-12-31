@@ -270,13 +270,19 @@ fn pending() -> Slot {
 /// returns zero bits; anything else, and any outage in a program that
 /// cannot catch it, stops the program now.
 pub(crate) fn fail(message: String, caught: Option<Caught>) {
-    fail_held(message, caught, None, None);
+    fail_held(message, None, caught, None, None);
+}
+
+/// [`fail`] for a failure shown at its call ([`shown_at`]): `shown` is the
+/// lines it prints and the words the run's trace records.
+pub(crate) fn fail_shown(shown: (String, Option<String>), caught: Option<Caught>) {
+    fail_held(shown.0, shown.1, caught, None, None);
 }
 
 /// [`fail`] for a declared limit the program reached, `typed`, which a
 /// served stream answers with its own code before the program stops.
 pub(crate) fn fail_typed(message: String, typed: crate::public_failure_text::TypedStop) {
-    fail_held(message, None, None, Some(typed));
+    fail_held(message, None, None, None, Some(typed));
 }
 
 /// A failure that is not an outage, of kind `stop`: held inside a call a
@@ -319,35 +325,50 @@ fn fail_stop_held(
         }
         return;
     }
-    stop_program(&message, typed)
+    stop_program_saying(&message, reason.as_deref().unwrap_or(said_without_opening(&message)), typed)
 }
 
-/// End the program on a failure nothing caught: a served stream answers it
-/// first, by its declared limit's code when it is one, and the message goes to standard error.
-/// Every runtime error that stops a program ends here, so a served
-/// action's call is ended on its person's record, and charged, by the run
-/// itself ([`super::route_runner_exports::answer_stop`]).
 use super::stop_place::StopPlace;
 
+/// End the program on a failure nothing caught, `message` the whole of
+/// what it prints: a served stream answers it first, by its declared
+/// limit's code when it is one, and the message goes to standard error.
+/// Every runtime error that stops a program ends here, so a served
+/// action's call is ended on its person's record, and charged, by the run
+/// itself ([`super::route_runner_exports::answer_stop`]). The run's trace
+/// records `message` without the opening it is written with
+/// ([`said_without_opening`]), every line of it; a stop that prints more
+/// than its words, a place or a hint, says its words apart through
+/// [`stop_program_saying`].
 pub(crate) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
+    stop_program_saying(message, said_without_opening(message), typed)
+}
+
+/// [`stop_program`], printing `printed` and recording `words`: the words
+/// the program stopped with, as the interpreter records them, apart from
+/// where in the source it stopped or what a server's log adds.
+pub(crate) fn stop_program_saying(printed: &str, words: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
     // Another thread is ending the process: its answer and line are the run's.
     super::process_end::hold_if_ended_elsewhere();
     // The run's trace ends as the interpreter's does: every agent still
-    // open, then the run, failed with what the program says it stopped
-    // with.
-    crate::native_trace::run_stopped(stopped_with(message));
+    // open, then the run, failed with the words the program stopped with.
+    crate::native_trace::run_stopped(words);
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
-    say!("{message}");
+    say!("{printed}");
     super::process_end::end_process(status);
 }
 
-/// What a stop's `message` says the program stopped with: its first line,
-/// without the opening every stop is written with here (`error: ` before
-/// the interpreter's words and their place, `corvid: runtime error: `, or
-/// `corvid: `), the words a reader of the run's trace is given.
-fn stopped_with(message: &str) -> &str {
-    let first = message.lines().next().unwrap_or_default();
-    ["error: ", "corvid: runtime error: ", "corvid: "].iter().find_map(|opening| first.strip_prefix(opening)).unwrap_or(first)
+/// Stop with a held failure: its message printed, its words recorded.
+fn stop_held(held: Held) -> ! {
+    let words = held.reason.clone().unwrap_or_else(|| said_without_opening(&held.message).to_string());
+    stop_program_saying(&held.message, &words, held.typed)
+}
+
+/// A stop's `message` without the opening every stop that is not at a
+/// place is written with (`corvid: runtime error: ` or `corvid: `): its
+/// words, every line of them.
+fn said_without_opening(message: &str) -> &str {
+    ["corvid: runtime error: ", "corvid: "].iter().find_map(|opening| message.strip_prefix(opening)).unwrap_or(message)
 }
 
 /// A list read past its end, at `place` (a [`StopPlace`] record's
@@ -429,7 +450,7 @@ pub(crate) fn take_row_stop() -> Option<(String, Option<String>)> {
         }
         let held = slot.take().expect("checked above");
         drop(slot);
-        stop_program(&held.message, held.typed);
+        stop_held(held);
     }
     slot.take().map(|held| (held.message, held.reason))
 }
@@ -461,7 +482,7 @@ pub extern "C" fn corvid_library_failed() -> i64 {
         return 1;
     }
     let held = pending().take().expect("checked above");
-    stop_program(&held.message, held.typed)
+    stop_held(held)
 }
 
 /// [`fail`] for an error the runtime classifies, from the call `call`: its
@@ -486,7 +507,8 @@ fn wait_for_job(until_ms: u64, reason: &str) -> ! {
 /// [`fail_error`] for a call whose place in the source is known
 /// ([`shown_at`]).
 pub(crate) fn fail_error_at(message: String, error: &crate::RuntimeError, call: &str, place: Option<&str>) {
-    fail_error(shown_at(message, call, place), error, call);
+    let (printed, words) = shown_at(message, call, place);
+    fail_error_saying(printed, words, error, call);
 }
 
 /// The lines a built program prints when a failure of the call `call` ends
@@ -498,17 +520,22 @@ pub(crate) fn fail_error_at(message: String, error: &crate::RuntimeError, call: 
 ///
 /// What failed is `message` without the name the native line opens with
 /// (``corvid: `fetch`: ``, ``corvid: prompt `summarize`: `` or
-/// `corvid: `), which the interpreter does not print.
-pub(crate) fn shown_at(message: String, call: &str, place: Option<&str>) -> String {
-    let Some(place) = place.filter(|_| !super::library_lock::holds_stops()) else {
-        return message;
-    };
+/// `corvid: `), which the interpreter does not print. It is returned
+/// beside the lines, as the words the run's trace records, apart from the
+/// place; a failure a library's host reads, or a row holds, has none.
+pub(crate) fn shown_at(message: String, call: &str, place: Option<&str>) -> (String, Option<String>) {
+    if super::library_lock::holds_stops() {
+        return (message, None);
+    }
     let what = [format!("corvid: `{call}`: "), format!("corvid: prompt `{call}`: "), "corvid: ".to_string()]
         .iter()
         .find_map(|opening| message.strip_prefix(opening.as_str()))
         .unwrap_or(&message)
         .to_string();
-    format!("error: {what}\n{}", place.trim_end_matches('\n'))
+    match place {
+        Some(place) => (format!("error: {what}\n{}", place.trim_end_matches('\n')), Some(what)),
+        None => (message, Some(what)),
+    }
 }
 
 /// The place code generation embedded for a call (`place`, `place_len`
@@ -525,6 +552,12 @@ pub(crate) unsafe fn static_place(place: *const u8, place_len: i64) -> Option<&'
 }
 
 pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &str) {
+    fail_error_saying(message, None, error, call)
+}
+
+/// [`fail_error`], with the words the run's trace records when they are not
+/// `message` without its opening ([`shown_at`]).
+fn fail_error_saying(message: String, words: Option<String>, error: &crate::RuntimeError, call: &str) {
     if let crate::RuntimeError::JobWaiting { until_ms, reason } = error {
         wait_for_job(*until_ms, reason);
     }
@@ -542,23 +575,29 @@ pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &st
         crate::RuntimeError::TimedOut { milliseconds } => Some(crate::public_failure_text::TypedStop::Timeout { milliseconds: *milliseconds }),
         _ => None,
     };
-    fail_held(message, caught, deadline, typed);
+    fail_held(message, words, caught, deadline, typed);
 }
 
-fn fail_held(message: String, caught: Option<Caught>, deadline: Option<usize>, typed: Option<crate::public_failure_text::TypedStop>) {
+fn fail_held(
+    message: String,
+    reason: Option<String>,
+    caught: Option<Caught>,
+    deadline: Option<usize>,
+    typed: Option<crate::public_failure_text::TypedStop>,
+) {
     // A library's host reads an outage nothing in the program catches as
     // the call's status, like any other failure (LF-1).
     if caught.is_some() && (CATCHING.load(Ordering::Relaxed) || super::library_lock::in_catalog_call()) {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline, caught, stop: None, typed, reason: None, rows_own: false });
+            *slot = Some(Held { message, deadline, caught, stop: None, typed, reason, rows_own: false });
         }
         return;
     }
     if caught.is_none() {
-        return fail_stop_typed(message, LibraryStop::Error, typed);
+        return fail_stop_because(message, LibraryStop::Error, typed, reason);
     }
-    stop_program(&message, typed)
+    stop_program_saying(&message, reason.as_deref().unwrap_or(said_without_opening(&message)), typed)
 }
 
 /// What compiled code reads through the thread's slots that belongs to one
@@ -631,7 +670,7 @@ pub(crate) fn raise_outage(outage: HeldOutage) {
     let held = outage.0;
     match held.stop {
         Some(stop) => fail_stop_typed(held.message, stop, held.typed),
-        None => fail_held(held.message, held.caught, held.deadline, held.typed),
+        None => fail_held(held.message, held.reason, held.caught, held.deadline, held.typed),
     }
 }
 
@@ -732,7 +771,7 @@ pub extern "C" fn corvid_outage_taken_by_fallback() {
 pub extern "C" fn corvid_outage_stop_if_pending() {
     let held = pending().take();
     if let Some(held) = held {
-        stop_program(&held.message, held.typed);
+        stop_held(held);
     }
 }
 
@@ -838,7 +877,7 @@ mod tests {
     #[test]
     fn a_stop_is_shown_at_its_call_in_the_interpreters_words() {
         let place = "  --> src/main.cor:5:12\n   |\n 5 |     said = summarize(text)\n   |            ^^^^^^^^^^^^^^^\n";
-        let at = |message: &str, call: &str| shown_at(message.to_string(), call, Some(place));
+        let at = |message: &str, call: &str| shown_at(message.to_string(), call, Some(place)).0;
         let shown = format!("{}", place.trim_end());
         assert_eq!(at("corvid: `fetch`: tool `http` failed: refused", "fetch"), format!("error: tool `http` failed: refused\n{shown}"));
         assert_eq!(at("corvid: prompt `summarize`: the model is down", "summarize"), format!("error: the model is down\n{shown}"));
@@ -846,7 +885,7 @@ mod tests {
             at("corvid: prompt `summarize` has no recorded answer", "summarize"),
             format!("error: prompt `summarize` has no recorded answer\n{shown}")
         );
-        assert_eq!(shown_at("corvid: `fetch`: refused".into(), "fetch", None), "corvid: `fetch`: refused");
+        assert_eq!(shown_at("corvid: `fetch`: refused".into(), "fetch", None), ("corvid: `fetch`: refused".to_string(), Some("refused".to_string())));
     }
 
     /// A held outage keeps what a fallback reads of it: the kind the one
@@ -917,16 +956,19 @@ mod tests {
 }
 
 #[cfg(test)]
-mod stopped_with_tests {
-    use super::stopped_with;
+mod said_without_opening_tests {
+    use super::said_without_opening;
 
-    /// Each opening a stop is written with is left out, and the place
-    /// after the interpreter's words too.
+    /// The opening is left out, and every line after it is kept: a rule's
+    /// message may hold a line break, and the value and the rule follow it.
     #[test]
-    fn a_stop_is_recorded_with_the_words_it_says() {
-        assert_eq!(stopped_with("error: unusable reply: prompt `decide`: expected Bool, found a string\n --> a.cor:8:12"), "unusable reply: prompt `decide`: expected Bool, found a string");
-        assert_eq!(stopped_with("corvid: runtime error: division by zero, at line 2"), "division by zero, at line 2");
-        assert_eq!(stopped_with("corvid: the run's replay ended"), "the run's replay ended");
-        assert_eq!(stopped_with("held words"), "held words");
+    fn a_stop_is_recorded_with_every_line_of_its_words() {
+        assert_eq!(said_without_opening("corvid: runtime error: division by zero, at line 2"), "division by zero, at line 2");
+        assert_eq!(said_without_opening("corvid: the run's replay ended"), "the run's replay ended");
+        assert_eq!(
+            said_without_opening("corvid: runtime error: `Order.sku`: Use the format\nSKU-123456 (this value is \"x\", which `valid_sku` refuses)"),
+            "`Order.sku`: Use the format\nSKU-123456 (this value is \"x\", which `valid_sku` refuses)"
+        );
+        assert_eq!(said_without_opening("held words"), "held words");
     }
 }

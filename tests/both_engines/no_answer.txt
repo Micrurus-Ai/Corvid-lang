@@ -14,6 +14,7 @@ examples/project_board/src/main.cor: `corvid run` did not start: 3 tables do not
 examples/reading_list/src/extract.cor: `corvid run` did not start: 3 tables do not exist in their databases yet:
 examples/support_escalation_bot/src/main.cor: no handler registered for tool `lookup_order` (and native code refuses it: program calls tool `lookup_order` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
 examples/tool_call.cor: no handler registered for tool `double_int` (and native code refuses it: program calls tool `double_int` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+tests/both_engines/programs/a_rule_message_on_two_lines.cor: `Tag.name`: Keep a tag short.
 tests/both_engines/programs/an_argument_its_type_refuses.cor: argument `price` of agent `main` cannot be `example`: Write an amount such as 12.50.
 tests/both_engines/programs/calls_nest_too_deep.cor: calls nested more than 10000 deep, so the run stopped; a recursion that never reaches its base case does this
 tests/both_engines/programs/division_by_zero.cor: arithmetic error: division by zero
