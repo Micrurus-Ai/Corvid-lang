@@ -40,13 +40,10 @@ def build(cli, root, tsc):
         npm = shutil.which("npm.cmd") or shutil.which("npm")
         if not npm:
             raise RuntimeError("Install npm or pass the TypeScript bin/tsc entrypoint with --tsc")
-        # Compare the embedded assets with the compiler version that emitted them.
+        # The version the client is built with. That the page's own copies are
+        # its output is checked by verify_client_package.py.
         compiler = [npm, "exec", "--yes", "--package=typescript@5.9.3", "--", "tsc"]
     subprocess.run([*compiler, "-p", modules], cwd=root, check=True)
-
-    for packaged in (SDK / "browser").glob("*.js"):
-        if (root / "js" / packaged.name).read_text(encoding="utf-8") != packaged.read_text(encoding="utf-8"):
-            raise RuntimeError(f"Embedded SDK asset differs from tsc output: {packaged.name}")
 
 
 def prepare_browser(page, context, url, headers, root):
