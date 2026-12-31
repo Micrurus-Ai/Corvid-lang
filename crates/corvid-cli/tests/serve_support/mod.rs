@@ -478,3 +478,22 @@ pub fn open_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<
     write!(stream, "{head}\r\n{{}}").ok()?;
     Some(stream)
 }
+
+/// How long before the end of a UTC day `with_the_day_ahead` waits it out.
+const DAY_AHEAD_SECS: u64 = 120;
+
+/// Wait for the next UTC day when this one is about to end. For a test of
+/// a server's record of one day: run across midnight it has two, one for
+/// each day, as it should.
+pub fn with_the_day_ahead() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    if let Some(left) = left_of_a_short_day(now) {
+        std::thread::sleep(std::time::Duration::from_secs(left + 1));
+    }
+}
+
+/// The seconds left of the UTC day at `now`, when they are too few.
+pub fn left_of_a_short_day(now: u64) -> Option<u64> {
+    let left = 86_400 - now % 86_400;
+    (left <= DAY_AHEAD_SECS).then_some(left)
+}
