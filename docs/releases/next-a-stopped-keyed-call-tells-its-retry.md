@@ -6,7 +6,7 @@ This page is the record the next release's notes copy. It is not a release's not
 
 **A retry of a call that stopped before it answered is told so, and the action does not run again under its key.** Before, a call sent with an `Idempotency-Key` whose server stopped or crashed mid-call, or whose caller left, held its key as still running for ten minutes. A retry was told `409 retry_in_progress` for those ten minutes. After them the key was free, and a retry ran the action again, though the first call may already have done part of its work, such as a payment.
 
-Now, once the first call has been silent for three minutes, a retry gets:
+Now a retry gets the following at once when the caller left, and once the first call has been silent for three minutes when the server stopped or crashed:
 
 ```
 409 {"error": "call_stopped_part_way",

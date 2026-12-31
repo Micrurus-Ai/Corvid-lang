@@ -684,13 +684,16 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
 }
 
 /// A keyed call that still runs says so to the store while it runs, on
-/// both servers, so a retry is told it still runs however long it takes;
-/// and once its caller has left, it says so no more, so its key is freed
-/// in time. Read from the store's `seen_ms`, which only that saying
-/// writes.
+/// both servers, so a retry is told it still runs however long it takes.
+/// Once its caller has left, it says so no more, and the server that
+/// stopped it keeps the answer for a call that stopped part way at once,
+/// so its retry is told so and nothing runs again under the key. Read from
+/// the store, where only that saying writes `seen_ms`, and where nothing
+/// but the server writes an answer before a retry arrives.
 #[test]
 fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
     use std::io::Write;
+    let mut names_a_run = Vec::new();
     for server in servers() {
         let desk = Desk::open(server);
         let store = desk.dir.path().join("state").join("answered_calls.sqlite");
@@ -726,7 +729,21 @@ fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
         let after = seen("left-1");
         std::thread::sleep(Duration::from_millis(1_000));
         assert_eq!(seen("left-1"), after, "{server:?}: a call whose caller left says no more that it runs");
+        let kept: Option<i64> = rusqlite::Connection::open(&store).unwrap().query_row("select status from answered_calls where key = 'left-1'", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, Some(409), "{server:?}: the server that stopped the call kept its answer before any retry came");
+
+        // Its retry is told the first call stopped part way, and nothing runs.
+        let retry = desk.send("POST", "/actions/patient", body, &serve_support::with(&desk.helper, ("Idempotency-Key", "left-1")));
+        assert_eq!((retry.status, &retry.body["error"], retry.header("idempotent-replayed")), (409, &json!("call_stopped_part_way"), Some("true")), "{server:?}: {retry:?}");
+        assert_eq!(
+            retry.body["detail"],
+            "the first call with this key stopped before it answered, and may have done part of its work; look at what it did before you send it again with a new key",
+            "{server:?}"
+        );
+        names_a_run.push((server, retry.body.get("run").map(|run| run.is_string())));
     }
+    let named: Vec<Option<bool>> = names_a_run.iter().map(|(_, named)| *named).collect();
+    assert!(named.windows(2).all(|pair| pair[0] == pair[1]), "both servers name the first call's run alike: {names_a_run:?}");
 }
 
 /// A built server that stops a runner itself, because the runner did not

@@ -3421,22 +3421,37 @@ async fn keep_answer(call: String, response: Response) -> Response {{
         "body": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
     }})
     .to_string();
-    let kept = tokio::task::spawn_blocking(move || -> Result<(), String> {{
-        let mut child = handler_command().and_then(|mut command| command.env(KEEP_ANSWER_ENV, "1").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()).map_err(|error| error.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {{
-            use std::io::Write;
-            stdin.write_all(given.as_bytes()).map_err(|error| error.to_string())?;
-        }}
-        let out = child.wait_with_output().map_err(|error| error.to_string())?;
-        if out.status.success() {{ Ok(()) }} else {{ Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }}
-    }})
-    .await;
+    let kept = tokio::task::spawn_blocking(move || hand_to_keep(&given)).await;
     match kept {{
         Ok(Ok(())) => {{}}
         Ok(Err(problem)) => say!("corvid server: an answer could not be kept for retries: {{problem}}"),
         Err(error) => say!("corvid server: an answer could not be kept for retries: {{error}}"),
     }}
     Response::from_parts(parts, axum::body::Body::from(bytes))
+}}
+
+/// Keep, for the first call with its key named `call`, the answer for a
+/// call that stopped part way: this server stopped its runner because its
+/// caller left. The runner keeps it in the store, as it keeps an answer
+/// ([`keep_answer`]); `run` is the call's run, which the answer names.
+fn keep_stopped(call: &str, run: Option<&str>) {{
+    let call: serde_json::Value = serde_json::from_str(call).unwrap_or(serde_json::Value::Null);
+    let given = serde_json::json!({{ "call": call, "stopped": true, "run": run }}).to_string();
+    if let Err(problem) = hand_to_keep(&given) {{
+        say!("corvid server: the answer for a call stopped part way could not be kept for retries: {{problem}}");
+    }}
+}}
+
+/// Hand `given` to a short run of the runner that keeps it in the store
+/// (`KEEP_ANSWER_ENV`): an answer, or a call stopped part way.
+fn hand_to_keep(given: &str) -> Result<(), String> {{
+    let mut child = handler_command().and_then(|mut command| command.env(KEEP_ANSWER_ENV, "1").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()).map_err(|error| error.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {{
+        use std::io::Write;
+        stdin.write_all(given.as_bytes()).map_err(|error| error.to_string())?;
+    }}
+    let out = child.wait_with_output().map_err(|error| error.to_string())?;
+    if out.status.success() {{ Ok(()) }} else {{ Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }}
 }}
 
 /// End the activity entry `id` of an action call whose run this server
@@ -3772,6 +3787,12 @@ fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio
                     let _ = child.wait();
                     let _ = stderr_reader.join();
                     let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+                    // The first call with its key, stopped before it
+                    // answered: a retry is told at once that it stopped part
+                    // way, as `corvid serve` keeps it when it drops the call.
+                    if let Some(call) = keep.lock().unwrap().take() {{
+                        keep_stopped(&call, run.as_deref());
+                    }}
                     if let Some(id) = activity.lock().unwrap().take() {{
                         if end_caller_left(&id) {{
                             let route = left.as_ref().map(|(_, route)| route.as_str()).unwrap_or_default();

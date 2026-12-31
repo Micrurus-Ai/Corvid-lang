@@ -1,10 +1,12 @@
 # A keyed call that stopped part way tells its retry so
 
-Slice 1 of [the proposal](../docs/proposals/a-stopped-keyed-call-tells-its-retry.md), readiness 796, approved by the owner in writing on 2026-12-31 (relayed by Desktop).
+Slices 1 and 2 of [the proposal](../docs/proposals/a-stopped-keyed-call-tells-its-retry.md), readiness 796, approved by the owner in writing on 2026-12-31 (relayed by Desktop).
 
 ## What it is
 
-A call sent with an `Idempotency-Key` that stopped before it answered (its server stopped or crashed, or its caller left) left its key held as still running for ten minutes of silence. After that the key was free, and a retry ran the action again, though the first call may already have done part of its work. Now the store `corvid_runtime::answered_calls`, which both servers call, judges a call silent for three of its sayings (three minutes) stopped part way. It keeps an answer of its own for it, `409 call_stopped_part_way`, which names the first call's run when that is known. That answer is kept for the declared time, so nothing runs a second time under the key.
+A call sent with an `Idempotency-Key` that stopped before it answered (its server stopped or crashed, or its caller left) left its key held as still running for ten minutes of silence. After that the key was free, and a retry ran the action again, though the first call may already have done part of its work. Now the store `corvid_runtime::answered_calls`, which both servers call, judges a call silent for three of its sayings (three minutes) stopped part way. It keeps an answer of its own for it, `409 call_stopped_part_way`, which names the first call's run when that is known. That answer is kept for the declared time, so nothing runs a second time under the key. When the caller leaves, the server that stops the call keeps that answer at once, on both servers:
+- `corvid serve` keeps it from a guard dropped with the call's work;
+- a built server keeps it where it stops the runner, through the same short runner run that keeps an answer (`hand_to_keep`, now the one place both use).
 
 ## Decisions
 
@@ -13,7 +15,7 @@ A call sent with an `Idempotency-Key` that stopped before it answered (its serve
 - **The kept time of a stopping counts from when it was judged.** A call can be judged silent long after it arrived, and its answer would otherwise expire at once.
 - **The silent wait is three sayings**, and it shrinks with the test switch for the saying.
 - **Another input to a stopped key is refused** (`422 idempotency_key_reused`): running again takes a new key.
-- **The run is named by `runs_as`, with the arrival unchanged.** Each server knows the run when it admits a call, and slice 2 calls it from both servers. Until then, the answer names no run.
+- **The run is named at arrival.** Each server knows the call's run when it admits it, and names it only when the program records its requests, as its answers name a run in `Corvid-Run`. So a crash's answer can name the run, and one write is enough.
 - **What a caller sees** is what the owner was told: the answer and its words, at once when the server knows (slice 2), after about three minutes when it could not. Letting a keyed call finish after its caller leaves is not part of this.
 
 ## Found
@@ -31,6 +33,7 @@ On macOS:
   - the silent wait is three sayings;
   - retries arriving at once on separate connections are all told it stopped;
   - an old store is read;
+- `a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves`, on both servers, extended. A caller leaves part way. The store holds the `409` before any retry arrives, so the server kept it, not the silent wait. The retry is told `call_stopped_part_way` in the proposal's words, and both servers name a run alike. With `corvid serve`'s guard disabled, it failed for serve; with the built server's keeping disabled, it failed for the built server;
 - the servers' tests that send keyed calls, listed in the pull request.
 
 The new tests are written against the new API, so they could not run before the change. Before it, a retry after three minutes was told `retry_in_progress`, and after ten minutes it ran the action (`Arrival::First`), which these tests refuse.
