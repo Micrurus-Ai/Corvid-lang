@@ -6,6 +6,7 @@
 //!
 //! See `ARCHITECTURE.md` §5 for the high-level design.
 
+pub mod counted;
 pub mod decl;
 pub mod effect;
 pub mod expr;
@@ -25,6 +26,7 @@ pub mod stmt;
 pub mod ty;
 pub mod visit;
 
+pub use counted::counted;
 pub use decl::*;
 pub use effect::*;
 pub use expr::*;

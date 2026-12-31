@@ -1,8 +1,3 @@
 # Programs the two engines disagree on, each with the kind of difference.
 # Each is a defect. Held by scripts/both_engines.py: this list may only shrink.
-docs/book/15-testing.md program 8: their traces differ at event 7: the interpreter recorded `agent_finished`, native code nothing
 tests/corpus/combined_all.cor: they print different answers
-tests/corpus/confidence_high.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing
-tests/corpus/float_prompt.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing
-tests/corpus/int_prompt.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing
-tests/corpus/trust_bool.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing

@@ -505,7 +505,7 @@ impl ReplaySource {
                                     ..
                                 } if *expected_ok == ok
                                     && expected_result.as_ref() == result
-                                    && expected_error.as_deref() == error
+                                    && same_error(expected_error.as_deref(), error)
                             )
                         },
                         "run_completed",
@@ -528,7 +528,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_run_completion_divergence(RunCompletionDivergence {
                                 step,
@@ -566,7 +566,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_mutation_run_completion_divergence(
                                 RunCompletionDivergence {
@@ -1718,6 +1718,15 @@ mod tests {
         assert!(message.contains("Basic <redacted>"), "the live call is shown redacted");
         assert!(!message.contains(OLD_TRACE_SECRET), "a divergence message printed the secret");
     }
+}
+
+/// Whether a run ended with the same failure it was recorded with. A
+/// record written by an earlier release carries the failure's place as
+/// `[141..149] ` before its words; that place moves whenever the source is
+/// edited, and the words are what the run said, so the place is left out
+/// on both sides.
+fn same_error(recorded: Option<&str>, live: Option<&str>) -> bool {
+    recorded.map(crate::source_position::without_position) == live.map(crate::source_position::without_position)
 }
 
 /// A tool call's recorded result: the next event, or for a streamed call

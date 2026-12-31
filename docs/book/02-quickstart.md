@@ -192,7 +192,7 @@ The compiler refuses:
     │ Help: add `approve Refund(arg1, arg2)` on the line before this call
 ────╯
 
-1 error(s) found.
+1 error found.
 ```
 
 ## Step 6 — Add `approve`, watch it pass

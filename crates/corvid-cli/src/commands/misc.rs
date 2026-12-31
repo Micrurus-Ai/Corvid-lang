@@ -152,9 +152,9 @@ pub(crate) fn cmd_check(file: &Path, native: bool) -> Result<u8> {
             println!("ok: {} — no errors", file.display());
         } else {
             println!(
-                "ok: {} — no errors ({} warning(s) above)",
+                "ok: {} — no errors ({} above)",
                 file.display(),
-                result.warnings.len()
+                corvid_ast::counted(result.warnings.len(), "warning")
             );
         }
         if native {

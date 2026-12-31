@@ -254,7 +254,7 @@ impl fmt::Display for IsolationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             IsolationError::ParseFailure(errs) => {
-                write!(f, "source failed to parse: {} error(s)", errs.len())
+                write!(f, "source failed to parse: {}", corvid_ast::counted(errs.len(), "error"))
             }
             IsolationError::UnsupportedDeltaClass(key) => {
                 write!(f, "no isolator handles delta key `{key}`")

@@ -1996,8 +1996,8 @@ impl<'ir> Interpreter<'ir> {
         if args.len() != closure.arity() {
             return Err(InterpError::new(
                 InterpErrorKind::DispatchFailed(format!(
-                    "closure expects {} argument(s), got {}",
-                    closure.arity(),
+                    "closure expects {}, got {}",
+                    corvid_ast::counted(closure.arity(), "argument"),
                     args.len()
                 )),
                 span,

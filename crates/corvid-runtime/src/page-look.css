@@ -432,6 +432,18 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
   h1 { font-size: 1.625rem; }
   h1 + p { margin-bottom: 1.75rem; }
 }
+/* Under a finger. What a mouse points at exactly, a finger covers, so
+   where the pointer is a finger every button, field and choice is at least
+   44 px high and wide. A box and a dot stay their size: the words beside
+   them are pressed too. With a mouse nothing changes. */
+@media (pointer: coarse) {
+  button, input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="range"]), select { min-height: 2.75rem; }
+  button { min-width: 2.75rem; }
+  label:has(input[type="checkbox"], input[type="radio"]) { min-height: 2.75rem; }
+  form:has(> label:only-of-type):has(textarea[data-corvid-grows]) > label > textarea { min-height: 2.75rem; padding-right: 3.25rem; }
+  form:has(> label:only-of-type):has(textarea[data-corvid-grows]) > button,
+  form:has(> label:only-of-type):has(textarea[data-corvid-grows]) > button:hover { bottom: 0; height: 2.75rem; right: 0; width: 2.75rem; }
+}
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
