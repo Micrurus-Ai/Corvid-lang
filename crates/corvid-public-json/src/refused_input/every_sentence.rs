@@ -113,11 +113,11 @@ fn in_a_form(ty: &Type, rule: Option<&Refinement>, texts: &[&str]) -> Refused {
         Ok(FieldTexts::Absent) => (J::Null, None),
         Ok(FieldTexts::One(raw)) => match read(raw) {
             Ok(value) => (value, Some(raw)),
-            Err(why) => return refused_text(why, Some(raw)),
+            Err(why) => return refused_text(why.in_a_place_held_to(rule), Some(raw)),
         },
         Ok(FieldTexts::Many(values)) => match values.iter().map(|raw| read(raw)).collect::<Result<Vec<_>, _>>() {
             Ok(values) => (J::Array(values), None),
-            Err(why) => return refused_text(why, first),
+            Err(why) => return refused_text(why.in_a_place_held_to(rule), first),
         },
     };
     if let Err(refused) = crate::decode(&value, ty, &by_id, UnknownFields::Reject, &mut Unbuilt) {
@@ -342,6 +342,22 @@ fn rows() -> Vec<Row> {
         },
         Row {
             group: KIND,
+            what: "`between(1, 6)` on an `Int`, sent a whole number too large to hold",
+            old_json: "must be Int",
+            old_text: "`18446744073709551615` is not a whole number this program can hold",
+            refused: both(&Type::Int, Some(&between), json!(18446744073709551615u64), "18446744073709551615"),
+            new: "Write a number between 1 and 6.",
+        },
+        Row {
+            group: KIND,
+            what: "`between(1, 6) else \"Book 1 to 6 seats.\"` on an `Int`, sent a whole number too large to hold",
+            old_json: "must be Int",
+            old_text: "`18446744073709551615` is not a whole number this program can hold",
+            refused: both(&Type::Int, Some(&between.clone().with_message(Some("Book 1 to 6 seats.".into()))), json!(18446744073709551615u64), "18446744073709551615"),
+            new: "Book 1 to 6 seats.",
+        },
+        Row {
+            group: KIND,
             what: "`Float`, sent `two`",
             old_json: "must be Float",
             old_text: "`two` is not a number",
@@ -357,6 +373,7 @@ fn rows() -> Vec<Row> {
             new: "Write true or false.",
         },
         Row { group: KIND, what: "`String`, sent a number", old_json: "must be String", old_text: NONE, refused: vec![in_json(&Type::String, None, json!(7))], new: "Write text." },
+        Row { group: KIND, what: "`String`, sent text with a NUL character in it", old_json: "(it was taken)", old_text: "(it was taken)", refused: both(&Type::String, None, json!("ab\0cd"), "ab\0cd"), new: "Write text without a NUL character (the character with the number 0)." },
         Row {
             group: KIND,
             what: "`Decimal`, sent `12,50` or left empty",
