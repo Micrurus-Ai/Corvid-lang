@@ -593,3 +593,40 @@ async fn a_job_resumed_across_a_reworded_refusal_is_served_its_retry() {
     assert_eq!(served.value, json!("from the earlier release"));
     assert_eq!(count(), 2);
 }
+
+/// A `cacheable` prompt answered from this process's cache is in a held
+/// request's record all the same. The approval's run, on a server started
+/// again since and so with an empty cache, goes on from that answer. It was
+/// refused as work that had changed, and the approval could only be denied.
+#[tokio::test]
+async fn an_answer_from_the_cache_is_in_a_held_requests_record() {
+    use crate::granted_approval::GrantedApprover;
+    use crate::held_record::{HeldRecord, RecordsInMemory};
+    let server = |says: &str| {
+        let adapter = crate::llm::mock::MockAdapter::new("m").reply("summarize", serde_json::json!(says));
+        Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("m").build()
+    };
+    let ask = || LlmRequest {
+        output_type: None,
+        cache_point: None,
+        declared_in: None,
+        prompt: "summarize".into(),
+        model: "m".into(),
+        rendered: "Summarize the order".into(),
+        args: vec![],
+        output_schema: None,
+        sampling: Default::default(),
+        messages: vec![],
+    };
+    let store = std::sync::Arc::new(RecordsInMemory::default());
+    let before = server("two chairs");
+    before.call_llm_cacheable(ask(), true).await.unwrap();
+    let held = before.with_held_record(std::sync::Arc::new(HeldRecord::first_run(store.clone(), "k")));
+    assert_eq!(held.call_llm_cacheable(ask(), true).await.unwrap().value, "two chairs", "from the cache");
+
+    let granted = std::sync::Arc::new(GrantedApprover::steps(vec![("Ship".into(), vec![])], "next".into()));
+    let after = server("three chairs").with_held_record(std::sync::Arc::new(HeldRecord::approved_run(store, "k", granted.clone())));
+    let served = after.call_llm_cacheable(ask(), true).await.expect("the record holds the answer the reviewer was shown");
+    assert_eq!(served.value, "two chairs");
+    assert_eq!(granted.work_changed(), None);
+}

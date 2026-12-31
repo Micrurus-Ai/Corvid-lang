@@ -18,6 +18,15 @@ use corvid_trace_schema::TraceEvent;
 
 use super::{Runtime, APPROVAL_TOKEN_SCOPE_ONE_TIME, APPROVAL_TOKEN_TTL_MS};
 
+/// A model's answer as a job's journal or a held request's record keeps it.
+fn answer_for_the_record(resp: &LlmResponse) -> serde_json::Value {
+    let mut answer = serde_json::json!({ "response": resp.value, "usage": resp.usage });
+    if let Some(model) = &resp.answered_by {
+        answer["answered_by"] = serde_json::json!(model);
+    }
+    answer
+}
+
 impl Runtime {
     // ---- dispatch helpers ----
 
@@ -1598,13 +1607,38 @@ impl Runtime {
                 output_type: req.output_type.map(str::to_string),
             });
         }
+        // In a durable job, an answer an earlier attempt recorded is served
+        // instead of asking the provider again (batch requests BR-1). A
+        // streamed prompt is journaled by `call_llm_stream` when its stream
+        // ends; a request with a tool turn belongs to a function-calling
+        // prompt, which journals its own turns.
+        // A held request's run has no such prompt journal, so there its
+        // turns are looked up here too.
+        // The record is asked before the prompt's cache: the cache is this
+        // process's, and the run goes on from what the record holds.
+        let journaled = if !streamed && (req.tool_turn.is_none() || self.journals_prompt_turns()) {
+            self.journal_lookup(
+                "model",
+                serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
+            )?
+        } else {
+            super::job_journal::Journaled::Off
+        };
         let cache_fingerprint = if cacheable && replay.is_none() {
             Some(PromptCache::fingerprint(req))
         } else {
             None
         };
-        if let Some(fingerprint) = cache_fingerprint.as_deref() {
+        let recorded = matches!(journaled, super::job_journal::Journaled::Served(_));
+        if let Some(fingerprint) = cache_fingerprint.as_deref().filter(|_| !recorded) {
             if let Some(cached) = self.prompt_cache.get(fingerprint) {
+                let cached = PromptCache::cached_response(cached);
+                // An answer from the cache is one this run went on from, as
+                // one the provider gives is: another process, which has
+                // another cache, finds it in the record.
+                if let super::job_journal::Journaled::Record(label) = &journaled {
+                    self.journal_record(label, &answer_for_the_record(&cached))?;
+                }
                 if self.tracer.is_enabled() {
                     self.tracer.emit(TraceEvent::PromptCache {
                         ts_ms: now_ms(),
@@ -1635,7 +1669,7 @@ impl Runtime {
                         device: None,
                     });
                 }
-                return Ok(PromptCache::cached_response(cached));
+                return Ok(cached);
             }
         }
         let mut actual_model = live_model_override
@@ -1649,21 +1683,6 @@ impl Runtime {
         };
         let mut result_trace_model = trace_model.to_string();
         let mut result_trace_model_version = trace_model_version.clone();
-        // In a durable job, an answer an earlier attempt recorded is served
-        // instead of asking the provider again (batch requests BR-1). A
-        // streamed prompt is journaled by `call_llm_stream` when its stream
-        // ends; a request with a tool turn belongs to a function-calling
-        // prompt, which journals its own turns.
-        // A held request's run has no such prompt journal, so there its
-        // turns are looked up here too.
-        let journaled = if !streamed && (req.tool_turn.is_none() || self.journals_prompt_turns()) {
-            self.journal_lookup(
-                "model",
-                serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
-            )?
-        } else {
-            super::job_journal::Journaled::Off
-        };
         let resp = if let super::job_journal::Journaled::Served(recorded) = &journaled {
             let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
             // An answer another model gave when the call failed is charged
@@ -1771,11 +1790,7 @@ impl Runtime {
             }
         };
         if let super::job_journal::Journaled::Record(label) = &journaled {
-            let mut answer = serde_json::json!({ "response": resp.value, "usage": resp.usage });
-            if let Some(model) = &resp.answered_by {
-                answer["answered_by"] = serde_json::json!(model);
-            }
-            self.journal_record(label, &answer)?;
+            self.journal_record(label, &answer_for_the_record(&resp))?;
         }
         if let Some(fingerprint) = cache_fingerprint.as_deref() {
             self.prompt_cache
