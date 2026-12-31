@@ -132,11 +132,7 @@ pub(super) fn lower_yield(
     runtime: &RuntimeFuncs,
     value: ClValue,
 ) {
-    let word = match builder.func.dfg.value_type(value) {
-        I8 => builder.ins().uextend(I64, value),
-        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
-        _ => value,
-    };
+    let word = crate::lowering::public_json::value_word(builder, value);
     let yield_ref = module.declare_func_in_func(runtime.stream_yield, builder.func);
     builder.ins().call(yield_ref, &[word]);
 }

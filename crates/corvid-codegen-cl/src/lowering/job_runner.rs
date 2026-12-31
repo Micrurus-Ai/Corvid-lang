@@ -249,11 +249,7 @@ fn emit_job_run(
             // The result's public JSON by its declared type, a grounded
             // value with its sources, as the interpreter's executor encodes
             // it, before the trace reads the plain value out.
-            let word = match builder.func.dfg.value_type(value) {
-                I8 => builder.ins().uextend(I64, value),
-                F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
-                _ => value,
-            };
+            let word = crate::lowering::public_json::value_word(builder, value);
             let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, &agent.return_ty, agent.span)?;
             let plan = module.declare_data_in_func(plan, builder.func);
             let plan = builder.ins().symbol_value(I64, plan);
