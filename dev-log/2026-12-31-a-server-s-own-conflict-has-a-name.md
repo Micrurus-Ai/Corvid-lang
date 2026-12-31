@@ -16,7 +16,7 @@ The generated Python client has no way to send an `Idempotency-Key`, and the Typ
 
 ## Tested
 
-@@GATE@@
+On Windows. `a_servers_own_conflict_is_not_an_actions_answer` for the generated Python client, and `scripts/verify_client_package.py` for the packed TypeScript one: with status `409`, a returned `Conflict` is the action's `Err`, the two retry refusals are thrown with their name, and a body with no name has none. `scripts/verify_react_package.py`, the tests of `corvid-abi`, the command's tests that generate a client, the page scripts' tests, `verify --corpus` and the launch check pass.
 
 ## Not tested
 
