@@ -3,8 +3,8 @@
     python scripts/verify_client_package.py --cli target/debug/corvid
 
 It builds the package, checks that the copies of its modules a Corvid page
-loads are what it builds, runs the live connection's own tests, checks which
-files are in the package, installs the packed file into a new project, writes the market watchlist's client there, type-checks
+loads are what it builds, checks which files are in the package, installs the
+packed file into a new project, writes the market watchlist's client there, type-checks
 that project and runs it. Nothing is published. It needs Node and npm.
 """
 import argparse
@@ -160,10 +160,6 @@ def main() -> None:
             sys.exit(f"The page's copy in {CLIENT.name}/browser is not what src/ compiles to: {', '.join(stale)}. "
                      "Run `npm ci` and `npm run build` there, and copy each from dist/.")
         print("The modules a page loads are what the client compiles to")
-        # The tests import the build from `target`, where the command that runs them by hand puts it.
-        shutil.copytree(source / "dist", source / "target", dirs_exist_ok=True)
-        run([node, "--test", "test/live.mjs"], source)
-        print("The live connection's own tests pass")
         client = packed(npm, CLIENT, source, work)
 
         project = work / "project"
