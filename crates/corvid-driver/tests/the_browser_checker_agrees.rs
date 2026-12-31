@@ -40,6 +40,10 @@ const BROKEN: &[(&str, &str)] = &[
     ),
     ("a value chosen by a condition with two types", "agent main() -> String:\n    done = true\n    return \"finished\" if done else 0\n"),
     ("a value chosen by a condition without else", "agent main() -> String:\n    done = true\n    return \"finished\" if done\n"),
+    // What only follows from a line that does not parse is not said.
+    ("a use of a declaration that does not parse", "agent greeting(name: String -> String:\n    return name\n\nagent main() -> String:\n    return greeting(\"Ada\")\n"),
+    ("a mistake of its own beside a line that does not parse", "agent main() -> String:\n    return \"finished\" if true\n\nagent other() -> Int:\n    return \"two\"\n"),
+    ("a line that does not parse in a file that imports", "import \"std:io\" as io\n\nagent main() -> String:\n    return \"finished\" if true\n"),
     ("text added to a number", "agent main() -> String:\n    return \"total: \" + 3\n"),
     (
         "a prompt answered with the wrong type",

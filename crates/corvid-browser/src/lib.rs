@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use corvid_ast::Span;
 use corvid_resolve::{resolve, ResolveError};
 use corvid_syntax::errors::{LexError, ParseError};
+use corvid_syntax::broken_declarations::{broken_declarations_in, BrokenDeclaration};
 use corvid_syntax::{lex, parse_file};
 use corvid_types::{typecheck_with_config, typecheck_with_config_and_modules, TypeError};
 use serde::Serialize;
@@ -138,17 +139,24 @@ pub fn check(source: &str) -> CheckResult {
         return result;
     }
 
+    let broken = broken_declarations_in(source);
     let resolved = resolve(&file);
-    for e in resolved.errors.iter().cloned() {
+    for e in resolved.errors.iter().filter(|e| !follows_from(&broken, e.span, &e.message(source))).cloned() {
         diagnostics.push(diag_from_resolve(e, source));
     }
 
     let checked = typecheck_with_config(&file, &resolved, None);
-    for e in checked.errors.iter().cloned() {
+    for e in checked.errors.iter().filter(|e| !follows_from(&broken, e.span, &e.message())).cloned() {
         diagnostics.push(diag_from_type(e, source));
     }
 
     finalize(diagnostics)
+}
+
+/// Whether an error only follows from a declaration that does not parse,
+/// and so is not shown, as `corvid check` does not show it.
+fn follows_from(broken: &[BrokenDeclaration], span: Span, message: &str) -> bool {
+    broken.iter().any(|declaration| declaration.touches(span.start, message))
 }
 
 fn finalize(diagnostics: Vec<Diagnostic>) -> CheckResult {
@@ -251,7 +259,8 @@ pub fn check_project(files: &HashMap<String, String>, entry: &str) -> CheckResul
         &resolution,
     );
 
-    for e in checked.errors.iter().cloned() {
+    let broken = broken_declarations_in(entry_module.source.as_str());
+    for e in checked.errors.iter().filter(|e| !follows_from(&broken, e.span, &e.message())).cloned() {
         let mut d = diag_from_type(e, entry_module.source.as_str());
         d.path = Some(entry_path_key.clone());
         diagnostics.push(d);

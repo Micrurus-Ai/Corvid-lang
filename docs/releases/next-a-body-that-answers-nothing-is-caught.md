@@ -7,3 +7,7 @@
 ## What stopped compiling
 
 **E0276: a body that says it returns a value and has no `return`.** Every call of it was handed nothing and stopped the program. The usual cause is a last line that is the answer: write `return` before it.
+
+## Fixed
+
+- **The playground shows a line it cannot read alone, as `corvid check` does.** It also showed errors that only followed from that line, such as an unknown name for a declaration that did not parse.
