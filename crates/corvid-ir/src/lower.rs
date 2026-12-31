@@ -1948,7 +1948,7 @@ impl<'a> Lowerer<'a> {
                                 // Shorthand reads the local of the
                                 // same name, with the type the checker
                                 // gave that read.
-                                None => IrExpr {
+                                None => self.without_what_ends_here(IrExpr {
                                     kind: match self.bindings.get(&f.name.span) {
                                         Some(Binding::Local(id)) => IrExprKind::Local {
                                             local_id: *id,
@@ -1961,7 +1961,7 @@ impl<'a> Lowerer<'a> {
                                     },
                                     ty: self.remap_value_type(self.types.get(&f.name.span).cloned().unwrap_or(Type::Unknown)),
                                     span: f.name.span,
-                                },
+                                }),
                             };
                             (f.name.name.clone(), value)
                         })
@@ -2134,35 +2134,29 @@ impl<'a> Lowerer<'a> {
             ty: ty.clone(),
             span: e.span(),
         };
-        // Provenance Propagation D5 (slice 7b): if the typechecker
-        // flagged this span as a silent `Grounded<T> -> T` coercion
-        // site, wrap the lowered expression in `UnwrapGrounded` so
-        // the discard is IR-visible. The inner `IrExpr` keeps its
-        // `Grounded<T>` IR type; the wrapper's outer type is the
-        // stripped inner. `@grounded_pure` (slice 9) walks for
-        // `UnwrapGrounded` to fail the moat.
-        if self.confidence_dropped_sites.contains(&e.span()) && !self.grounded_coercion_sites.contains(&e.span()) {
-            return IrExpr {
-                kind: IrExprKind::UnwrapGrounded { value: Box::new(lowered) },
-                ty,
-                span: e.span(),
+        self.without_what_ends_here(lowered)
+    }
+
+    /// `lowered` without the source or the confidence that ends where it is
+    /// written. Provenance Propagation D5 (slice 7b): if the typechecker
+    /// flagged its span as a silent `Grounded<T> -> T` coercion site, it is
+    /// wrapped in `UnwrapGrounded` so the discard is IR-visible. The inner
+    /// `IrExpr` keeps its `Grounded<T>` IR type; the wrapper's outer type is
+    /// the stripped inner. `@grounded_pure` (slice 9) walks for
+    /// `UnwrapGrounded` to fail the moat.
+    fn without_what_ends_here(&self, lowered: IrExpr) -> IrExpr {
+        let (ty, span) = (lowered.ty.clone(), lowered.span);
+        if self.grounded_coercion_sites.contains(&span) {
+            let ty = match ty {
+                Type::Grounded(inner) => *inner,
+                other => other,
             };
+            return IrExpr { kind: IrExprKind::UnwrapGrounded { value: Box::new(lowered) }, ty, span };
         }
-        if self.grounded_coercion_sites.contains(&e.span()) {
-            let unwrapped_ty = match &ty {
-                Type::Grounded(inner) => inner.as_ref().clone(),
-                other => other.clone(),
-            };
-            IrExpr {
-                kind: IrExprKind::UnwrapGrounded {
-                    value: Box::new(lowered),
-                },
-                ty: unwrapped_ty,
-                span: e.span(),
-            }
-        } else {
-            lowered
+        if self.confidence_dropped_sites.contains(&span) {
+            return IrExpr { kind: IrExprKind::UnwrapGrounded { value: Box::new(lowered) }, ty, span };
         }
+        lowered
     }
 
     /// Lower one replay arm. The body is lowered in the same

@@ -156,6 +156,7 @@ impl<'a> Checker<'a> {
                             arg.span(),
                         ));
                     }
+                    self.record_if_grounded_coercion(&got, pty, arg.span());
                 }
                 (*ret).clone()
             }
@@ -725,6 +726,10 @@ impl<'a> Checker<'a> {
                             arg.span(),
                         ));
                     }
+                    // A bound says how many times to go round, as a
+                    // condition says whether to: its confidence ends there.
+                    self.record_if_grounded_coercion(&t, &Type::Int, arg.span());
+                    self.confidence_lost_sites.remove(&arg.span());
                 }
                 Type::List(Box::new(Type::Int))
             }
@@ -1563,6 +1568,7 @@ impl<'a> Checker<'a> {
                         arg.span(),
                     ));
                 }
+                self.record_if_grounded_coercion(&arg_ty, &field_ty, arg.span());
             } else {
                 let _ = self.check_expr(arg);
             }

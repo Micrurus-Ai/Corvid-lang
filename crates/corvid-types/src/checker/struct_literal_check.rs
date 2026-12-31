@@ -223,6 +223,7 @@ impl<'a> Checker<'a> {
                     f.span,
                 ));
             }
+            self.record_if_grounded_coercion(&got, &field_ty, f.value.as_ref().map_or(f.name.span, Expr::span));
             provided.push(&f.name.name);
         }
 

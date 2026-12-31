@@ -100,6 +100,9 @@ impl<'a> Checker<'a> {
         if !got.is_assignable_to(&field_ty) {
             self.errors.push(TypeError::new(self.mismatch(&field_ty, &got, format!("argument to `{label}`")), args[0].span()));
         }
+        // The rule is asked of the value itself: held in its source or its
+        // confidence, a blank text was not seen to be blank, and passed.
+        self.record_if_grounded_coercion(&got, &field_ty, args[0].span());
         // The file's own `Refused` hides the built-in one this returns.
         if self.named_type_to_type("Refused", method.span) != Type::Refused {
             self.warnings.push(TypeWarning::new(TypeWarningKind::BuiltinTypeHidden { name: "Refused".to_string() }, method.span));
