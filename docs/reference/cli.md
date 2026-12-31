@@ -310,6 +310,8 @@ corvid migrate down [--dry-run] [--details]
 
 `status`, `up` and `down` begin with one sentence saying what they found or did, such as `applied 1 migration to desk.sqlite: 001_create_ticket.sql` or `rolled back 001_create_ticket.sql on desk.sqlite`. When the files and the database history disagree, each disagreement follows on a `drift:` line and the command exits `1`. With a SQLite program, a [declaration missing from the migrations](tables.md#migrations) also gives exit `1` and the reason. Any migrations `up` just applied stay applied. `--details` adds `name: value` fields for a script or a closer look: the counts, and each migration with its checksum, describing the database as the command left it; after `down`, also the migration it rolled back and its rollback SQL file.
 
+A Postgres program plans with `corvid migrate plan --in-its-own-schema`, in its own database inside a schema the plan removes, or with `--scratch ENV_VAR` against an empty database; see [Planning on Postgres](tables.md#planning-on-postgres).
+
 Inside a project these need no arguments. `plan` reads the project's `src/main.cor`, and `status`, `up` and `down` run against the database that program declares in its `database` block. Elsewhere, give `plan` the source file and the others `--program <file>`. `--database <sqlite file>` names a file directly. With none of these and no declared database, they use `target/corvid.sqlite`, where a program with no `database` block keeps its stores, and print that name.
 
 ## Data keys

@@ -625,10 +625,16 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             UpgradeCommand::Assist { path, json } => upgrade_cmd::run_assist(&path, json),
         },
         Some(Command::Migrate { command }) => match command {
-            MigrateCommand::Plan { source, dir, dry_run, scratch } => {
+            MigrateCommand::Plan { source, dir, dry_run, scratch, in_its_own_schema, in_schema } => {
                 // As `check`, `run` and `test` do: the project's program.
                 let source = crate::project_source::resolve_project_source(source)?;
-                cmd_migrate_plan(&source, &dir, dry_run, scratch.as_deref())
+                let against = match (scratch, in_its_own_schema, in_schema) {
+                    (Some(variable), _, _) => crate::migrate_plan_cmd::PlanAgainst::Scratch(variable),
+                    (None, true, _) => crate::migrate_plan_cmd::PlanAgainst::Schema(crate::migrate_plan_schema::PlanningSchema::ItsOwn),
+                    (None, false, Some(name)) => crate::migrate_plan_cmd::PlanAgainst::Schema(crate::migrate_plan_schema::PlanningSchema::Named(name)),
+                    (None, false, None) => crate::migrate_plan_cmd::PlanAgainst::Nothing,
+                };
+                cmd_migrate_plan(&source, &dir, dry_run, against)
             }
             MigrateCommand::Rekey { program, dry_run, batch } => crate::migrate_rekey_cmd::cmd_migrate_rekey(&program, dry_run, batch),
             MigrateCommand::Status { dir, state, database, dry_run, details, program } => migrate_target::run(
