@@ -51,7 +51,7 @@ pub fn argument_text(value: &Value) -> String {
 fn text_literal(text: &str) -> String {
     let mut out = String::new();
     for c in corvid_syntax::string_literal(text).chars() {
-        if is_unseen(c) {
+        if crate::shown_text::is_unseen(c) {
             out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
         } else {
             out.push(c);
@@ -68,14 +68,6 @@ fn field_name(name: &str) -> String {
     } else {
         text_literal(name)
     }
-}
-
-/// A control character, or one that draws nothing or changes the direction
-/// text is read in. The joiners are left alone: words of several languages
-/// and many emoji are written with them.
-fn is_unseen(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 
 #[cfg(test)]

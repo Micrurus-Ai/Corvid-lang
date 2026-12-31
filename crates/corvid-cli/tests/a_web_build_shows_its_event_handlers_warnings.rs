@@ -49,10 +49,10 @@ fn a_web_build_shows_the_event_handlers_warning_at_the_authors_line() {
     assert!(said.contains("W0214"), "the build shows the unused parameter: {said}");
     assert!(said.contains("unused"), "the warning names the parameter: {said}");
     assert!(said.contains("events.cor:3:"), "the warning points at the author's line 3 of events.cor: {said}");
-    assert!(said.contains("1 warning(s)."), "one warning, none from the generated handlers: {said}");
+    assert!(said.contains("1 warning."), "one warning, none from the generated handlers: {said}");
     // `corvid check` says the same of the file.
     let checked = stderr(&corvid(dir.path(), &["check", "src/events.cor"]));
-    for expected in ["W0214", "events.cor:3:", "1 warning(s)."] {
+    for expected in ["W0214", "events.cor:3:", "1 warning."] {
         assert!(checked.contains(expected), "check shows {expected}: {checked}");
     }
 }

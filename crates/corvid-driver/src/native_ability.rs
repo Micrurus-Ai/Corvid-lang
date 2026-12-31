@@ -2087,42 +2087,20 @@ agent main() -> String:
         native_ability(&ir).expect("list methods with a function are native on a list of text");
     }
 
-    /// Each guard that passes a failure on copies the arms after it when
-    /// it moves into its arm, so the copies double with each one. Four are
-    /// run; five are refused by name, not built into thirty-one copies.
+    /// Guards that pass a failure on share the arms after them instead of
+    /// copying them, so native code takes any number: here twenty, which
+    /// copying would have made a million arms of.
     #[test]
-    fn a_match_with_too_many_guards_passing_a_failure_on_is_refused_by_name() {
-        let four = crate::compile_to_ir(r#"
-agent parsed(text: String) -> Result<Int, String>:
-    return Ok(text.length())
-
-agent picked(found: Option<String>) -> Result<Int, String>:
-    return match found:
-        Some(t) if parsed(t)? > 0 -> Ok(0)
-        Some(t) if parsed(t)? > 1 -> Ok(1)
-        Some(t) if parsed(t)? > 2 -> Ok(2)
-        Some(t) if parsed(t)? > 3 -> Ok(3)
-        _ -> Ok(-1)
-"#).expect("a valid program");
-        assert!(native_ability(&four).is_ok(), "{:?}", native_ability(&four).err().map(|e| e.to_string()));
-        let five = crate::compile_to_ir(r#"
-agent parsed(text: String) -> Result<Int, String>:
-    return Ok(text.length())
-
-agent picked(found: Option<String>) -> Result<Int, String>:
-    return match found:
-        Some(t) if parsed(t)? > 0 -> Ok(0)
-        Some(t) if parsed(t)? > 1 -> Ok(1)
-        Some(t) if parsed(t)? > 2 -> Ok(2)
-        Some(t) if parsed(t)? > 3 -> Ok(3)
-        Some(t) if parsed(t)? > 4 -> Ok(4)
-        _ -> Ok(-1)
-"#).expect("a valid program");
-        let refused = native_ability(&five).expect_err("five guards pass a failure on").to_string();
-        assert_eq!(
-            refused,
-            "program has a `match` on `Option<String>` with 5 arms whose guards pass a failure on with `?`, where native code runs at most 4; pass some of them on before the `match`; it runs on the interpreter (`corvid run --target interp`)"
-        );
+    fn a_match_with_twenty_guards_passing_a_failure_on_is_native() {
+        let mut arms = String::new();
+        for k in 0..20 {
+            arms.push_str(&format!("        Some(t) if parsed(t)? > {k} -> Ok({k})\n"));
+        }
+        let ir = crate::compile_to_ir(&format!(
+            "agent parsed(text: String) -> Result<Int, String>:\n    return Ok(text.length())\n\nagent picked(found: Option<String>) -> Result<Int, String>:\n    return match found:\n{arms}        _ -> Ok(-1)\n"
+        ))
+        .expect("a valid program");
+        assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir).err().map(|e| e.to_string()));
     }
 
     #[test]
@@ -2421,6 +2399,20 @@ agent main() -> Decimal:
         // Compound assignment on a `Decimal` local is the rebinding it
         // means, which is native (`scalar_compound`).
         assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
+
+        // So it is on text, by name and in a record's field.
+        let ir = crate::compile_to_ir("type Note:
+    text: String
+
+agent main() -> String:
+    said = \"a\"
+    said += \"b\"
+    note = Note(said)
+    note.text += \"c\"
+    return note.text
+")
+            .expect("valid compound text assignment");
+        assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
     }
 
     #[test]
@@ -2463,7 +2455,7 @@ agent main() -> Decimal:
         }
         // Only the runtime's own tools produce a secret; one of the
         // program's own returning one stays on the interpreter.
-        let ir = crate::compile_to_ir("tool key() -> Secret\nagent main() -> Int:\n    k = key()\n    return 1\n").expect("valid");
+        let ir = crate::compile_to_ir("tool key() -> Option<Secret>\nagent main() -> Int:\n    k = key()\n    return 1\n").expect("valid");
         assert_eq!(native_ability_with_tools(&ir, true), Err(NotNativeReason::ToolTypeNotNative { name: "key".into() }));
         // N3b: the cryptography a secret keys runs natively.
         for src in [

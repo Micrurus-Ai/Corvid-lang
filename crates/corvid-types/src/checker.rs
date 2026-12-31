@@ -544,6 +544,7 @@ fn typecheck_knowing_quiet_agents(
 
     c.record_signature_types(file);
     c.check_secret_boundaries(file);
+    c.check_secret_answers(file);
     c.check_action_paths(file);
     c.check_actor_sources(file);
     c.check_action_reserved_names(file);
@@ -1738,6 +1739,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod approval_steps;
+mod body_answers;
 mod branch_bindings;
 mod runtime_approvals;
 mod mcp_servers_declared;
@@ -1764,6 +1766,7 @@ mod constant_float;
 mod bytes;
 mod crypto_arguments;
 mod secrets;
+mod secret_answers;
 mod embedding_columns;
 mod ranked_boundaries;
 mod response_boundaries;

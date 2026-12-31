@@ -4,6 +4,7 @@ use corvid_syntax::{lex, parse_file};
 
 mod regex_methods;
 mod branch_bindings;
+mod body_answers;
 mod value_before_read;
 mod builtin_type_names;
 mod expected_type_names;
@@ -29,6 +30,7 @@ mod bound_lambda_types;
 mod bytes;
 mod hmac;
 mod secrets;
+mod secret_answers;
 mod comparison_literals;
 mod passwords;
 mod signatures;

@@ -60,7 +60,7 @@ impl StopPlace {
     /// `sentence` is what a built program says without a place.
     pub(crate) fn stop(&self, words: &str, sentence: &str) -> ! {
         match self.shown {
-            Some(lines) => super::outage::stop_program(&format!("error: {words}\n{}", lines.trim_end_matches('\n')), None),
+            Some(lines) => super::outage::stop_program_saying(&format!("error: {words}\n{}", lines.trim_end_matches('\n')), words, None),
             None => super::outage::stop_program(&format!("corvid: runtime error: {}", self.with_line(sentence)), None),
         }
     }

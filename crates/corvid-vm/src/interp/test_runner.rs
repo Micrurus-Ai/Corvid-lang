@@ -643,11 +643,15 @@ async fn eval_value_assertion<'ir>(
             // A comparison that failed says what it compared: "evaluated
             // to false" alone left the reader to add a print and run again.
             message: Some(match compared {
-                Some((left, right)) => format!(
-                    "assertion evaluated to false\n      left:  {}\n      right: {}",
-                    crate::repl_display::render_value(&left),
-                    crate::repl_display::render_value(&right)
-                ),
+                Some((left, right)) => {
+                    let (left, right) = (crate::repl_display::render_value(&left), crate::repl_display::render_value(&right));
+                    match corvid_runtime::shown_text::told_apart(&left, &right) {
+                        Some((left, right)) => format!(
+                            "assertion evaluated to false\n      left:  {left}\n      right: {right}\n      The two look the same. A character that cannot be seen, or that looks like a space, is written by its number."
+                        ),
+                        None => format!("assertion evaluated to false\n      left:  {left}\n      right: {right}"),
+                    }
+                }
                 None => "assertion evaluated to false".into(),
             }),
             measured: None,

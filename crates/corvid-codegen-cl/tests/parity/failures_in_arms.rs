@@ -63,3 +63,27 @@ fn a_failure_passed_on_in_a_guard_of_a_match_on_a_call_ends_its_agent() {
     );
     assert_eq!(out, "n long abc!; n short ab!; err empty; n none!");
 }
+
+/// Twenty guards that pass a failure on, in one `match`, each after an
+/// ordinary guarded arm: native code runs it with the interpreter's
+/// answers. The arms are tried in order (`p7` meets the guard for length
+/// 2 before its own arm), a guard's failure ends the agent before any
+/// later arm, and a value no arm before the last takes reaches it. Before,
+/// each such guard copied the arms after it, so native code refused more
+/// than four.
+#[test]
+fn twenty_guards_passing_a_failure_on_run_in_order() {
+    let mut arms = String::new();
+    for k in 0..20 {
+        arms.push_str(&format!("        Some(t) if t == \"p{k}\" -> tag + \" p{k}\"\n"));
+        arms.push_str(&format!("        Some(t) if parsed(t)? == {k} -> tag + \" g{k}\"\n"));
+    }
+    let src = format!(
+        "agent parsed(text: String) -> Result<Int, String>:\n    if text == \"x\":\n        return Err(\"an x\" + \"\")\n    return Ok(text.length())\n\n\
+agent sized(found: Option<String>, tag: String) -> Result<String, String>:\n    r = match found:\n{arms}        Some(t) -> tag + \" other\"\n        None -> tag + \" none\"\n    return Ok(r + \"!\")\n\n\
+agent shown(r: Result<String, String>) -> String:\n    return match r:\n        Ok(s) -> s\n        Err(e) -> \"err \" + e\n\n\
+agent main() -> String:\n    tag = \"n\" + \"\"\n    long = \"aaaaaaaaaaaaaaaaaaaaaaaaa\" + \"\"\n    return shown(sized(Some(\"abc\" + \"\"), tag)) + \"; \" + shown(sized(Some(\"\" + \"\"), tag)) + \"; \" + shown(sized(Some(\"p1\" + \"\"), tag)) + \"; \" + shown(sized(Some(\"p7\" + \"\"), tag)) + \"; \" + shown(sized(Some(long), tag)) + \"; \" + shown(sized(Some(\"x\" + \"\"), tag)) + \"; \" + shown(sized(None, tag))\n"
+    );
+    let out = assert_parity_text(&src);
+    assert_eq!(out, "n g3!; n g0!; n p1!; n g2!; n other!; err an x; n none!");
+}

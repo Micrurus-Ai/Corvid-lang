@@ -56,7 +56,7 @@ class BookRuns(unittest.TestCase):
     def test_a_program_corvid_check_warns_about_fails_the_check_and_names_the_warning(self):
         # The first application's own program was warned about (W0702) and
         # the book's check passed it, because a warning exits zero.
-        warning = b"[W0702] warning: the pages of server `shelf` do not say their language\n\n1 warning(s).\n"
+        warning = b"[W0702] warning: the pages of server `shelf` do not say their language\n\n1 warning.\n"
         gate, _ = self.check("```corvid\nagent main() -> Int:\n    return 1\n```\n", 0, stderr=warning)
         self.assertFalse(gate.passed)
         self.assertIn("chapter.md:1: `corvid check` warns about it: W0702", gate.detail)

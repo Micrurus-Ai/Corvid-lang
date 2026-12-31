@@ -74,6 +74,18 @@ for (const body of [{ error: "invalid_input", refused: [entry] }, { error: "not_
   globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 400 })) as typeof fetch;
   console.log(await new CorvidClient({ baseUrl: "http://127.0.0.1:9" }).action("rename", {}).then(() => "ok", beside));
 }
+
+// An action that returns a `Conflict` answers it with 409, and the server
+// answers its own refusals of a retry with 409 too. The first is the
+// action's answer. The others are thrown, and say their name.
+const conflict = { tag: "err", err: { tag: "variant", variant: "Changed", fields: [{ card: 3 }] } };
+const stopped = { error: "call_stopped_part_way", detail: "the first call with this key stopped", run: "run-7" };
+const named = (error: unknown) => (error instanceof CorvidError ? `${error.code} ${error.message}` : `other ${error}`);
+for (const body of [conflict, stopped, { error: "retry_in_progress" }, "a proxy's words"]) {
+  globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 409 })) as typeof fetch;
+  const call = new CorvidClient({ baseUrl: "http://127.0.0.1:9" }).action("claim", {}, 409);
+  console.log(await call.then((answer) => `answered ${JSON.stringify(answer)}`, named));
+}
 """
 
 
@@ -191,7 +203,11 @@ def main() -> None:
         api.write_text(api.read_text(encoding="utf-8").replace('"./types"', '"./types.js"'), encoding="utf-8")
         text = run([node, "main.js"], project)
         by_hand = ["returned Not a list.", "refused 422", "returned No prices.", "refused 409", "returned No prices.",
-                   "400 [name: Write a name.]", "400 []"]
+                   "400 [name: Write a name.]", "400 []",
+                   'answered {"tag":"err","err":{"tag":"variant","variant":"Changed","fields":[{"card":3}]}}',
+                   "call_stopped_part_way Corvid request failed with status 409: call_stopped_part_way: the first call with this key stopped",
+                   "retry_in_progress Corvid request failed with status 409: retry_in_progress",
+                   "undefined Corvid request failed with status 409"]
         if text.splitlines() != ["returned No prices.", "refused 403", *by_hand]:
             sys.exit(f"The installed client did not run as expected:\n{text}")
         print("The installed package runs in Node")

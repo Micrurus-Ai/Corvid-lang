@@ -51,7 +51,7 @@ If you remove the `approve` line, the compiler fails:
 [E0101] error: dangerous tool `refund` called without a prior `approve`
     │ Help: add `approve Refund(arg1, arg2)` on the line before this call
 
-1 error(s) found.
+1 error found.
 ```
 
 The derived form fails the same way, naming the declaration that

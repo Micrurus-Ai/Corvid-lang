@@ -199,3 +199,22 @@ fn a_program_that_needs_an_installed_package_is_refused_at_build_time() {
     assert!(words.contains("no module `corvid_no_such_package`, which the program imports"), "{words}");
     assert!(words.contains("has only Python's standard library for now; installing the program's locked packages into it is planned"), "{words}");
 }
+
+/// The same import in a program that never calls it, and only calculates:
+/// it ran before, so the build passes for now, and shows the warning the
+/// program gives each time it starts.
+#[test]
+fn a_build_shows_the_warning_for_a_missing_package_nothing_calls() {
+    let file = match bundle_file() {
+        Ok(file) => file,
+        Err(why) => return eprintln!("skipped: {why}"),
+    };
+    let dir = project("import python \"corvid_no_such_package\" as missing effects: pure:\n    fn answer() -> Int\n\nagent main() -> Int:\n    return 42\n");
+    let built = build(dir.path(), &file);
+    let words = said(&built);
+    assert!(built.status.success(), "{words}");
+    let warning = words.lines().find(|line| line.starts_with("warning: ")).unwrap_or_else(|| panic!("no warning: {words}"));
+    assert!(warning.contains("no module `corvid_no_such_package`") && warning.contains("2027-06-30"), "{warning}");
+    let ran = run_alone(&dir.path().join("target"));
+    assert!(ran.status.success() && said(&ran).contains("42") && said(&ran).contains(warning), "{}", said(&ran));
+}

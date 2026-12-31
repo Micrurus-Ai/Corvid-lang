@@ -321,6 +321,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type of a declaration's field, in the module that declares it.
+    /// The declaration's own check already reported any bad field type;
+    /// resolving it again must not repeat that.
+    pub(super) fn declared_field_type(&mut self, field: &Field, module: Option<&corvid_resolve::ResolvedModule>) -> Type {
+        let mark = self.errors.len();
+        let ty = match module {
+            Some(module) => self.imported_type_ref_to_type(&field.ty, module),
+            None => self.type_ref_to_type(&field.ty),
+        };
+        self.errors.truncate(mark);
+        ty
+    }
+
     /// The first field of a declared record or sum type that holds the
     /// target type, as ` in field `T.f``.
     fn target_in_declaration(
@@ -333,14 +346,7 @@ impl<'a> Checker<'a> {
         let fields: Vec<&Field> =
             decl.fields.iter().chain(decl.variants.iter().flat_map(|variant| variant.fields.iter())).collect();
         for field in fields {
-            // The declaration's own check already reported any bad
-            // field type; resolving it again must not repeat that.
-            let mark = self.errors.len();
-            let field_ty = match module {
-                Some(module) => self.imported_type_ref_to_type(&field.ty, module),
-                None => self.type_ref_to_type(&field.ty),
-            };
-            self.errors.truncate(mark);
+            let field_ty = self.declared_field_type(field, module);
             if let Some(through) = self.type_reached_in(&field_ty, is_target, seen) {
                 return Some(format!(" in field `{}.{}`{through}", decl.name.name, field.name.name));
             }
