@@ -338,14 +338,17 @@ agent main() -> String:
     assert_eq!(value, corvid_vm::Value::String("-1 1 -2".into()));
     let tmp = tempfile::tempdir().expect("tempdir");
     let binary = compile(&ir, &tmp);
+    let start = crate::time_to_start_and_end_a_built_program();
     let started = std::time::Instant::now();
     let (stdout, stderr, status) = run_with_leak_detector(&binary);
+    let took = started.elapsed();
     assert!(status.success(), "compiled binary failed: {stderr}");
     assert_eq!(stdout.trim(), "-1 1 -2", "stderr={stderr}");
-    // Four 400 ms calls, one after another, would take 1.6 s. Each is cut
-    // off at 30 ms instead; the calls given up on finish in the
-    // background, and the program waits for them before it exits.
-    assert!(started.elapsed() < std::time::Duration::from_millis(1400), "the slow calls were cut off: {:?}", started.elapsed());
+    // Four 400 ms calls, one after another, would take 1.6 s past the
+    // program's start and end. Each is cut off at 30 ms instead; the calls
+    // given up on finish in the background, and the program waits for
+    // them before it exits.
+    assert!(took < start + std::time::Duration::from_millis(1200), "the slow calls were cut off: {took:?}, where a program that waits for nothing takes {start:?}");
     assert_no_leaks(&stderr, src);
 }
 

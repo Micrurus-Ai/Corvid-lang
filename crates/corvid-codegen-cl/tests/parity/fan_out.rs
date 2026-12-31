@@ -215,9 +215,11 @@ agent main() -> Int:
         assert_no_leaks(&stderr, &src);
         took
     };
-    // In sequence the calls alone take 1.5 s; the margins cover process start.
+    // In sequence the calls alone take 1.5 s past the program's start and
+    // end; at once, 0.5 s.
+    let start = crate::time_to_start_and_end_a_built_program();
     let together = timed(3);
-    assert!(together < std::time::Duration::from_millis(1300), "the runs did not wait at once: {together:?}");
+    assert!(together < start + std::time::Duration::from_millis(1100), "the runs did not wait at once: {together:?}, where a program that waits for nothing takes {start:?}");
     let queued = timed(1);
     assert!(queued >= std::time::Duration::from_millis(1500), "`at most 1` ran more than one at a time: {queued:?}");
 }
