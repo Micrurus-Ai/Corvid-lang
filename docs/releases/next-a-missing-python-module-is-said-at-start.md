@@ -26,4 +26,6 @@ With this variable set, every built program that imports Python now ends after i
 
 When something is missing, a program that calls Python refuses with status 1. One that does not call it warns and ends with status 0, until the release that refuses it. A replay checks nothing.
 
+The check no longer leaves a trace in the traces folder of a program that calls its Python.
+
 `corvid build` with `[python] bundle` asks this check of the program it built, and now shows the warning. That build will be refused in the same release as the program.

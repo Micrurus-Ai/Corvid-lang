@@ -309,15 +309,19 @@ fn check_python(runtime: Runtime) -> Result<Runtime, String> {
     if *check == PythonCheck::Warns || (*check == PythonCheck::WhenAsked && !asked) {
         return Ok(runtime);
     }
-    match runtime.check_python_at_start() {
+    let found = runtime.check_python_at_start();
+    // The check is the whole of this process, so it leaves no trace of a
+    // run. The runtime is not started yet, and the process's end, which
+    // removes such a trace, would not find it.
+    if asked && (*check == PythonCheck::Refuses || found.is_err()) {
+        super::state::leave_no_trace_of(&runtime);
+    }
+    match found {
         // Asked of a built program or a job runner, the check is the whole
         // run, as it is for a route runner (which ends in its route
         // selection): `corvid build` asks it of a program it placed a
         // bundled Python beside.
-        Ok(()) if asked && *check == PythonCheck::Refuses => {
-            super::state::not_a_run();
-            super::process_end::end_process(0)
-        }
+        Ok(()) if asked && *check == PythonCheck::Refuses => super::process_end::end_process(0),
         Ok(()) => Ok(runtime),
         Err(problem) => Err(format!("error: {program} cannot start: {problem}")),
     }

@@ -12,6 +12,10 @@ A built program checks its Python as its runtime starts. A program that only cal
 - **The same check, the same words.** What is missing is found and told by the one start check; only the sentence around it is new.
 - **Handing the declared Python to the plugin loader is one function now** (`python_library::hand_over`), called by the runtime and by this check.
 
+## Found on the way
+
+A program that calls its Python, asked only for its check, left a trace of a run that never happened. The check ends the process before its runtime is started, so the end, which removes such a trace, found no runtime. The check now removes the trace itself, whether it passes or refuses.
+
 ## What it costs
 
 @@COST@@

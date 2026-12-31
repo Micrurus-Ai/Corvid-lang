@@ -160,7 +160,8 @@ fn asked_for_its_check_alone_a_program_does_not_run() {
         // The program records its runs in a folder of this test's own.
         let traces = tempfile::tempdir().unwrap();
         let folder = traces.path().join("traces");
-        let recorded = || std::fs::read_dir(&folder).map_or(0, |files| files.count());
+        // The folder also holds the mark of its last clearing, which is no trace.
+        let recorded = || std::fs::read_dir(&folder).map_or(0, |files| files.flatten().filter(|file| file.path().extension().is_some_and(|ext| ext == "jsonl")).count());
         let src = format!("{src}\ntraces:\n    location: env(\"CORVID_TEST_TRACE_DIR\")\n    keep: 720 hours\n");
         let kept_in = ("CORVID_TEST_TRACE_DIR", folder.to_str().unwrap());
         let (succeeded, printed, said) = built_with(&src, &[("CORVID_PYTHON_CHECK", "1"), kept_in]);
