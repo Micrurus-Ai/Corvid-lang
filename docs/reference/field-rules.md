@@ -309,6 +309,10 @@ An optional field left empty on a form, or sent as empty text in a
 query, is `None`, as a field left out is; in a JSON body, `null` and a
 field left out are `None`, and `""` is text.
 
+Text a request brings is refused if it holds a NUL character, the
+character with the number 0, whatever rule its field has: PostgreSQL
+cannot store it, and nobody can see it. Text already stored is still read.
+
 A refused value from a request is answered `400`. Its `refused` list
 names every value a rule refused, each where it sits in what was sent
 (`link`, `orders[1].sku`) and in which part of the request (`query` or

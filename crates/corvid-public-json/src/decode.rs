@@ -2,7 +2,7 @@
 //! [`JsonDecodeError`] out.
 
 use crate::error::{JsonDecodeError, UnknownFields};
-use crate::refusal_words::{Kind, Why};
+use crate::refusal_words::{holds_nul, Kind, Why};
 use corvid_ast::Measured;
 use corvid_ir::{IrField, IrType};
 use corvid_resolve::DefId;
@@ -190,7 +190,10 @@ struct Decoder<'a, B: ValueBuilder> {
     types_by_id: &'a HashMap<DefId, &'a IrType>,
     unknown_fields: UnknownFields,
     builder: &'a mut B,
-    /// Read on past a refused field ([`decode_every_refusal`]).
+    /// The value is a request's ([`decode_every_refusal`]): read on past a
+    /// refused field, and refuse text with a NUL character in it. A stored
+    /// or recorded value is read with this off, so one written before the
+    /// refusal is still read.
     every: bool,
     /// The outermost map is `[key, value]` pairs, in order
     /// ([`decode_entries_in_order`]).
@@ -282,6 +285,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 other => Err(mismatch(path, "Float", other)),
             },
             Type::String => match json {
+                J::String(s) if self.every && holds_nul(s) => Err(with_a_nul(path, "String")),
                 J::String(s) => Ok(self.builder.string(s)),
                 other => Err(mismatch(path, "String", other)),
             },
@@ -411,6 +415,9 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             }
             Type::JsonValue => {
                 refuse_a_number_too_large(path, json)?;
+                if self.every && json_holds_nul(json) {
+                    return Err(with_a_nul(path, &self.type_name(expected)));
+                }
                 Ok(self.builder.json(json))
             }
             // A builder that accepts secrets gets the text; every other
@@ -466,7 +473,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     }
                     let mark = path.len();
                     push_path_key(path, name);
-                    let outcome = self.decode(raw, item, path);
+                    let outcome = if self.every && holds_nul(name) { Err(with_a_nul(path, "String")) } else { self.decode(raw, item, path) };
                     path.truncate(mark);
                     match outcome {
                         Ok(value) => {
@@ -941,6 +948,22 @@ fn carrying_what_was_sent(refused: JsonDecodeError, ty: &Type, raw: &J) -> JsonD
         return refused;
     }
     refused.of_value(raw)
+}
+
+/// The refusal of the text at `path`, a place that holds `expected`, for
+/// the NUL character in it.
+fn with_a_nul(path: &str, expected: &str) -> JsonDecodeError {
+    JsonDecodeError::new(path, expected, "text with a NUL character").because(Why::NotA(Kind::TextWithoutNul))
+}
+
+/// Whether any text or key inside `json` holds a NUL character.
+fn json_holds_nul(json: &J) -> bool {
+    match json {
+        J::String(text) => holds_nul(text),
+        J::Array(items) => items.iter().any(json_holds_nul),
+        J::Object(fields) => fields.iter().any(|(name, value)| holds_nul(name) || json_holds_nul(value)),
+        _ => false,
+    }
 }
 
 /// `ty` without any `Tainted` wrappers; taint is tracked statically.

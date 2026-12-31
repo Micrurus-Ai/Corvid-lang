@@ -10,6 +10,7 @@ use super::{
     program_warnings, typecheck_driver_file, Diagnostic, PythonFiles,
 };
 pub use corvid_codegen_cl::BuildTarget;
+use corvid_codegen_cl::route_runner::ServerRefusal;
 use corvid_ir::IrFile;
 use corvid_resolve::Resolved;
 use corvid_syntax::{lex, parse_file};
@@ -193,7 +194,11 @@ fn build_native_entry(
                 // A request that waits for approval is held as its
                 // arguments, an upload by its checksum with its file kept;
                 // one that cannot be held is refused.
-                let unheld: Vec<String> = durable.into_iter().chain(corvid_runtime::held_requests::unholdable_entry_points(&ir)).collect();
+                let unheld: Vec<ServerRefusal> = durable
+                    .into_iter()
+                    .chain(corvid_runtime::held_requests::unholdable_entry_points(&ir))
+                    .map(ServerRefusal::served_by_corvid_serve)
+                    .collect();
                 let routes = match corvid_codegen_cl::route_runner::runner_routes(&ir) {
                     Ok(routes) if unheld.is_empty() => Ok(routes),
                     Ok(_) => Err(unheld),
@@ -210,11 +215,13 @@ fn build_native_entry(
                             checks_python: false,
                             diagnostics: refused
                                 .into_iter()
-                                .map(|reason| Diagnostic {
+                                .map(|refusal| Diagnostic {
                                     origin: None,
                                     span: corvid_ast::Span::new(0, 0),
-                                    message: format!("`{}` cannot be built as a server yet: {reason}", source_path.display()),
-                                    hint: Some("serve it with `corvid serve`, which runs every route and action".into()),
+                                    message: format!("`{}` cannot be built as a server yet: {}", source_path.display(), refusal.reason),
+                                    hint: refusal
+                                        .runs_under_corvid_serve
+                                        .then(|| "serve it with `corvid serve`, which runs it as written".into()),
                                     code: "E1002",
                                 })
                                 .collect(),
@@ -1171,11 +1178,15 @@ pub(super) fn target_output_dir_for(source_path: &Path, target: BuildTarget) -> 
     }
 }
 
-/// The SHA-256 of `path`'s bytes.
+/// The SHA-256 of `path`'s bytes, read a piece at a time: a route runner is
+/// large, and is never held in memory whole.
 fn file_sha256(path: &Path) -> anyhow::Result<[u8; 32]> {
     use sha2::Digest;
-    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
-    Ok(sha2::Sha256::digest(&bytes).into())
+    let mut hasher = sha2::Sha256::new();
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::copy(&mut file, &mut hasher))
+        .map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
+    Ok(hasher.finalize().into())
 }
 
 /// The path from directory `from` to `to`, both as they are on disk, so a
