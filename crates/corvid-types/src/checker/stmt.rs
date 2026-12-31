@@ -14,8 +14,10 @@ use corvid_ast::{Block, Expr, Stmt, WeakEffect};
 use corvid_resolve::Binding;
 
 impl<'a> Checker<'a> {
+    /// Check a body that answers a call: an agent's, a `calc`'s, a route's,
+    /// a fixture's or a mock's.
     pub(super) fn check_block(&mut self, b: &Block) {
-        self.check_block_then(b, |_| {});
+        self.check_block_then(b, |checker| checker.check_body_answers(b));
     }
 
     /// Check a body, then `after` as if it were the body's last lines: a
@@ -576,6 +578,7 @@ impl<'a> Checker<'a> {
                                 value.span(),
                             ));
                         }
+                        self.record_if_grounded_coercion(&value_ty, &target_ty, value.span());
                         return;
                     }
                 }

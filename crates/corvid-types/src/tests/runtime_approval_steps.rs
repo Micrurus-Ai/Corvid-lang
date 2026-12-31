@@ -230,3 +230,26 @@ fn a_role_an_imported_approve_names_must_be_declared() {
         codes(&checked)
     );
 }
+
+/// A connector's operation gated on confidence is an approval step as a
+/// tool is, so an action that calls one may declare `@approval`.
+#[test]
+fn a_gated_connector_operation_lets_an_action_declare_approval() {
+    let operation = "connector oracle:
+    base_url: \"https://oracle.example\"
+    timeout: 10s
+    redirects: never
+    modes: [real]
+    published: no
+    operation guess(q: String) -> String uses sure_enough:
+        GET \"/guess/{q}\"
+";
+    let source = program(POLICY, "    answer = guess(q)");
+    let with_operation = source.replace("tool guess(q: String) -> String uses sure_enough
+", operation);
+    assert_ne!(source, with_operation);
+    for source in [source, with_operation] {
+        let checked = check(&source);
+        assert!(checked.errors.is_empty(), "{:#?}", codes(&checked));
+    }
+}

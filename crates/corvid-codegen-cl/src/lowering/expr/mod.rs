@@ -540,7 +540,8 @@ pub(super) fn lower_expr(
                     || (*kind == corvid_types::BuiltinMethodKind::OptionOkOr
                         && crate::native_ok_or(&receiver.ty, &expr.ty, NativeTypeQuestion::Lowering))) =>
         {
-            unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], current_return_ty, env, func_ids_by_def, module, runtime)
+            let ok_or = *kind == corvid_types::BuiltinMethodKind::OptionOkOr;
+            unwrap_or::lower_unwrap_or(builder, expr, receiver, &args[0], ok_or, current_return_ty, env, func_ids_by_def, module, runtime)
         }
         // `is_some` and `is_none`: null is `None` in every native layout.
         IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_option_question(*kind, &receiver.ty, NativeTypeQuestion::Lowering) => {

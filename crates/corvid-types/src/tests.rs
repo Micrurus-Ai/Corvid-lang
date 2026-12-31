@@ -4,6 +4,7 @@ use corvid_syntax::{lex, parse_file};
 
 mod regex_methods;
 mod branch_bindings;
+mod body_answers;
 mod value_before_read;
 mod builtin_type_names;
 mod expected_type_names;
@@ -34,8 +35,10 @@ mod passwords;
 mod signatures;
 mod parameter_refinements;
 mod mock_targets;
+mod operations_as_tools;
 mod test_callers;
 mod refusal_pages;
+mod action_files;
 mod page_language;
 mod request_timeout;
 mod variant_status;

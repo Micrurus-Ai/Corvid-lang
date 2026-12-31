@@ -118,19 +118,53 @@ fn notes(root: &Path) -> Vec<String> {
 
 #[test]
 fn undo_removes_an_inserted_row_and_restores_a_deleted_one() {
+    for built in [false, true] {
+        an_insert_and_a_delete_are_undone(LEDGER, built);
+    }
+}
+
+/// The rows as an action answers them, under their JSON names, found by a
+/// query over the named column.
+const LISTED: &str = r#"
+action taxis() -> List<Expense> requires permission("expenses.edit"):
+    return Expense.where(e -> e.note == "Taxi").order_by(e -> e.note)
+"#;
+
+/// The names a record's fields have in JSON are not its columns' names. A
+/// change was logged under the first and read back by the second, so a
+/// delete could not be undone under `corvid serve`: `500 undo_failed`. A
+/// built server could not write or read such a table at all.
+#[test]
+fn undo_restores_a_row_whose_fields_have_json_names() {
+    let ledger = LEDGER.replace("\r\n", "\n");
+    let named = ledger.replace("    note: String\n    amount", "    @json(key: \"text\")\n    note: String\n    amount");
+    assert_ne!(ledger, named);
+    let named = named + LISTED;
+    for built in [false, true] {
+        an_insert_and_a_delete_are_undone(&named, built);
+    }
+}
+
+fn an_insert_and_a_delete_are_undone(program: &str, built: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("src/main.cor"), LEDGER).unwrap();
+    std::fs::write(root.join("src/main.cor"), program).unwrap();
     corvid(root, &["migrate", "plan", "src/main.cor"]);
     corvid(root, &["migrate", "up", "--database", "ledger.sqlite"]);
     let data = root.join("sessions");
     std::fs::create_dir_all(&data).unwrap();
     let ana = seed_editor(&data, "ana");
 
+    let mut command = if built {
+        serve_support::built_server_of(root, "src/main.cor")
+    } else {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+        command.args(["serve", "src/main.cor", "--listen", "127.0.0.1:0"]);
+        command
+    };
     let (child, port) = serve_support::serve_on_its_own_port(
-        Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .args(["serve", "src/main.cor", "--listen", "127.0.0.1:0"])
+        command
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
@@ -162,4 +196,8 @@ fn undo_removes_an_inserted_row_and_restores_a_deleted_one() {
     let (status, undone) = call("POST", &format!("/__activity/{}/undo", entry["id"].as_str().unwrap()), json!({}));
     assert_eq!(status, 200, "{undone}");
     assert_eq!(notes(root), ["Taxi"], "undoing the delete brings the row back");
+    if program.contains(LISTED) {
+        let (status, listed) = call("POST", "/actions/taxis", json!({}));
+        assert_eq!((status, &listed[0]["text"], listed[0].get("note")), (200, &json!("Taxi"), None), "built: {built}: {listed}");
+    }
 }

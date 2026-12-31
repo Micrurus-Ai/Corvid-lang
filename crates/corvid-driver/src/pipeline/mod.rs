@@ -15,11 +15,12 @@ use std::path::{Path, PathBuf};
 
 use corvid_ast::{Decl, File, Span};
 use corvid_resolve::{ModuleResolution, Resolved};
+use corvid_syntax::broken_declarations::{broken_declarations, BrokenDeclaration};
 use corvid_types::{
     typecheck_with_models, Checked, CorvidConfig, ModelTable,
 };
 
-use corvid_ir::{lower_with_modules, IrFile};
+use corvid_ir::IrFile;
 
 use crate::diagnostic::Diagnostic;
 use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
@@ -37,6 +38,7 @@ mod ir;
 mod local_prompts;
 mod priced_budgets;
 mod model_imports;
+mod python_call_names;
 mod python_files;
 mod python_functions;
 mod unreported_load_errors;
@@ -92,7 +94,7 @@ pub(crate) fn syntax_errors_alone(diagnostics: &mut Vec<Diagnostic>, syntax_erro
     let mut index = 0;
     diagnostics.retain(|diagnostic| {
         index += 1;
-        index <= syntax_errors || !broken.iter().any(|declaration| declaration.touches(diagnostic))
+        index <= syntax_errors || !follows_from(&broken, diagnostic)
     });
 }
 
@@ -107,7 +109,15 @@ pub(crate) fn warnings_beside_syntax_errors(warnings: &mut Vec<Diagnostic>, synt
         return;
     }
     let broken = broken_declarations(source, syntax_errors.iter().map(|d| d.span.start));
-    warnings.retain(|warning| !broken.iter().any(|declaration| declaration.touches(warning)));
+    warnings.retain(|warning| !follows_from(&broken, warning));
+}
+
+/// Whether `diagnostic` follows from one of the `broken` declarations not
+/// parsing. One from an imported module does not: its offset is into
+/// another file's text, and a module cannot name what its importer
+/// declares.
+fn follows_from(broken: &[BrokenDeclaration], diagnostic: &Diagnostic) -> bool {
+    diagnostic.origin.is_none() && broken.iter().any(|declaration| declaration.touches(diagnostic.span.start, &diagnostic.message))
 }
 
 /// The warnings a checked program shows: the checker's, without those that
@@ -117,84 +127,6 @@ pub(crate) fn program_warnings(checked: &Checked, syntax_errors: &[Diagnostic], 
     let mut warnings: Vec<Diagnostic> = checked.warnings.iter().cloned().map(Diagnostic::from).collect();
     warnings_beside_syntax_errors(&mut warnings, syntax_errors, source);
     warnings
-}
-
-/// A top-level declaration that holds a syntax error: where its text is,
-/// and the name it declares, when it declares one.
-struct BrokenDeclaration {
-    start: usize,
-    end: usize,
-    name: Option<String>,
-}
-
-impl BrokenDeclaration {
-    /// Whether `diagnostic` follows from this declaration not parsing: it
-    /// lies in the declaration's text, or names what it declares. One from
-    /// an imported module does neither: its offset is into another file's
-    /// text, and a module cannot name what its importer declares.
-    fn touches(&self, diagnostic: &Diagnostic) -> bool {
-        if diagnostic.origin.is_some() {
-            return false;
-        }
-        if (self.start..self.end).contains(&diagnostic.span.start) {
-            return true;
-        }
-        let Some(name) = &self.name else { return false };
-        let quoted = format!("`{name}");
-        diagnostic.message.match_indices(&quoted).any(|(at, _)| {
-            let after = diagnostic.message[at + quoted.len()..].chars().next();
-            !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
-        })
-    }
-}
-
-/// The top-level declarations of `source` that hold one of `errors`
-/// (byte offsets). A declaration runs from its first unindented line, with
-/// any `@` lines above it, to the next unindented line.
-fn broken_declarations(source: &str, errors: impl Iterator<Item = usize>) -> Vec<BrokenDeclaration> {
-    // Each unindented line that is not blank or a comment, by its offset.
-    let mut tops: Vec<(usize, &str)> = Vec::new();
-    let mut offset = 0;
-    for line in source.split_inclusive('\n') {
-        let text = line.trim_end();
-        if !text.is_empty() && !text.starts_with([' ', '\t']) && !text.starts_with('#') {
-            tops.push((offset, text));
-        }
-        offset += line.len();
-    }
-    let mut broken: Vec<BrokenDeclaration> = Vec::new();
-    for error in errors {
-        let Some(at) = tops.iter().rposition(|(start, _)| *start <= error) else { continue };
-        // An `@` line belongs to the declaration below it.
-        let mut first = at;
-        while first > 0 && tops[first - 1].1.starts_with('@') {
-            first -= 1;
-        }
-        let mut last = at;
-        while tops[last].1.starts_with('@') && last + 1 < tops.len() {
-            last += 1;
-        }
-        let start = tops[first].0;
-        if broken.iter().any(|declaration| declaration.start == start) {
-            continue;
-        }
-        let end = tops.get(last + 1).map_or(source.len(), |(next, _)| *next);
-        broken.push(BrokenDeclaration { start, end, name: declared_name(tops[last].1) });
-    }
-    broken
-}
-
-/// The name a top-level line declares: `agent lend(...)` declares `lend`,
-/// `public type Loan:` declares `Loan`.
-fn declared_name(line: &str) -> Option<String> {
-    let mut words = line.split(|c: char| c.is_whitespace() || c == '(' || c == ':' || c == '<').filter(|word| !word.is_empty());
-    let mut keyword = words.next()?;
-    if keyword == "public" {
-        keyword = words.next()?;
-    }
-    let _ = keyword;
-    let name = words.next()?;
-    name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_').then(|| name.to_string())
 }
 
 pub(crate) fn typecheck_driver_file(
@@ -299,17 +231,10 @@ pub(crate) fn lower_driver_file_with_notes(
     source: &str,
     python_files: PythonFiles,
 ) -> Result<(IrFile, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let mut ir = match &typechecked.modules {
-        Some(modules) => lower_with_modules(
-            file,
-            resolved,
-            &typechecked.checked,
-            modules,
-            &typechecked.module_checked,
-            Some(source),
-        ),
-        None => corvid_ir::lower_from_source(file, resolved, &typechecked.checked, source),
-    };
+    let modules = typechecked.modules.as_ref().map(|modules| (modules, &typechecked.module_checked));
+    let mut ir = python_call_names::lowered(source_path, |names| {
+        corvid_ir::lower_naming_python_calls(file, resolved, &typechecked.checked, modules, Some(source), names)
+    });
     ir.import_fingerprint = typechecked.import_fingerprint;
     // A native binary names the line of a run-time error from these.
     ir.line_starts = corvid_ir::line_starts_of(source);
@@ -347,7 +272,6 @@ pub(crate) fn lower_driver_file_with_notes(
             import.model = models.and_then(|models| models.get(alias)).cloned();
         }
     }
-    python_files::attach(&mut ir, source_path);
     let mut diagnostics = python_files::diagnostics(file, source_path, typechecked.modules.as_ref(), python_files);
     diagnostics.extend(local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models, None));
     // A module's prompts are checked against the module's own models, and

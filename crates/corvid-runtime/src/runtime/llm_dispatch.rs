@@ -18,6 +18,20 @@ use corvid_trace_schema::TraceEvent;
 
 use super::{Runtime, APPROVAL_TOKEN_SCOPE_ONE_TIME, APPROVAL_TOKEN_TTL_MS};
 
+/// A model's answer as a job's journal or a held request's record keeps it.
+fn answer_for_the_record(resp: &LlmResponse) -> serde_json::Value {
+    let mut answer = serde_json::json!({ "response": resp.value, "usage": resp.usage });
+    if let Some(model) = &resp.answered_by {
+        answer["answered_by"] = serde_json::json!(model);
+    }
+    // How sure the model was goes on with its answer: a step that asks a
+    // person below a confidence asks again when the run is run again.
+    if let Some(confidence) = resp.confidence {
+        answer["confidence"] = serde_json::json!(confidence);
+    }
+    answer
+}
+
 impl Runtime {
     // ---- dispatch helpers ----
 
@@ -1349,7 +1363,10 @@ impl Runtime {
                         device: None,
                     });
                 }
-                return Ok(Box::pin(futures::stream::iter(rechunk(&text, &bounds).into_iter().map(Ok))));
+                let mut chunks = rechunk(&text, &bounds);
+                let confidence = recorded["confidence"].as_f64();
+                chunks.iter_mut().for_each(|chunk| chunk.confidence = confidence);
+                return Ok(Box::pin(futures::stream::iter(chunks.into_iter().map(Ok))));
             }
             super::job_journal::Journaled::Record(label) => Some(label),
             super::job_journal::Journaled::Off => None,
@@ -1365,6 +1382,7 @@ impl Runtime {
             prompt_bytes: req.rendered.len() as u64,
             text: String::new(),
             bounds: Vec::new(),
+            confidence: None,
             finished: false,
         };
         let accumulate = futures::stream::unfold(
@@ -1377,6 +1395,7 @@ impl Runtime {
                     Some(Ok(chunk)) => {
                         rec.text.push_str(&chunk.delta);
                         rec.bounds.push(rec.text.len() as u64);
+                        rec.confidence = rec.confidence.into_iter().chain(chunk.confidence).reduce(f64::min);
                         if chunk.done {
                             rec.finished = true;
                             // The provider reports usage on the last
@@ -1384,7 +1403,7 @@ impl Runtime {
                             // records zero tokens, as a whole call does.
                             let usage = chunk.usage.unwrap_or_default();
                             if let Some(label) = &journal_label {
-                                if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": usage, "chunk_boundaries": rec.bounds })) {
+                                if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": usage, "chunk_boundaries": rec.bounds, "confidence": rec.confidence })) {
                                     return Some((Err(error), (inner, rec, journal_label)));
                                 }
                             }
@@ -1421,7 +1440,7 @@ impl Runtime {
                         // record what we have.
                         rec.finished = true;
                         if let Some(label) = &journal_label {
-                            if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": rec.bounds })) {
+                            if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": rec.bounds, "confidence": rec.confidence })) {
                                 return Some((Err(error), (inner, rec, journal_label)));
                             }
                         }
@@ -1598,13 +1617,38 @@ impl Runtime {
                 output_type: req.output_type.map(str::to_string),
             });
         }
+        // In a durable job, an answer an earlier attempt recorded is served
+        // instead of asking the provider again (batch requests BR-1). A
+        // streamed prompt is journaled by `call_llm_stream` when its stream
+        // ends; a request with a tool turn belongs to a function-calling
+        // prompt, which journals its own turns.
+        // A held request's run has no such prompt journal, so there its
+        // turns are looked up here too.
+        // The record is asked before the prompt's cache: the cache is this
+        // process's, and the run goes on from what the record holds.
+        let journaled = if !streamed && (req.tool_turn.is_none() || self.journals_prompt_turns()) {
+            self.journal_lookup(
+                "model",
+                serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
+            )?
+        } else {
+            super::job_journal::Journaled::Off
+        };
         let cache_fingerprint = if cacheable && replay.is_none() {
             Some(PromptCache::fingerprint(req))
         } else {
             None
         };
-        if let Some(fingerprint) = cache_fingerprint.as_deref() {
+        let recorded = matches!(journaled, super::job_journal::Journaled::Served(_));
+        if let Some(fingerprint) = cache_fingerprint.as_deref().filter(|_| !recorded) {
             if let Some(cached) = self.prompt_cache.get(fingerprint) {
+                let cached = PromptCache::cached_response(cached);
+                // An answer from the cache is one this run went on from, as
+                // one the provider gives is: another process, which has
+                // another cache, finds it in the record.
+                if let super::job_journal::Journaled::Record(label) = &journaled {
+                    self.journal_record(label, &answer_for_the_record(&cached))?;
+                }
                 if self.tracer.is_enabled() {
                     self.tracer.emit(TraceEvent::PromptCache {
                         ts_ms: now_ms(),
@@ -1635,7 +1679,7 @@ impl Runtime {
                         device: None,
                     });
                 }
-                return Ok(PromptCache::cached_response(cached));
+                return Ok(cached);
             }
         }
         let mut actual_model = live_model_override
@@ -1649,21 +1693,6 @@ impl Runtime {
         };
         let mut result_trace_model = trace_model.to_string();
         let mut result_trace_model_version = trace_model_version.clone();
-        // In a durable job, an answer an earlier attempt recorded is served
-        // instead of asking the provider again (batch requests BR-1). A
-        // streamed prompt is journaled by `call_llm_stream` when its stream
-        // ends; a request with a tool turn belongs to a function-calling
-        // prompt, which journals its own turns.
-        // A held request's run has no such prompt journal, so there its
-        // turns are looked up here too.
-        let journaled = if !streamed && (req.tool_turn.is_none() || self.journals_prompt_turns()) {
-            self.journal_lookup(
-                "model",
-                serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
-            )?
-        } else {
-            super::job_journal::Journaled::Off
-        };
         let resp = if let super::job_journal::Journaled::Served(recorded) = &journaled {
             let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
             // An answer another model gave when the call failed is charged
@@ -1672,7 +1701,7 @@ impl Runtime {
             if let Some(model) = &answered_by {
                 actual_model = model.clone();
             }
-            LlmResponse { answered_by, ..LlmResponse::new(recorded["response"].clone(), usage) }
+            LlmResponse { answered_by, confidence: recorded["confidence"].as_f64(), ..LlmResponse::new(recorded["response"].clone(), usage) }
         } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
@@ -1771,11 +1800,7 @@ impl Runtime {
             }
         };
         if let super::job_journal::Journaled::Record(label) = &journaled {
-            let mut answer = serde_json::json!({ "response": resp.value, "usage": resp.usage });
-            if let Some(model) = &resp.answered_by {
-                answer["answered_by"] = serde_json::json!(model);
-            }
-            self.journal_record(label, &answer)?;
+            self.journal_record(label, &answer_for_the_record(&resp))?;
         }
         if let Some(fingerprint) = cache_fingerprint.as_deref() {
             self.prompt_cache
@@ -2546,6 +2571,8 @@ struct StreamRecording {
     prompt_bytes: u64,
     text: String,
     bounds: Vec<u64>,
+    /// The least confidence a chunk came with, when any did.
+    confidence: Option<f64>,
     /// Set when the stream ended or failed, each of which records (or,
     /// for a failure, deliberately does not record) its own result.
     finished: bool,

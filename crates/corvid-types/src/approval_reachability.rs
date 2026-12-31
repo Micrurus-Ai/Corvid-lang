@@ -16,10 +16,10 @@
 //! `imported_callee`, not a resolution of its own.
 
 use crate::checker::{pascal_case, snake_case};
-use crate::effects::{imported_callee, module_method_calls, CostImports, MethodCalls};
+use crate::effects::{imported_callee, module_method_calls, CalledTool, CostImports, MethodCalls};
 use crate::errors::{TypeError, TypeErrorKind};
 use corvid_ast::{
-    AgentDecl, Block, Decl, Effect, Expr, HttpRouteDecl, ScheduleDecl, Span, Stmt, ToolDecl,
+    AgentDecl, Block, Decl, Effect, Expr, HttpRouteDecl, ScheduleDecl, Span, Stmt,
     Visibility,
 };
 use corvid_resolve::{Binding, DeclKind, DefId, Resolved, ResolvedModule};
@@ -77,7 +77,7 @@ struct At<'p, 'a> {
 }
 
 struct ReachabilityIndex<'a> {
-    tools: HashMap<DefId, &'a ToolDecl>,
+    tools: HashMap<DefId, CalledTool<'a>>,
     agents: HashMap<DefId, &'a AgentDecl>,
     agents_by_name: HashMap<&'a str, DefId>,
 }
@@ -91,7 +91,14 @@ impl<'a> ReachabilityIndex<'a> {
             match decl {
                 Decl::Tool(tool) => {
                     if let Some(def_id) = resolved.symbols.lookup_def(&tool.name.name) {
-                        tools.insert(def_id, tool);
+                        tools.insert(def_id, tool.into());
+                    }
+                }
+                Decl::Connector(connector) => {
+                    for op in &connector.operations {
+                        if let Some(def_id) = resolved.symbols.lookup_def(&op.name.name) {
+                            tools.insert(def_id, op.into());
+                        }
                     }
                 }
                 Decl::Agent(agent) => {
@@ -113,7 +120,7 @@ impl<'a> ReachabilityIndex<'a> {
                         };
                         match &method.kind {
                             corvid_ast::ExtendMethodKind::Tool(tool) => {
-                                tools.insert(entry.def_id, tool);
+                                tools.insert(entry.def_id, tool.into());
                             }
                             corvid_ast::ExtendMethodKind::Agent(agent) => {
                                 agents.insert(entry.def_id, agent);
@@ -489,7 +496,7 @@ impl<'a> ReachabilityPass<'a> {
         };
         match place.resolved.symbols.get(def_id).kind {
             DeclKind::Tool => {
-                if let Some(tool) = place.index.tools.get(&def_id) {
+                if let Some(&tool) = place.index.tools.get(&def_id) {
                     self.check_tool_call(at, entrypoint, tool, name.name.as_str(), arity, span, approvals);
                 }
             }
@@ -506,7 +513,7 @@ impl<'a> ReachabilityPass<'a> {
         &mut self,
         at: At<'_, 'a>,
         entrypoint: &str,
-        tool: &ToolDecl,
+        tool: CalledTool<'a>,
         tool_name: &str,
         arity: usize,
         span: Span,

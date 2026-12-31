@@ -99,6 +99,8 @@ mod nested_match;
 mod methods_in_arms;
 #[path = "parity/maps_in_arms.rs"]
 mod maps_in_arms;
+#[path = "parity/unwrap_or_of_a_result.rs"]
+mod unwrap_or_of_a_result;
 #[path = "parity/field_compound_order.rs"]
 mod field_compound_order;
 #[path = "parity/shorthand_fields.rs"]
@@ -183,6 +185,37 @@ fn run_with_leak_detector(bin: &std::path::Path) -> (String, String, std::proces
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     (stdout, stderr, output.status)
+}
+
+/// `bin` run, and how long it took: the least of three launches, after one
+/// launch that is not timed. A machine may take far longer to start a
+/// program the first time, and on Windows the second too, when several new
+/// programs start at once (measured 2026-12-31: up to 6 s, where settled
+/// launches took under 1.6 s). A program that really waited in sequence is
+/// slow in every launch, so the least of three still shows it.
+fn run_timed(bin: &std::path::Path) -> ((String, String, std::process::ExitStatus), std::time::Duration) {
+    let _first = run_with_leak_detector(bin);
+    (0..3)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            let ran = run_with_leak_detector(bin);
+            (ran, started.elapsed())
+        })
+        .min_by_key(|(_, took)| *took)
+        .expect("three runs")
+}
+
+/// How long a built program that calls one tool that answers at once
+/// takes to start, run and end, timed as [`run_timed`] times. A test that
+/// times a built program measures against this, so its bound is about the
+/// waiting it holds and not about how fast the machine starts a process.
+fn time_to_start_and_end_a_built_program() -> std::time::Duration {
+    let ir = ir_of("tool slow_answer(ms: Int) -> Int\n\nagent main() -> Int:\n    return slow_answer(0)\n");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()]).expect("compile + link");
+    let ((stdout, stderr, status), took) = run_timed(&bin);
+    assert!(status.success() && stdout.trim() == "0", "the program that starts and ends failed: {status:?} {stdout} {stderr}");
+    took
 }
 
 /// Builds a parity program into a binary, after checking that `corvid build`

@@ -207,17 +207,17 @@ agent main() -> Int:
         let bin =
             build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
                 .expect("compile + link");
-        let started = std::time::Instant::now();
-        let (stdout, stderr, status) = run_with_leak_detector(&bin);
-        let took = started.elapsed();
+        let ((stdout, stderr, status), took) = crate::run_timed(&bin);
         assert!(status.success(), "compiled binary failed: {status:?} stderr={stderr}");
         assert_eq!(stdout.trim(), "1500", "stderr={stderr}");
         assert_no_leaks(&stderr, &src);
         took
     };
-    // In sequence the calls alone take 1.5 s; the margins cover process start.
+    // In sequence the calls alone take 1.5 s past the program's start and
+    // end; at once, 0.5 s.
+    let start = crate::time_to_start_and_end_a_built_program();
     let together = timed(3);
-    assert!(together < std::time::Duration::from_millis(1300), "the runs did not wait at once: {together:?}");
+    assert!(together < start + std::time::Duration::from_millis(1100), "the runs did not wait at once: {together:?}, where a program that waits for nothing takes {start:?}");
     let queued = timed(1);
     assert!(queued >= std::time::Duration::from_millis(1500), "`at most 1` ran more than one at a time: {queued:?}");
 }

@@ -60,7 +60,18 @@ fn make_on_this_system(dir: &Path, kept: &str) -> Result<(), String> {
         return Err(not_a_directory(dir, kept));
     }
     let owner = meta.uid();
-    let mine = current_uid(dir.parent().unwrap_or(dir))?;
+    // Asked in the directory itself: its parent need not be writable, as
+    // when it is a volume mounted into a container whose disk is read-only.
+    let mine = match current_uid(dir) {
+        Ok(uid) => uid,
+        // Only a directory's owner may change its mode, so one that lets
+        // us is ours, and was closed to writing.
+        Err(_) => match std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)) {
+            Ok(()) => current_uid(dir)?,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(another_users(dir, kept)),
+            Err(e) => return Err(format!("cannot write in `{show}`, so {kept} cannot be kept there: {e}")),
+        },
+    };
     if owner != mine {
         return Err(another_users(dir, kept));
     }
@@ -151,6 +162,39 @@ mod tests {
         assert!(others_can_read(&dir).unwrap());
         make(&dir, "traces").unwrap();
         assert!(!others_can_read(&dir).unwrap(), "the directory was left readable");
+    }
+
+    /// A user other than root must run this for it to show anything: root
+    /// may write anywhere.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_whose_parent_cannot_be_written_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let set = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let base = tempfile::tempdir().unwrap();
+        for mode in [0o700, 0o755, 0o555] {
+            let dir = base.path().join(format!("traces-{mode:o}"));
+            std::fs::create_dir(&dir).unwrap();
+            set(&dir, mode);
+            set(base.path(), 0o555);
+            let made = make(&dir, "traces");
+            set(base.path(), 0o700);
+            made.unwrap_or_else(|e| panic!("{mode:o}: {e}"));
+            assert!(!others_can_read(&dir).unwrap(), "{mode:o}");
+            std::fs::write(dir.join("run.jsonl"), b"{}").expect("a trace can be kept in it");
+            let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(names, ["run.jsonl"], "nothing else is left in it");
+        }
+    }
+
+    /// Run by a user other than root, whose directory `/` is.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_of_another_user_is_refused() {
+        if current_uid(&std::env::temp_dir()).unwrap() != 0 {
+            let refused = make(Path::new("/"), "traces").unwrap_err();
+            assert!(refused.contains("belongs to another user"), "{refused}");
+        }
     }
 
     #[test]

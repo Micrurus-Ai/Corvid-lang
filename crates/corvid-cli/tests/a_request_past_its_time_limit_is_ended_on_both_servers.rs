@@ -246,6 +246,9 @@ impl Desk {
             .env("CORVID_TEST_MOCK_LLM", "1")
             .env("CORVID_TEST_MOCK_LLM_RESPONSE", "answered")
             .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", waits.to_string())
+            // A keyed call that still runs says so five times a second, so
+            // a test sees it without waiting a minute.
+            .env("CORVID_TEST_STILL_RUNNING_EVERY_MS", "200")
             .stderr(std::process::Stdio::piped());
         let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
         let log = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
@@ -677,6 +680,52 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
         let result = &told.body["result"];
         assert_eq!((told.status, &result["isError"], &result["content"][0]["text"], &result["structuredContent"]), (200, &json!(true), &json!(LATE), &failed()), "{server:?}: {told:?}");
         recorded("an assistant");
+    }
+}
+
+/// A keyed call that still runs says so to the store while it runs, on
+/// both servers, so a retry is told it still runs however long it takes;
+/// and once its caller has left, it says so no more, so its key is freed
+/// in time. Read from the store's `seen_ms`, which only that saying
+/// writes.
+#[test]
+fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
+    use std::io::Write;
+    for server in servers() {
+        let desk = Desk::open(server);
+        let store = desk.dir.path().join("state").join("answered_calls.sqlite");
+        let seen = |key: &str| -> Option<i64> {
+            let store = rusqlite::Connection::open(&store).ok()?;
+            store.query_row("select seen_ms from answered_calls where key = ?1", [key], |row| row.get(0)).ok().flatten()
+        };
+
+        // `patient` takes three seconds, within its own limit of sixty.
+        std::thread::scope(|scope| {
+            let (desk, keyed) = (&desk, serve_support::with(&desk.helper, ("Idempotency-Key", "long-1")));
+            let call = scope.spawn(move || desk.send("POST", "/actions/patient", r#"{"card":1}"#, &keyed));
+            std::thread::sleep(Duration::from_millis(1_000));
+            let first = seen("long-1");
+            std::thread::sleep(Duration::from_millis(800));
+            let second = seen("long-1");
+            assert!(first.is_some() && second > first, "{server:?}: a call that still runs says so: {first:?} then {second:?}");
+            assert_eq!(call.join().unwrap().status, 200, "{server:?}");
+        });
+
+        // A caller that leaves part way: its call stops saying it runs.
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", desk.port)).unwrap();
+        let body = r#"{"card":2}"#;
+        let mut head = format!("POST /actions/patient HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nIdempotency-Key: left-1\r\n", body.len());
+        for (name, value) in &desk.helper {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        write!(stream, "{head}\r\n{body}").unwrap();
+        std::thread::sleep(Duration::from_millis(1_000));
+        assert!(seen("left-1").is_some(), "{server:?}: the call said it runs before its caller left");
+        drop(stream);
+        std::thread::sleep(Duration::from_millis(800));
+        let after = seen("left-1");
+        std::thread::sleep(Duration::from_millis(1_000));
+        assert_eq!(seen("left-1"), after, "{server:?}: a call whose caller left says no more that it runs");
     }
 }
 

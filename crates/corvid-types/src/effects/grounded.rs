@@ -319,7 +319,7 @@ fn expr_is_grounded(
                         corvid_resolve::DeclKind::Tool => {
                             if let Some(tool) = find_tool(file, &entry.name) {
                                 // Check if the tool has a grounded effect.
-                                if tool_is_grounded(tool, registry) {
+                                if effect_row_is_grounded(tool.effect_row, registry) {
                                     return true;
                                 }
                             }
@@ -495,10 +495,6 @@ pub fn effect_row_is_grounded(
                 })
                 .unwrap_or(false)
     })
-}
-
-fn tool_is_grounded(tool: &corvid_ast::ToolDecl, registry: &EffectRegistry) -> bool {
-    effect_row_is_grounded(&tool.effect_row, registry)
 }
 
 fn is_grounded_type_ref(ty: &corvid_ast::TypeRef) -> bool {

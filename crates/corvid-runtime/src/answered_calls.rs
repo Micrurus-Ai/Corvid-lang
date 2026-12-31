@@ -19,10 +19,17 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-/// How long a call may stay unanswered before its key is free again: a
-/// request that never finished (the server stopped mid-call) must not hold
-/// its key for the whole declared time.
+/// How long a call may go unanswered and unheard from before its key is
+/// free again: a request that never finished (the server stopped mid-call)
+/// must not hold its key for the whole declared time. A call that still
+/// runs says so every [`STILL_RUNNING_EVERY`] ([`AnsweredCalls::still_running`]),
+/// so however long it runs, its key is never taken from it.
 const UNFINISHED_AFTER_MS: u64 = 10 * 60 * 1000;
+
+/// How often a call that still runs says so, well within
+/// [`UNFINISHED_AFTER_MS`], so a store that is busy for a while does not
+/// cost a running call its key.
+pub const STILL_RUNNING_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How many times an answer is offered to a busy store, each time waiting
 /// as long as a connection waits (`crate::sqlite_writes::BUSY_TIMEOUT`),
@@ -86,6 +93,7 @@ fn problem(error: rusqlite::Error) -> StoreProblem {
 pub struct AnsweredCalls {
     conn: Mutex<Connection>,
     kept_ms: u64,
+    still_running_every: std::time::Duration,
 }
 
 impl AnsweredCalls {
@@ -110,10 +118,29 @@ impl AnsweredCalls {
                     body blob,
                     primary key (actor_id, action, key)
                  );",
-            )
+            )?;
+            // When a call that has not answered was last heard from
+            // running; a store made before it lacks it, and its calls were
+            // last heard from when they arrived.
+            crate::sqlite_schema::add_column_if_missing(conn, "answered_calls", "seen_ms", "integer")
         })
         .map_err(problem)?;
-        Ok(Self { conn: Mutex::new(conn), kept_ms })
+        Ok(Self { conn: Mutex::new(conn), kept_ms, still_running_every: STILL_RUNNING_EVERY })
+    }
+
+    /// Have a call that still runs say so every `every` in place of every
+    /// [`STILL_RUNNING_EVERY`]: given only by a run made for tests, from
+    /// its honoured test switch (`crate::test_switches::Honoured::still_running_every`).
+    pub fn saying_still_running_every(mut self, every: Option<std::time::Duration>) -> Self {
+        if let Some(every) = every {
+            self.still_running_every = every;
+        }
+        self
+    }
+
+    /// How often a call that still runs says so ([`Self::still_running`]).
+    pub fn still_running_every(&self) -> std::time::Duration {
+        self.still_running_every
     }
 
     /// Record a call's arrival, or say what an earlier one with its key
@@ -130,19 +157,20 @@ impl AnsweredCalls {
     pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, StoreProblem> {
         let mut held = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let conn = crate::sqlite_writes::begin(&mut held).map_err(problem)?;
-        let found: Option<(String, i64, Option<i64>, Option<String>, Option<Vec<u8>>)> = conn
+        let found: Option<(String, i64, Option<i64>, Option<String>, Option<Vec<u8>>, i64)> = conn
             .query_row(
-                "select input_hash, started_ms, status, headers, body from answered_calls where actor_id = ?1 and action = ?2 and key = ?3",
+                "select input_hash, started_ms, status, headers, body, coalesce(seen_ms, started_ms) from answered_calls where actor_id = ?1 and action = ?2 and key = ?3",
                 params![actor, action, key],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
             )
             .optional()
             .map_err(problem)?;
-        if let Some((hash, started, status, headers, body)) = found {
-            let age = now_ms.saturating_sub(started as u64);
+        if let Some((hash, started, status, headers, body, seen)) = found {
             let stale = match status {
-                Some(_) => age >= self.kept_ms,
-                None => age >= UNFINISHED_AFTER_MS,
+                Some(_) => now_ms.saturating_sub(started as u64) >= self.kept_ms,
+                // Unanswered: free once nothing has said it still runs for
+                // the whole wait, however long ago it arrived.
+                None => now_ms.saturating_sub(seen as u64) >= UNFINISHED_AFTER_MS,
             };
             if !stale {
                 if hash != input_hash {
@@ -161,7 +189,7 @@ impl AnsweredCalls {
         }
         conn.execute(
             "insert into answered_calls (actor_id, action, key, input_hash, started_ms) values (?1, ?2, ?3, ?4, ?5)
-             on conflict(actor_id, action, key) do update set input_hash = excluded.input_hash, started_ms = excluded.started_ms, status = null, headers = null, body = null",
+             on conflict(actor_id, action, key) do update set input_hash = excluded.input_hash, started_ms = excluded.started_ms, seen_ms = null, status = null, headers = null, body = null",
             params![actor, action, key, input_hash, now_ms as i64],
         )
         .map_err(problem)?;
@@ -191,11 +219,27 @@ impl AnsweredCalls {
         }
     }
 
+    /// Say that `call`, the first call with its key, still runs, so its key
+    /// stays its own: called every [`STILL_RUNNING_EVERY`] while it runs. A
+    /// call that has answered is left as it is.
+    pub fn still_running(&self, call: &KeptCall, now_ms: u64) -> Result<(), StoreProblem> {
+        self.conn
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .execute(
+                "update answered_calls set seen_ms = ?4 where actor_id = ?1 and action = ?2 and key = ?3 and status is null",
+                params![call.actor, call.action, call.key, now_ms as i64],
+            )
+            .map(|_| ())
+            .map_err(problem)
+    }
+
     /// Forget what no longer holds its key, by the rule [`Self::arrive`]
-    /// reads: an answer older than the declared time, and a call still
-    /// unanswered after [`UNFINISHED_AFTER_MS`]. A call still running keeps
-    /// its row however short the declared time is, so a retry while it runs
-    /// is told it still runs and does not run it again.
+    /// reads: an answer older than the declared time, and a call that has
+    /// not answered and has not been heard from running for
+    /// [`UNFINISHED_AFTER_MS`]. A call still running keeps its row however
+    /// long ago it arrived and however short the declared time is, so a
+    /// retry while it runs is told it still runs and does not run it again.
     pub fn sweep(&self, now_ms: u64) -> Result<usize, StoreProblem> {
         // A row is stale when its age reaches the limit, as `arrive` reads
         // it; before that much time has passed, none is.
@@ -205,7 +249,7 @@ impl AnsweredCalls {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .execute(
-                "delete from answered_calls where (status is not null and started_ms <= ?1) or (status is null and started_ms <= ?2)",
+                "delete from answered_calls where (status is not null and started_ms <= ?1) or (status is null and coalesce(seen_ms, started_ms) <= ?2)",
                 params![answered_before, unfinished_before],
             )
             .map_err(problem)
@@ -391,6 +435,48 @@ mod tests {
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", UNFINISHED_AFTER_MS).unwrap(), Arrival::First, "a call that never finished frees its key");
         calls.answer("ana", "move_card", "k1", &answer("1")).unwrap();
         assert_eq!(calls.sweep(UNFINISHED_AFTER_MS + 24 * 60 * 60 * 1000 + 1).unwrap(), 1);
+    }
+
+    /// A call that still runs keeps its key however long it runs, through
+    /// a retry and through a sweep. Before, its key was free ten minutes
+    /// after it arrived, and a retry ran the action again beside it.
+    #[test]
+    fn a_call_that_still_runs_keeps_its_key_however_long_it_runs() {
+        let minute = 60 * 1000;
+        let calls = AnsweredCalls::open(None, 2 * minute).unwrap();
+        let call = KeptCall { actor: "ana".into(), action: "move_card".into(), key: "k1".into() };
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
+        for at in (1..=30).map(|n| n * minute) {
+            calls.still_running(&call, at).unwrap();
+        }
+        let later = 30 * minute + UNFINISHED_AFTER_MS - 1;
+        assert_eq!(calls.sweep(later).unwrap(), 0, "a sweep keeps a call that still runs");
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", later).unwrap(), Arrival::StillRunning, "a retry is told it still runs");
+        // Once nothing says it runs for the whole wait, its key is free.
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 30 * minute + UNFINISHED_AFTER_MS).unwrap(), Arrival::First);
+        // An answered call is not taken back to running.
+        calls.answer("ana", "move_card", "k1", &answer("1")).unwrap();
+        let answered_at = 30 * minute + UNFINISHED_AFTER_MS;
+        calls.still_running(&call, answered_at + minute).unwrap();
+        assert!(matches!(calls.arrive("ana", "move_card", "k1", "h1", answered_at + minute).unwrap(), Arrival::Answered(_)));
+    }
+
+    /// A store made before calls said they still run gains the column, and
+    /// its calls count from when they arrived.
+    #[test]
+    fn a_store_made_before_calls_said_they_run_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "create table answered_calls (actor_id text not null, action text not null, key text not null, input_hash text not null, started_ms integer not null, status integer, headers text, body blob, primary key (actor_id, action, key));
+                 insert into answered_calls values ('ana', 'move_card', 'k1', 'h1', 0, null, null, null);",
+            )
+            .unwrap();
+        let calls = AnsweredCalls::open(Some(&path), 24 * 60 * 60 * 1000).unwrap();
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 1).unwrap(), Arrival::StillRunning);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", UNFINISHED_AFTER_MS).unwrap(), Arrival::First);
     }
 
     /// A call still running is not swept when the declared time is shorter

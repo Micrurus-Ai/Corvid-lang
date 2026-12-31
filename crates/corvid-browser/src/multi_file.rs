@@ -316,7 +316,8 @@ fn load_dfs(
         modules.get(&target).map(|module| (*module.file).clone())
     });
     let resolved = Arc::new(resolve_with_imported_variants(&file_arc, &variants));
-    for e in resolved.errors.iter().cloned() {
+    let broken = corvid_syntax::broken_declarations::broken_declarations_in(source);
+    for e in resolved.errors.iter().filter(|e| !crate::follows_from(&broken, e.span, &e.message(source))).cloned() {
         diagnostics.push(Diagnostic {
             guarantee_id: None,
             severity: Severity::Error,

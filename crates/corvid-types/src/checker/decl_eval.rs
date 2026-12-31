@@ -138,8 +138,13 @@ impl<'a> Checker<'a> {
         match self.bindings.get(&m.target.span).cloned() {
             Some(Binding::Decl(def_id)) => match self.symbols.get(def_id).kind {
                 DeclKind::Tool => {
-                    let tool = *self.tools_by_id.get(&def_id).expect("tool DefId not indexed");
-                    Ok((MockTargetSig { params: tool.params.clone(), return_ty: tool.return_ty.clone() }, None))
+                    // A connector's operation is a tool too.
+                    let (params, return_ty) = match (self.tools_by_id.get(&def_id), self.operations_by_id.get(&def_id)) {
+                        (Some(tool), _) => (&tool.params, &tool.return_ty),
+                        (None, Some(op)) => (&op.params, &op.return_ty),
+                        (None, None) => unreachable!("a tool is declared by `tool` or by a connector"),
+                    };
+                    Ok((MockTargetSig { params: params.clone(), return_ty: return_ty.clone() }, None))
                 }
                 DeclKind::Prompt => {
                     let prompt = *self.prompts_by_id.get(&def_id).expect("prompt DefId not indexed");
