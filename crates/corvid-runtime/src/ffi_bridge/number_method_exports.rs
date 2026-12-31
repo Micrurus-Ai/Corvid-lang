@@ -1,6 +1,8 @@
 //! The number methods a built program calls into the runtime for, by
 //! [`crate::number_methods`], what the interpreter computes and says.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::stop_place::StopPlace;
 
 #[no_mangle]
@@ -26,9 +28,14 @@ pub extern "C" fn corvid_float_rem(dividend: f64, divisor: f64) -> f64 {
 /// ([`corvid_ast::FloatArithFault::sentence`]) and the line, and stop. When
 /// `held` is 1 the operation was hoisted in a library and the code tests
 /// the slot next, so the failure is held for the host instead (library
-/// failures LF-3), as an overflowing `Int` operation's is.
+/// failures), as an overflowing `Int` operation's is.
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, place: i64, held: i64) {
+pub unsafe extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, place: i64, held: i64) {
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     let place = unsafe { StopPlace::at(place) };
     let Some(op) = corvid_ast::float_arith::op_of_code(op) else {
         place.stop_arithmetic(&format!("Float arithmetic failed (operator {op})"))
@@ -47,9 +54,14 @@ pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, plac
 /// the interpreter's sentence, naming the call and `value`, and the line,
 /// and stop. When `held` is 1 the conversion was hoisted in a library and
 /// the failure is held for the host instead, as an arithmetic failure is.
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_float_to_int_failed(method: i64, value: f64, place: i64, held: i64) {
+pub unsafe extern "C" fn corvid_float_to_int_failed(method: i64, value: f64, place: i64, held: i64) {
     use crate::number_methods::{float_to_int_failure, FloatToInt};
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     let place = unsafe { StopPlace::at(place) };
     let Some(method) = FloatToInt::of_code(method) else {
         place.stop_arithmetic(&format!("a Float cannot become an Int (method {method})"))
@@ -75,13 +87,20 @@ pub extern "C" fn corvid_float_to_int_failed(method: i64, value: f64, place: i64
 ///
 /// # Safety
 /// `program` must be a live Corvid string, `leaves` must point at `count`
-/// `f64`s, and `places` at one `i64` for each operation.
+/// `f64`s, and `places` at one `i64` for each operation, each 0 or a
+/// record code generation wrote.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_float_tree_failed(program: crate::abi::CorvidString, leaves: *const f64, count: i64, places: *const i64) {
+    // SAFETY: the caller promises `program` is a live Corvid string.
     let program = unsafe { super::strings::read_corvid_string(program) };
+    // SAFETY: the caller promises `count` `f64`s at `leaves`, a stack slot
+    // in its frame, so never null.
     let leaves = unsafe { std::slice::from_raw_parts(leaves, usize::try_from(count).unwrap_or(0)) };
     if let Some((sentence, operation)) = first_float_fault(&program, leaves) {
+        // SAFETY: `operation` is an operation's index, which the code
+        // generator wrote from the same tree as `places`, one `i64` each.
         let place = if places.is_null() || operation < 0 { 0 } else { unsafe { *places.add(operation as usize) } };
+        // SAFETY: each of `places` is 0 or a record code generation wrote.
         unsafe { StopPlace::at(place) }.stop_arithmetic(&sentence)
     }
 }
@@ -137,7 +156,7 @@ mod tree_tests {
 /// What a number method that failed says in a built program: its sentence
 /// from [`crate::number_methods`], at its place, as an overflowing `+`
 /// says it. Held for the host inside a library call that tests next
-/// (library failures LF-3c), when the call answers 0; a stop anywhere else.
+/// (library failures), when the call answers 0; a stop anywhere else.
 fn held(sentence: &str, place: &StopPlace) -> bool {
     super::outage::hold_arithmetic_error(&place.with_line(sentence), sentence)
 }
@@ -145,8 +164,13 @@ fn held(sentence: &str, place: &StopPlace) -> bool {
 /// `range(start, end)`'s count, before the list is built: a range more
 /// than a list can hold stops the program with the sentence the
 /// interpreter gives (`crate::list_size`), at its place.
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_range_length(start: i64, end: i64, place: i64) -> i64 {
+pub unsafe extern "C" fn corvid_range_length(start: i64, end: i64, place: i64) -> i64 {
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     crate::list_size::range_length(start, end).unwrap_or_else(|sentence| unsafe { StopPlace::at(place) }.stop_arithmetic(&sentence))
 }
 
@@ -155,14 +179,24 @@ pub extern "C" fn corvid_range_length(start: i64, end: i64, place: i64) -> i64 {
 /// the list's memory, it stops the program with the interpreter's sentence
 /// (`crate::list_size::range_out_of_memory`), which the interpreter says
 /// as it is, at its place.
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_range_out_of_memory(start: i64, end: i64, place: i64) {
+pub unsafe extern "C" fn corvid_range_out_of_memory(start: i64, end: i64, place: i64) {
     let sentence = crate::list_size::range_out_of_memory(start, end);
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     unsafe { StopPlace::at(place) }.stop(&sentence, &sentence)
 }
 
 /// A number method's answer, or its failure held or stopped at `place`.
-fn answered<T: Default>(answer: Result<T, String>, place: i64) -> T {
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
+unsafe fn answered<T: Default>(answer: Result<T, String>, place: i64) -> T {
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     let place = unsafe { StopPlace::at(place) };
     match answer {
         Ok(answer) => answer,
@@ -171,22 +205,34 @@ fn answered<T: Default>(answer: Result<T, String>, place: i64) -> T {
     }
 }
 
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_int_abs(n: i64, place: i64) -> i64 {
-    answered(crate::number_methods::int_abs(n), place)
+pub unsafe extern "C" fn corvid_int_abs(n: i64, place: i64) -> i64 {
+    // SAFETY: as this function requires.
+    unsafe { answered(crate::number_methods::int_abs(n), place) }
 }
 
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_int_pow(base: i64, exponent: i64, place: i64) -> i64 {
-    answered(crate::number_methods::int_pow(base, exponent), place)
+pub unsafe extern "C" fn corvid_int_pow(base: i64, exponent: i64, place: i64) -> i64 {
+    // SAFETY: as this function requires.
+    unsafe { answered(crate::number_methods::int_pow(base, exponent), place) }
 }
 
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_float_pow(base: f64, exponent: f64, place: i64) -> f64 {
-    answered(crate::number_methods::float_pow(base, exponent), place)
+pub unsafe extern "C" fn corvid_float_pow(base: f64, exponent: f64, place: i64) -> f64 {
+    // SAFETY: as this function requires.
+    unsafe { answered(crate::number_methods::float_pow(base, exponent), place) }
 }
 
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_float_sqrt(x: f64, place: i64) -> f64 {
-    answered(crate::number_methods::float_sqrt(x), place)
+pub unsafe extern "C" fn corvid_float_sqrt(x: f64, place: i64) -> f64 {
+    // SAFETY: as this function requires.
+    unsafe { answered(crate::number_methods::float_sqrt(x), place) }
 }
