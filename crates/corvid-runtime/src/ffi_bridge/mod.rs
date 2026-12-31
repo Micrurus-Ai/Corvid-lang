@@ -138,6 +138,7 @@ pub mod work_stack;
 pub mod parallel_run;
 mod waiting;
 pub use waiting::{before_model_call, before_tool_call, wait};
+pub(crate) use waiting::on_an_arm;
 mod secret_object;
 mod db_handle_object;
 mod json_value_object;

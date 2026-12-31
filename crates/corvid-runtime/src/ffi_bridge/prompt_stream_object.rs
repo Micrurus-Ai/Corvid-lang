@@ -645,7 +645,7 @@ const READ_IN_TWO_PLACES: &str =
 /// back, the program stops saying so; inside a library's call the stop is
 /// held and handed back as the call's failure.
 fn take_turn(object: &StreamObject) -> Result<tokio::sync::OwnedMutexGuard<()>, Failed> {
-    match turn_now(&object.turn, super::arm_scheduler::on_an_arm()) {
+    match turn_now(&object.turn, super::on_an_arm()) {
         Turn::Ours(ours) => Ok(ours),
         Turn::WaitOnThisArm => {
             let turn = object.turn.clone();
