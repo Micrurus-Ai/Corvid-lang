@@ -306,24 +306,38 @@ impl AnsweredCalls {
 
     /// Forget what no longer holds its key, by the rule [`Self::arrive`]
     /// reads: an answer, a stopping's included, older than the declared
-    /// time, and a call that has not answered, arrived longer ago than
-    /// that, and has been silent for the silent wait. A call still running
-    /// keeps its row however long ago it arrived, so a retry while it runs
-    /// is told it still runs and does not run it again; a silent one keeps
-    /// it for the declared time, so a retry is told it stopped part way.
+    /// time. A call still running keeps its row however long ago it
+    /// arrived, so a retry while it runs is told it still runs and does
+    /// not run it again. A call that has not answered and has been silent
+    /// for the silent wait is judged stopped part way here, as a retry
+    /// would judge it, and its stopping is kept for the declared time from
+    /// now: forgetting it would let a retry run the action again.
+    ///
+    /// One transaction, so a retry arriving meanwhile sees the call either
+    /// still unjudged or judged, never gone.
     pub fn sweep(&self, now_ms: u64) -> Result<usize, StoreProblem> {
         // A row is stale when its age reaches the limit, as `arrive` reads
         // it; before that much time has passed, none is.
         let stale_up_to = |limit: u64| now_ms.checked_sub(limit).map_or(-1, |at| at as i64);
         let (answered_before, silent_before) = (stale_up_to(self.kept_ms), stale_up_to(self.silent_after_ms()));
-        self.conn
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .execute(
-                "delete from answered_calls where started_ms <= ?1 and (status is not null or coalesce(seen_ms, started_ms) <= ?2)",
-                params![answered_before, silent_before],
-            )
-            .map_err(problem)
+        let mut held = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = crate::sqlite_writes::begin(&mut held).map_err(problem)?;
+        let silent: Vec<(String, String, String, Option<String>)> = conn
+            .prepare("select actor_id, action, key, run from answered_calls where status is null and coalesce(seen_ms, started_ms) <= ?1")
+            .and_then(|mut found| {
+                found
+                    .query_map(params![silent_before], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+                    .collect()
+            })
+            .map_err(problem)?;
+        for (actor, action, key, run) in &silent {
+            keep(&conn, actor, action, key, &stopped_part_way(run.as_deref()), Some(now_ms)).map_err(problem)?;
+        }
+        let forgotten = conn
+            .execute("delete from answered_calls where status is not null and started_ms <= ?1", params![answered_before])
+            .map_err(problem)?;
+        conn.commit().map_err(problem)?;
+        Ok(forgotten)
     }
 }
 
@@ -659,7 +673,28 @@ mod tests {
         assert_eq!(calls.sweep(2 * minute).unwrap(), 1, "only the answer past its minute goes");
         assert_eq!(calls.arrive("ana", "move_card", "running", "h1", None, 2 * minute).unwrap(), Arrival::StillRunning);
         assert_eq!(calls.sweep(SILENT - 1).unwrap(), 0, "heard from within the silent wait");
-        assert_eq!(calls.sweep(SILENT).unwrap(), 1, "a call silent for the wait, past its declared time, goes too");
+        assert_eq!(calls.sweep(SILENT).unwrap(), 0, "a call silent for the wait is judged stopped, not forgotten");
+        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", None, SILENT).unwrap(), Arrival::Answered(stopped_part_way(None)));
+        assert_eq!(calls.sweep(SILENT + minute).unwrap(), 1, "its stopping goes once kept for the declared time");
+    }
+
+    /// A sweep that finds a call silent for the wait, arrived longer ago
+    /// than the declared time, keeps that it stopped part way: a retry
+    /// after the sweep is told so, and does not run the action again.
+    #[test]
+    fn a_sweep_keeps_that_a_silent_call_stopped() {
+        let calls = AnsweredCalls::open(None, MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", Some("run-1"), 0).unwrap(), Arrival::First);
+        calls.still_running(&ana(), MINUTE).unwrap();
+        let later = MINUTE + SILENT;
+        assert_eq!(calls.sweep(later).unwrap(), 0, "nothing is forgotten");
+        assert_eq!(
+            calls.arrive("ana", "pay", "k1", "h1", None, later).unwrap(),
+            Arrival::Answered(stopped_part_way(Some("run-1"))),
+            "the retry is told the first call stopped part way"
+        );
+        assert_eq!(calls.sweep(later + MINUTE - 1).unwrap(), 0, "kept for the declared time from the sweep");
+        assert_eq!(calls.sweep(later + MINUTE).unwrap(), 1);
     }
 
     /// One arrival, made at `asked`, as a test of calls arriving at once

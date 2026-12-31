@@ -39,6 +39,10 @@ On macOS:
 
 The new tests are written against the new API, so they could not run before the change. Before it, a retry after three minutes was told `retry_in_progress`, and after ten minutes it ran the action (`Arrival::First`), which these tests refuse.
 
+## Found in review
+
+The pull request's review found that the sweep could still let a stopped call run twice. It deleted a call that had not answered once it was silent for three minutes and older than the declared time, before any retry judged it. With one minute declared, a call last heard from at minute one was forgotten by the sweep a built server runs before each arrival, and a retry at minute four ran the action again. The sweep now judges such a call stopped part way, as a retry would, and keeps that answer for the declared time from then, in one transaction. It forgets only answers past their time. `a_sweep_keeps_that_a_silent_call_stopped` failed before the change (the sweep forgot the call) and passes after, and `a_sweep_leaves_a_call_still_running` now holds that the silent call is judged, not forgotten.
+
 ## Not tested
 
 - Windows and Linux, until the pull request's run.
