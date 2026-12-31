@@ -377,7 +377,9 @@ fn placed_bytes(ty: &TypeRef, refinement: Option<&Refinement>) -> Option<u64> {
             "Bool" => Some(BOOL_JSON_BYTES),
             _ => None,
         },
-        TypeRef::Generic { name, args, .. } if name.name == "Option" && args.len() == 1 => {
+        // Only a parameter that is an image itself sends a picture. One that
+        // may be left out is placed as its record, the whole file in it.
+        TypeRef::Generic { name, args, .. } if name.name == "Option" && args.len() == 1 && !is_image(&args[0]) => {
             placed_bytes(&args[0], refinement).map(|inner| inner.max(NULL_JSON_BYTES))
         }
         _ => None,
@@ -388,6 +390,10 @@ fn unplaceable(prompt: &str, param: &str, ty: &TypeRef) -> UnknownReason {
     let message = match ty {
         TypeRef::Named { name, .. } if name.name == "String" => format!(
             "Prompt {prompt} places the argument {param} with no maximum length; declare one with `where len_between(1, N)`."
+        ),
+        TypeRef::Generic { args, .. } if args.iter().any(is_image) => format!(
+            "Prompt {prompt} places the argument {param}, a {}, in its text as the file's whole content; a picture is sent only by a parameter that is a PromptImage itself.",
+            ty.source_text()
         ),
         _ => format!("Prompt {prompt} places the argument {param}, a {} with no maximum length.", ty.source_text()),
     };
