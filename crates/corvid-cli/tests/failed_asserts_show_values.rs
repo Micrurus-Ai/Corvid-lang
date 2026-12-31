@@ -74,6 +74,20 @@ fn a_failed_comparison_shows_both_sides() {
     assert_eq!(shown.matches("left:").count(), 5, "{shown}");
 }
 
+/// Two sides that differ only in a character nobody can see look the same
+/// when they are printed. Money written for a locale has a no-break space,
+/// and a test that expects a plain one failed with two equal lines.
+#[test]
+fn two_sides_that_look_the_same_show_what_differs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, "test money:\n    price: Decimal = 12.50\n    said = price.format_currency(\"EUR\", \"de-DE\")\n    assert said == \"12,50 €\"\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(dir.path()).arg("test").arg(&path).output().unwrap();
+    let shown = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(1), "{shown}");
+    assert!(shown.contains("left:  \"12,50\\u{a0}€\"\n      right: \"12,50 €\"\n      The two look the same."), "{shown}");
+}
+
 /// An assertion that stops with an error says what went wrong and not
 /// where in bytes. It used to begin "[2321..2366] prompt `triage` has no
 /// recorded answer": two offsets a reader cannot turn into a place.

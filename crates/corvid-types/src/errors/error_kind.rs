@@ -2633,7 +2633,8 @@ impl TypeErrorKind {
             )),
             Self::AdversarialStageArity { stage, expected, .. } => Some(match stage.as_str() {
                 "propose" => format!(
-                    "the `propose` stage runs first; it must accept the same {expected} parameter(s) as the outer prompt"
+                    "the `propose` stage runs first; it must accept the same {} as the outer prompt",
+                    corvid_ast::counted(*expected, "parameter")
                 ),
                 "challenge" => "the `challenge` stage must accept exactly 1 parameter: the proposer's return value".into(),
                 "adjudicate" => "the `adjudicate` stage must accept exactly 2 parameters: the proposer's return value followed by the challenger's return value".into(),
