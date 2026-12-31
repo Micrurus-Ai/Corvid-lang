@@ -40,6 +40,34 @@ fn a_bare_number_has_no_unit() {
     assert!(errors.iter().any(|kind| matches!(kind, TypeErrorKind::TimeOperatorMismatch { .. })), "got {errors:?}");
 }
 
+/// A map's item takes the operators its type has, and what they give must be
+/// what the map holds.
+#[test]
+fn a_maps_time_takes_the_operators_a_time_has() {
+    let changed = |body: &str| kinds(&format!("agent main(spent: Map<String, Duration>, seen: Map<String, Instant>, lap: Duration, at: Instant) -> Nothing:
+    {body}
+"));
+    for body in ["spent[\"a\"] += lap", "spent[\"a\"] -= lap", "spent[\"a\"] *= 2", "spent[\"a\"] /= 2", "seen[\"a\"] += lap", "seen[\"a\"] -= lap"] {
+        assert_eq!(changed(body), [], "{body}");
+    }
+    for body in ["spent[\"a\"] += 30", "seen[\"a\"] += at", "spent[\"a\"] /= lap"] {
+        assert!(matches!(changed(body).as_slice(), [TypeErrorKind::TimeOperatorMismatch { .. }]), "{body}: {:?}", changed(body));
+    }
+    // A time from outside stays untrusted, as beside a plain `Duration`.
+    let untrusted = "effect web:
+    data: untrusted
+
+tool measured() -> Duration uses web
+
+agent main(spent: Map<String, Duration>) -> Nothing uses web:
+    spent[\"a\"] += measured()
+";
+    assert!(matches!(kinds(untrusted).as_slice(), [TypeErrorKind::TypeMismatch { expected, got, .. }] if expected == "Duration" && got == "Tainted<Duration>"), "{:?}", kinds(untrusted));
+    // Two instants give the `Duration` between them, which this map does
+    // not hold.
+    assert!(matches!(changed("seen[\"a\"] -= at").as_slice(), [TypeErrorKind::TypeMismatch { expected, got, .. }] if expected == "Instant" && got == "Duration"));
+}
+
 #[test]
 fn instants_subtract_but_do_not_add() {
     let errors = kinds("agent main(a: Instant, b: Instant) -> Instant:\n    return a + b\n");

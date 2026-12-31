@@ -473,7 +473,7 @@ impl Runtime {
         let values = values
             .into_iter()
             .zip(&stored)
-            .map(|(value, column)| table.engine.bind(table.kinds[*column], value))
+            .map(|(value, column)| bound_value(table, *column, value))
             .collect::<Result<Vec<_>, _>>()?;
         let names = stored.iter().map(|column| quote(&table.columns[*column])).collect::<Vec<_>>();
         let marks = stored
@@ -813,7 +813,20 @@ fn key_condition(table: &TableRef<'_>, key: &[DbValue], first: usize) -> Result<
 /// A row's values as each is bound to its column on the table's engine
 /// (`TableEngine::bind`).
 fn bound_values(table: &TableRef<'_>, values: Vec<DbValue>) -> Result<Vec<DbValue>, RuntimeError> {
-    values.into_iter().zip(table.kinds).map(|(value, kind)| table.engine.bind(*kind, value)).collect()
+    values.into_iter().enumerate().map(|(column, value)| bound_value(table, column, value)).collect()
+}
+
+/// A value as it is bound to the column at `column`. PostgreSQL stores no
+/// text with a NUL character, and says so without the column or a word a
+/// person can act on ("invalid byte sequence for encoding "UTF8": 0x00"),
+/// so it is refused here, naming both. Text a request brings has none; a
+/// model's answer or a Python function's result can.
+fn bound_value(table: &TableRef<'_>, column: usize, value: DbValue) -> Result<DbValue, RuntimeError> {
+    if table.engine.is_postgres() && matches!(&value, DbValue::Text(text) if text.contains('\0')) {
+        let said = format!("the text for column `{}` of table `{}` holds {}", table.columns[column], table.name, postgres::NUL_IN_TEXT);
+        return Err(named(table, RuntimeError::Other(said)));
+    }
+    table.engine.bind(table.kinds[column], value)
 }
 
 /// A failure of a database's connection or transaction, with the
@@ -932,6 +945,29 @@ mod missing_column_tests {
         let mut there = given("category");
         there.insert("category".to_string(), cell(DbValue::Null));
         assert_eq!(ordered_row(&table, there).unwrap()[2], DbValue::Null);
+    }
+
+    /// Text PostgreSQL cannot store is refused with its column and what to
+    /// do. SQLite stores it, as before.
+    #[test]
+    fn text_with_a_nul_names_its_column_on_postgres() {
+        use super::{bound_values, ColumnKind, TableEngine, TableRef};
+        use crate::db::DbValue;
+        let columns = ["id".to_string(), "note".to_string(), "revision".to_string()];
+        let keys = ["id".to_string()];
+        let kinds = [ColumnKind::Integer, ColumnKind::Text, ColumnKind::Integer];
+        let location = corvid_ast::DatabaseLocation::Path("desk".into());
+        let bound = |engine, note: &str| {
+            let table = TableRef { name: "Ticket", database: "desk", keys: &keys, columns: &columns, kinds: &kinds, unique: &[], location: &location, engine, transaction: None, row_key: None };
+            bound_values(&table, vec![DbValue::Integer(1), DbValue::Text(note.into())]).map_err(|error| error.to_string())
+        };
+        let postgres = TableEngine::Postgres { tls: false, connections: 1 };
+        let refused = bound(postgres, "a\0b").unwrap_err();
+        assert!(refused.contains("database `desk`") && refused.contains("the text for column `note` of table `Ticket` holds a NUL character"), "{refused}");
+        assert!(refused.ends_with(r#"take it out first, with `text.replace("\0", "")`"#), "{refused}");
+        assert!(!refused.contains('\0'), "the text itself is not shown: {refused:?}");
+        assert!(bound(postgres, "ab").is_ok());
+        assert_eq!(bound(TableEngine::Sqlite, "a\0b").unwrap()[1], DbValue::Text("a\0b".into()));
     }
 
     /// An engine's own refusal of a column that is not there is worded the

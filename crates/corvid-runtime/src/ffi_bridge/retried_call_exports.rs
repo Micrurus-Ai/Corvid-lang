@@ -199,7 +199,7 @@ pub(super) fn keep_when_asked(kept_ms: Option<u64>) {
         }
     };
     let kept = opened.and_then(|calls| match &keeping {
-        Keeping::Answer(call, answer) => calls.answer(&call.actor, &call.action, &call.key, answer),
+        Keeping::Answer(call, answer) => calls.answer(&call.actor, &call.action, &call.key, answer, now_ms()),
         Keeping::Stopped(call, run) => calls.stopped(call, run.as_deref(), now_ms()),
     });
     match kept {
