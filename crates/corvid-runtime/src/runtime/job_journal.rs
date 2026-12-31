@@ -337,6 +337,21 @@ mod tests {
         assert_eq!(store.1.load(Ordering::SeqCst), 0, "nothing is recorded");
     }
 
+    /// Run again once a person has approved it, the same request stops
+    /// before its last approved step: that call is not the one they saw,
+    /// so it is not made, and the reviewer is told which it is.
+    #[tokio::test]
+    async fn an_approved_request_stops_at_a_call_two_imports_shared_the_name_of() {
+        let store = Arc::new(Kept::default());
+        store.0.lock().unwrap().insert(named_as_before("tool", &json!({ "tool": SHARED, "args": [5] }), 1), json!("paid"));
+        let granted = Arc::new(crate::granted_approval::GrantedApprover::steps(vec![("Pay".to_string(), vec![])], "next".into()));
+        let approved = runtime().with_held_record(Arc::new(HeldRecord::approved_run(store.clone(), "k", granted.clone())));
+        let refused = approved.call_tool(APART, vec![json!(5)]).await.unwrap_err();
+        assert!(matches!(&refused, RuntimeError::WorkBeforeApprovalChanged { call } if call.contains(APART)), "{refused}");
+        assert!(granted.work_changed().is_some_and(|call| call.contains(APART)), "the reviewer is told");
+        assert_eq!(store.1.load(Ordering::SeqCst), 0, "nothing is recorded");
+    }
+
     fn counts() -> std::sync::Mutex<std::collections::HashMap<String, u64>> {
         std::sync::Mutex::default()
     }
