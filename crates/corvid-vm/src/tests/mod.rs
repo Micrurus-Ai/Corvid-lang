@@ -38,11 +38,13 @@ mod out_of_time;
 mod failure_values;
 mod parameter_refinements;
 mod prompt_json;
+mod secret_replies;
 mod tool_json;
 mod uncertain_values;
 mod constant_eval;
 mod calc_rules;
 mod deep_programs;
+mod recorded_stops;
 
 /// Compile source text all the way down to IR. Panics on any frontend
 /// error — tests should pass clean programs.

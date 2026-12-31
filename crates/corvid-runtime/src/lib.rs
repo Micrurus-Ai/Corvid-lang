@@ -152,6 +152,7 @@ pub mod citation;
 pub mod connectors;
 pub mod number_text;
 pub mod shown_text;
+pub mod source_position;
 pub mod db;
 pub mod protocol;
 pub mod protocol_simulate;

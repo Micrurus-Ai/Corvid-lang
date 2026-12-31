@@ -18,6 +18,11 @@ use corvid_trace_schema::TraceEvent;
 
 use super::{Runtime, APPROVAL_TOKEN_SCOPE_ONE_TIME, APPROVAL_TOKEN_TTL_MS};
 
+/// Reads a tool's reply by its declared type and gives back what the type
+/// names, or says why the reply does not fit
+/// ([`Runtime::call_tool_that_may_answer_a_secret`]).
+pub type ReadReply<'a> = &'a (dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync);
+
 /// A model's answer as a job's journal or a held request's record keeps it.
 fn answer_for_the_record(resp: &LlmResponse) -> serde_json::Value {
     let mut answer = serde_json::json!({ "response": resp.value, "usage": resp.usage });
@@ -62,7 +67,7 @@ impl Runtime {
         name: &str,
         args: Vec<serde_json::Value>,
     ) -> Result<serde_json::Value, RuntimeError> {
-        self.dispatch_tool(name, args, None).await
+        self.dispatch_tool(name, args, None, None).await
     }
 
     /// Call a tool whose declared parameters hold a `Secret`. `args` is
@@ -76,7 +81,28 @@ impl Runtime {
         args: Vec<serde_json::Value>,
         revealed: crate::RevealedToolArguments,
     ) -> Result<serde_json::Value, RuntimeError> {
-        self.dispatch_tool(name, args, Some(revealed)).await
+        self.dispatch_tool(name, args, Some(revealed), None).await
+    }
+
+    /// Call a tool whose declared return type can hold a `Secret`.
+    ///
+    /// No JSON can make a `Secret`, so a reply that holds one never fits
+    /// its type, and its text must not be written down with the failure.
+    /// `read` therefore reads the reply by its declared type before
+    /// anything records it, and gives back only what the type names: a
+    /// field the type does not name may hold the secret, and decoding
+    /// passes over it. The trace, a durable job's journal, a held
+    /// request's record and the program all receive that form. A reply
+    /// `read` refuses is recorded as the failure alone, which a replay
+    /// then reaches too. What `read` says of it must not quote it.
+    pub async fn call_tool_that_may_answer_a_secret(
+        &self,
+        name: &str,
+        args: Vec<serde_json::Value>,
+        revealed: Option<crate::RevealedToolArguments>,
+        read: ReadReply<'_>,
+    ) -> Result<serde_json::Value, RuntimeError> {
+        self.dispatch_tool(name, args, revealed, Some(read)).await
     }
 
     async fn dispatch_tool(
@@ -84,6 +110,7 @@ impl Runtime {
         name: &str,
         args: Vec<serde_json::Value>,
         revealed: Option<crate::RevealedToolArguments>,
+        read: Option<ReadReply<'_>>,
     ) -> Result<serde_json::Value, RuntimeError> {
         // `args` is what every record of the call holds; the
         // implementation receives the revealed form when a parameter is
@@ -196,6 +223,16 @@ impl Runtime {
             }
         } else {
             self.tools.call(name, implementation_args.to_vec()).await
+        };
+        // Before the journal and the trace: see
+        // `call_tool_that_may_answer_a_secret`.
+        let dispatch_result = match (dispatch_result, read) {
+            (Ok(mut reply), Some(read)) => {
+                let read = read(&reply);
+                crate::wipe_json(&mut reply);
+                read.map_err(|problem| RuntimeError::ToolReplyUnusable { tool: name.to_string(), problem })
+            }
+            (result, _) => result,
         };
         if let (super::job_journal::Journaled::Record(label), Ok(value)) = (&journaled, &dispatch_result) {
             self.journal_record(label, value)?;

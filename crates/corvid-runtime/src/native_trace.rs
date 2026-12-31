@@ -103,6 +103,28 @@ pub unsafe extern "C" fn corvid_trace_run_started(
         agent: agent_name,
         args,
     });
+    RUN_STARTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether the run's trace has its start: a run that stops before it has
+/// no end to write.
+static RUN_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The program stops, with `stopped` the words it says it stopped with:
+/// end every compiled agent still open as not `ok`, then the run as failed
+/// with those words, as the interpreter ends a run a failure stops. A run
+/// whose trace has not started, or that has ended, is left as it is.
+pub(crate) fn run_stopped(stopped: &str) {
+    if !RUN_STARTED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let Some(bridge) = crate::ffi_bridge::bridge_if_initialized() else { return };
+    let runtime = bridge.corvid_runtime();
+    if !runtime.tracer().is_enabled() {
+        return;
+    }
+    crate::agent_frames::native_leave_all(runtime.tracer());
+    run_failed(stopped);
 }
 
 /// A native run's result, as the public JSON text the compiled code

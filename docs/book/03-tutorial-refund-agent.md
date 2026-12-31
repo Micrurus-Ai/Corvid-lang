@@ -168,7 +168,7 @@ Remove the `approve` line:
     │ Help: add `approve Refund(arg1, arg2)` on the line before this call
 ────╯
 
-1 error(s) found.
+1 error found.
 ```
 
 Restore the `approve`. Now try laundering provenance: change

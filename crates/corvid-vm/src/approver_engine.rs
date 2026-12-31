@@ -60,8 +60,8 @@ impl ApproverEngine for InterpreterApprover {
             let declared = &policy.params[1..policy.params.len().saturating_sub(1).max(1)];
             if declared.len() != values.len() {
                 return Err(format!(
-                    "`{agent}` takes {} argument(s), but `approve {}` passed {}",
-                    declared.len(),
+                    "`{agent}` takes {}, but `approve {}` passed {}",
+                    corvid_ast::counted(declared.len(), "argument"),
                     site.site_name,
                     values.len()
                 ));

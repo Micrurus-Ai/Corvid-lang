@@ -244,17 +244,8 @@ pub fn refused_values_said(json: &serde_json::Value) -> (usize, String) {
         let said: Vec<String> = refused.iter().map(crate::refused_form::RefusedField::listed).collect();
         return (refused.len(), said.join(" "));
     }
-    let detail = without_position(json.get("detail").and_then(|v| v.as_str()).unwrap_or(""));
+    let detail = crate::source_position::without_position(json.get("detail").and_then(|v| v.as_str()).unwrap_or(""));
     (1, if detail.is_empty() { "A value was refused.".to_string() } else { detail.to_string() })
-}
-
-/// `detail` without a leading `[12..15] `: an error's place in the source,
-/// which means nothing to the person who sent a value.
-fn without_position(detail: &str) -> &str {
-    let Some(rest) = detail.strip_prefix('[') else { return detail };
-    let Some((span, after)) = rest.split_once("] ") else { return detail };
-    let is_span = span.split_once("..").is_some_and(|(from, to)| !from.is_empty() && !to.is_empty() && from.bytes().chain(to.bytes()).all(|b| b.is_ascii_digit()));
-    if is_span { after } else { detail }
 }
 
 /// What a page about an action is told beyond the action's answer, from
@@ -425,7 +416,7 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
         let (count, said) = refused_values_said(&json);
         (format!("{name}: {} to fix", things(count)), said)
     } else {
-        (format!("{name} did not run"), without_position(&refusal_detail(&json, status)).to_string())
+        (format!("{name} did not run"), crate::source_position::without_position(&refusal_detail(&json, status)).to_string())
     };
     BrowserAnswer { status, location: None, page: Some(page_with_steps(&heading, &detail, &steps, Some(&back))) }
 }
@@ -989,9 +980,6 @@ mod tests {
         let whole = serde_json::json!({ "error": "invalid_form", "detail": "[0..0] form body is not form data" });
         assert_eq!(refused_values_said(&whole), (1, "form body is not form data".to_string()));
         assert_eq!(refused_values_said(&serde_json::json!({ "error": "invalid_form" })), (1, "A value was refused.".to_string()));
-        // A position is taken out; brackets that are not one are kept.
-        assert_eq!(without_position("[0..0] `x`: no"), "`x`: no");
-        assert_eq!(without_position("[draft] not a position"), "[draft] not a position");
     }
 
     #[test]

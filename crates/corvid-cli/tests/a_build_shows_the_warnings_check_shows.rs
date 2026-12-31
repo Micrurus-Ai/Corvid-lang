@@ -26,7 +26,7 @@ fn stderr(output: &Output) -> String {
 /// and including the count.
 fn warnings_check_shows(dir: &Path, file: &str) -> String {
     let checked = stderr(&corvid(dir, &["check", file]));
-    let end = checked.find(" warning(s).\n").map(|at| at + " warning(s).\n".len());
+    let end = [" warning.\n", " warnings.\n"].iter().find_map(|end| checked.find(end).map(|at| at + end.len()));
     let shown = checked[..end.unwrap_or_else(|| panic!("`corvid check` shows a warning: {checked}"))].to_string();
     assert!(shown.contains("unused"), "the warning names the parameter: {shown}");
     shown
@@ -69,5 +69,5 @@ fn a_build_that_stops_shows_the_warnings_beside_its_errors() {
     let said = stderr(&built);
     assert!(!built.status.success(), "the error stops the build: {said}");
     assert!(said.contains(&expected), "the build shows what check shows.\ncheck:\n{expected}\nbuild:\n{said}");
-    assert!(said.contains("error(s) found."), "and its errors: {said}");
+    assert!(said.contains(" found."), "and its errors: {said}");
 }

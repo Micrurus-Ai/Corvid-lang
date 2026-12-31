@@ -456,9 +456,14 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
     let place = unsafe { super::outage::static_place(place, place_len) };
     // Every failure below is worded by `prompt_failure` or as an unusable
-    // reply; one that ends the program is shown at the call.
+    // reply; one that ends the program is shown at the call. It stops the
+    // program, as the interpreter stops with its error, or holds an outage
+    // the program can catch and leaves zero bits (recoverable failures
+    // TE-3c). A panic cannot unwind out of this `extern "C"` bridge.
     let fail = |message: String, caught: Option<super::outage::Caught>, payload: *mut i64| {
-        fail(super::outage::shown_at(message, &prompt_name, place), caught, payload)
+        super::outage::fail_shown(super::outage::shown_at(message, &prompt_name, place), caught);
+        unsafe { payload.write(0) };
+        0
     };
     // A run its person cancelled, or an arm its group cancelled, asks the
     // model nothing more, as on the interpreter.
@@ -1029,16 +1034,6 @@ pub(super) fn charge_declared_when_unpriced(
         crate::observation_handles::record_llm_usage(crate::llm::TokenUsage::default(), declared);
     }
     Ok(())
-}
-
-/// A failed prompt call: stop the program with `message`, as the
-/// interpreter stops with its error, or hold an outage the program can
-/// catch and leave zero bits (recoverable failures TE-3c). A panic
-/// cannot unwind out of this `extern "C"` bridge.
-fn fail(message: String, caught: Option<super::outage::Caught>, payload: *mut i64) -> i64 {
-    super::outage::fail(message, caught);
-    unsafe { payload.write(0) };
-    0
 }
 
 /// The line a prompt's failure prints: the prompt's name, then the reason.

@@ -77,6 +77,66 @@ pub(crate) fn tool_result(json: J, ty: &Type, types: &HashMap<DefId, &IrType>) -
     decode_public_json(&json, ty, types, UnknownFields::Ignore).map_err(|error| error.to_string())
 }
 
+/// `reply`, the answer of the tool `name`, whose type can hold a `Secret`,
+/// as that type names it: decoded and written again, so a field the type
+/// does not name is gone. The error says what was expected and where, and
+/// quotes nothing that was sent: what is wrong with a reply may be that the
+/// secret is in the wrong place, as a choice's name or a map's key.
+pub(crate) fn read_reply(name: &str, reply: &J, ty: &Type, types: &HashMap<DefId, &IrType>) -> Result<J, String> {
+    let unusable = |problem: String| {
+        let declared = ty.display_name_with(&|id| types.get(&id).map(|declared| declared.name.clone()));
+        let problem = format!("{problem}; what it sent is not shown, because `{declared}` can hold a `Secret`");
+        corvid_public_json::unusable_answer("tool", name, &problem)
+    };
+    let value = if crosses_as_handle(ty, types) {
+        json_to_value(reply.clone(), ty, types).map_err(|_| unusable("not a value of its type".into()))?
+    } else {
+        decode_public_json(reply, ty, types, UnknownFields::Ignore).map_err(|error| {
+            let expected = error.rule.as_ref().unwrap_or(&error.expected);
+            let place = declared_place(&error.path, types);
+            unusable(match place {
+                "" => format!("expected {expected}"),
+                whole if whole == error.path => format!("at `{whole}`: expected {expected}"),
+                start => format!("inside `{start}`: expected {expected}"),
+            })
+        })?
+    };
+    tool_value_json(&value, ty, types, SecretArgument::Recorded).map_err(|_| unusable("its value cannot be written as JSON".into()))
+}
+
+/// The start of `path`, a decoder's path to what did not fit, up to the
+/// first name the program did not write. A path also holds names the sender
+/// chose, a map's keys and a field no type names, and those can be a secret.
+fn declared_place<'a>(path: &'a str, types: &HashMap<DefId, &IrType>) -> &'a str {
+    // The names of Corvid's own JSON forms: a `Result`, a choice and an
+    // `Uncertain`.
+    const FORMS: [&str; 8] = ["tag", "ok", "err", "type", "variant", "fields", "value", "confidence"];
+    let declared = |name: &str| {
+        FORMS.contains(&name) || types.values().any(|declared| declared.fields.iter().any(|field| field.key() == name))
+    };
+    let mut read = 0;
+    while read < path.len() {
+        let rest = &path[read..];
+        let step = if let Some(inside) = rest.strip_prefix('[') {
+            let mut quoted = serde_json::Deserializer::from_str(inside).into_iter::<J>();
+            match quoted.next() {
+                Some(Ok(J::Number(_))) => Some(quoted.byte_offset() + 2),
+                Some(Ok(J::String(name))) if declared(&name) => Some(quoted.byte_offset() + 2),
+                _ => None,
+            }
+        } else {
+            let dot = usize::from(rest.starts_with('.'));
+            let name = rest[dot..].split(['.', '[']).next().unwrap_or_default();
+            declared(name).then_some(dot + name.len())
+        };
+        match step {
+            Some(step) => read += step,
+            None => break,
+        }
+    }
+    &path[..read]
+}
+
 /// A tool's answer as the step debugger shows it: the public form, or for
 /// a type that has none (a connector `Response`, a runtime handle) the
 /// interpreter's own form, decided by the type.

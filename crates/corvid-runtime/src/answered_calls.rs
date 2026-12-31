@@ -19,17 +19,43 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-/// How long a call may go unanswered and unheard from before its key is
-/// free again: a request that never finished (the server stopped mid-call)
-/// must not hold its key for the whole declared time. A call that still
-/// runs says so every [`STILL_RUNNING_EVERY`] ([`AnsweredCalls::still_running`]),
-/// so however long it runs, its key is never taken from it.
-const UNFINISHED_AFTER_MS: u64 = 10 * 60 * 1000;
+/// How many sayings a call that has not answered may miss before it is
+/// judged stopped part way: a server that stopped or crashed mid-call
+/// writes nothing, and its calls stop saying they still run. A call that
+/// still runs says so every [`STILL_RUNNING_EVERY`] ([`AnsweredCalls::still_running`]),
+/// so however long it runs, it is never judged stopped; three sayings let
+/// a store that is busy for a while, or a machine that sleeps briefly,
+/// miss two.
+const SILENT_SAYINGS: u32 = 3;
 
-/// How often a call that still runs says so, well within
-/// [`UNFINISHED_AFTER_MS`], so a store that is busy for a while does not
-/// cost a running call its key.
+/// How often a call that still runs says so: a call silent for
+/// [`SILENT_SAYINGS`] of these is judged stopped part way.
 pub const STILL_RUNNING_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The code of the answer kept for a call that stopped before it answered
+/// ([`stopped_part_way`]), the same on both servers.
+pub const STOPPED_PART_WAY: &str = "call_stopped_part_way";
+
+/// The answer kept, under its key, for a first call that stopped before it
+/// answered: its caller left, or its server stopped or crashed. The call
+/// may have done part of its work, so a retry with the key is told so and
+/// nothing runs again under it; running the action again takes a new key,
+/// sent after looking at what the first call did. `run` names the first
+/// call's run, whose activity and trace say what it did, when it is known.
+pub fn stopped_part_way(run: Option<&str>) -> KeptAnswer {
+    let mut body = serde_json::json!({
+        "error": STOPPED_PART_WAY,
+        "detail": "the first call with this key stopped before it answered, and may have done part of its work; look at what it did before you send it again with a new key",
+    });
+    if let Some(run) = run {
+        body["run"] = serde_json::Value::String(run.to_string());
+    }
+    KeptAnswer {
+        status: 409,
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: serde_json::to_vec(&body).expect("a JSON value is written"),
+    }
+}
 
 /// How many times an answer is offered to a busy store, each time waiting
 /// as long as a connection waits (`crate::sqlite_writes::BUSY_TIMEOUT`),
@@ -52,7 +78,8 @@ pub enum Arrival {
     First,
     /// A retry: give back this answer without running the action.
     Answered(KeptAnswer),
-    /// The same key with another input.
+    /// The same key with another input. A key whose call stopped part way
+    /// is held too: another input needs a new key.
     KeyReused,
     /// The first call with this key still runs.
     StillRunning,
@@ -122,7 +149,14 @@ impl AnsweredCalls {
             // When a call that has not answered was last heard from
             // running; a store made before it lacks it, and its calls were
             // last heard from when they arrived.
-            crate::sqlite_schema::add_column_if_missing(conn, "answered_calls", "seen_ms", "integer")
+            crate::sqlite_schema::add_column_if_missing(conn, "answered_calls", "seen_ms", "integer")?;
+            // The first call's run, named by the answer kept if it stops
+            // part way; unknown in a store made before it.
+            crate::sqlite_schema::add_column_if_missing(conn, "answered_calls", "run", "text")?;
+            // Whether the kept answer is the one kept for a call that
+            // stopped part way, which the call's own answer replaces if it
+            // comes after all ([`AnsweredCalls::answer`]).
+            crate::sqlite_schema::add_column_if_missing(conn, "answered_calls", "stopped", "integer")
         })
         .map_err(problem)?;
         Ok(Self { conn: Mutex::new(conn), kept_ms, still_running_every: STILL_RUNNING_EVERY })
@@ -143,9 +177,17 @@ impl AnsweredCalls {
         self.still_running_every
     }
 
+    /// How long a call that has not answered may be silent before it is
+    /// judged stopped part way: [`SILENT_SAYINGS`] of its sayings.
+    fn silent_after_ms(&self) -> u64 {
+        u64::try_from(self.still_running_every.as_millis()).unwrap_or(u64::MAX).saturating_mul(u64::from(SILENT_SAYINGS))
+    }
+
     /// Record a call's arrival, or say what an earlier one with its key
-    /// left. An answer older than the declared time, and a call unanswered
-    /// for too long, no longer hold the key.
+    /// left. An answer older than the declared time no longer holds the
+    /// key. A first call that has not answered and has been silent for
+    /// [`SILENT_SAYINGS`] sayings is judged stopped part way here: its
+    /// [`stopped_part_way`] answer is kept, and this call is given it.
     ///
     /// One transaction that takes its turn to write before it looks
     /// (`crate::sqlite_writes::begin`): the look and the claim are one
@@ -154,43 +196,58 @@ impl AnsweredCalls {
     /// exactly one is the first. [`StoreProblem::Busy`] says the store
     /// stayed busy for the whole wait: nothing was recorded, and the call
     /// must not run as the first.
-    pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, StoreProblem> {
+    ///
+    /// `run` is the first call's run, when the server records it: the
+    /// answer kept if the call stops part way names it.
+    pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, run: Option<&str>, now_ms: u64) -> Result<Arrival, StoreProblem> {
         let mut held = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let conn = crate::sqlite_writes::begin(&mut held).map_err(problem)?;
-        let found: Option<(String, i64, Option<i64>, Option<String>, Option<Vec<u8>>, i64)> = conn
+        type Found = (String, i64, Option<i64>, Option<String>, Option<Vec<u8>>, i64, Option<String>);
+        let found: Option<Found> = conn
             .query_row(
-                "select input_hash, started_ms, status, headers, body, coalesce(seen_ms, started_ms) from answered_calls where actor_id = ?1 and action = ?2 and key = ?3",
+                "select input_hash, started_ms, status, headers, body, coalesce(seen_ms, started_ms), run from answered_calls where actor_id = ?1 and action = ?2 and key = ?3",
                 params![actor, action, key],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)),
             )
             .optional()
             .map_err(problem)?;
-        if let Some((hash, started, status, headers, body, seen)) = found {
-            let stale = match status {
-                Some(_) => now_ms.saturating_sub(started as u64) >= self.kept_ms,
-                // Unanswered: free once nothing has said it still runs for
-                // the whole wait, however long ago it arrived.
-                None => now_ms.saturating_sub(seen as u64) >= UNFINISHED_AFTER_MS,
+        if let Some((hash, started, status, headers, body, seen, run)) = found {
+            let held = match status {
+                // An answer, the one kept for a stopped call included, holds
+                // the key for the declared time.
+                Some(_) => now_ms.saturating_sub(started as u64) < self.kept_ms,
+                // A call that has not answered holds it while it runs.
+                None => true,
             };
-            if !stale {
+            if held {
                 if hash != input_hash {
                     return Ok(Arrival::KeyReused);
                 }
-                return Ok(match (status, body) {
+                return match (status, body) {
                     // Nothing was written, so the transaction ends unchanged.
-                    (Some(status), Some(body)) => Arrival::Answered(KeptAnswer {
+                    (Some(status), Some(body)) => Ok(Arrival::Answered(KeptAnswer {
                         status: status as u16,
                         headers: headers.and_then(|h| serde_json::from_str(&h).ok()).unwrap_or_default(),
                         body,
-                    }),
-                    _ => Arrival::StillRunning,
-                });
+                    })),
+                    _ if now_ms.saturating_sub(seen as u64) < self.silent_after_ms() => Ok(Arrival::StillRunning),
+                    // Silent for the whole wait: its server stopped or
+                    // crashed mid-call. The judgement is kept in this
+                    // transaction, so of retries arriving at once one writes
+                    // it and each is given it.
+                    _ => {
+                        let stopped = stopped_part_way(run.as_deref());
+                        keep(&conn, actor, action, key, &stopped, Some(now_ms)).map_err(problem)?;
+                        conn.commit().map_err(problem)?;
+                        Ok(Arrival::Answered(stopped))
+                    }
+                };
             }
         }
         conn.execute(
-            "insert into answered_calls (actor_id, action, key, input_hash, started_ms) values (?1, ?2, ?3, ?4, ?5)
-             on conflict(actor_id, action, key) do update set input_hash = excluded.input_hash, started_ms = excluded.started_ms, seen_ms = null, status = null, headers = null, body = null",
-            params![actor, action, key, input_hash, now_ms as i64],
+            "insert into answered_calls (actor_id, action, key, input_hash, started_ms, run) values (?1, ?2, ?3, ?4, ?5, ?6)
+             on conflict(actor_id, action, key) do update set input_hash = excluded.input_hash, started_ms = excluded.started_ms, seen_ms = null, status = null, headers = null, body = null, run = excluded.run, stopped = null",
+            params![actor, action, key, input_hash, now_ms as i64, run],
         )
         .map_err(problem)?;
         conn.commit().map_err(problem)?;
@@ -200,19 +257,32 @@ impl AnsweredCalls {
     /// Keep the first call's answer for its retries. A busy store is
     /// offered the answer [`KEEP_TRIES`] times before this gives up: the
     /// call has run, and an answer not kept leaves its key held as still
-    /// running until the call counts as unfinished.
+    /// running until the call is judged stopped part way.
+    ///
+    /// A call judged stopped because it went silent, on a machine that
+    /// slept or a store busy for three sayings, may answer after all: its
+    /// answer replaces the one kept for its stopping, so a later retry
+    /// learns what it did. A call's own answer is never replaced.
     pub fn answer(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer) -> Result<(), StoreProblem> {
-        let headers = serde_json::to_string(&answer.headers).map_err(|e| StoreProblem::Failed(e.to_string()))?;
+        self.keep_with_patience(actor, action, key, answer, None)
+    }
+
+    /// Keep the answer for a first call that stopped before it answered
+    /// because the server stopped it: its caller left. `run` is the call's
+    /// run, which the kept answer names, and the answer is kept for the
+    /// declared time from `now_ms`. A call that has answered keeps its own
+    /// answer.
+    pub fn stopped(&self, call: &KeptCall, run: Option<&str>, now_ms: u64) -> Result<(), StoreProblem> {
+        self.keep_with_patience(&call.actor, &call.action, &call.key, &stopped_part_way(run), Some(now_ms))
+    }
+
+    fn keep_with_patience(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer, stopped_at: Option<u64>) -> Result<(), StoreProblem> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut tries = 0;
         loop {
             tries += 1;
-            let kept = conn.execute(
-                "update answered_calls set status = ?4, headers = ?5, body = ?6 where actor_id = ?1 and action = ?2 and key = ?3",
-                params![actor, action, key, answer.status as i64, headers, answer.body],
-            );
-            match kept {
-                Ok(_) => return Ok(()),
+            match keep(&conn, actor, action, key, answer, stopped_at) {
+                Ok(()) => return Ok(()),
                 Err(error) if crate::sqlite_writes::is_busy(&error) && tries < KEEP_TRIES => continue,
                 Err(error) => return Err(problem(error)),
             }
@@ -221,7 +291,7 @@ impl AnsweredCalls {
 
     /// Say that `call`, the first call with its key, still runs, so its key
     /// stays its own: called every [`STILL_RUNNING_EVERY`] while it runs. A
-    /// call that has answered is left as it is.
+    /// call that has answered, or was judged stopped, is left as it is.
     pub fn still_running(&self, call: &KeptCall, now_ms: u64) -> Result<(), StoreProblem> {
         self.conn
             .lock()
@@ -235,25 +305,58 @@ impl AnsweredCalls {
     }
 
     /// Forget what no longer holds its key, by the rule [`Self::arrive`]
-    /// reads: an answer older than the declared time, and a call that has
-    /// not answered and has not been heard from running for
-    /// [`UNFINISHED_AFTER_MS`]. A call still running keeps its row however
-    /// long ago it arrived and however short the declared time is, so a
-    /// retry while it runs is told it still runs and does not run it again.
+    /// reads: an answer, a stopping's included, older than the declared
+    /// time. A call still running keeps its row however long ago it
+    /// arrived, so a retry while it runs is told it still runs and does
+    /// not run it again. A call that has not answered and has been silent
+    /// for the silent wait is judged stopped part way here, as a retry
+    /// would judge it, and its stopping is kept for the declared time from
+    /// now: forgetting it would let a retry run the action again.
+    ///
+    /// One transaction, so a retry arriving meanwhile sees the call either
+    /// still unjudged or judged, never gone.
     pub fn sweep(&self, now_ms: u64) -> Result<usize, StoreProblem> {
         // A row is stale when its age reaches the limit, as `arrive` reads
         // it; before that much time has passed, none is.
         let stale_up_to = |limit: u64| now_ms.checked_sub(limit).map_or(-1, |at| at as i64);
-        let (answered_before, unfinished_before) = (stale_up_to(self.kept_ms), stale_up_to(UNFINISHED_AFTER_MS));
-        self.conn
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .execute(
-                "delete from answered_calls where (status is not null and started_ms <= ?1) or (status is null and coalesce(seen_ms, started_ms) <= ?2)",
-                params![answered_before, unfinished_before],
-            )
-            .map_err(problem)
+        let (answered_before, silent_before) = (stale_up_to(self.kept_ms), stale_up_to(self.silent_after_ms()));
+        let mut held = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = crate::sqlite_writes::begin(&mut held).map_err(problem)?;
+        let silent: Vec<(String, String, String, Option<String>)> = conn
+            .prepare("select actor_id, action, key, run from answered_calls where status is null and coalesce(seen_ms, started_ms) <= ?1")
+            .and_then(|mut found| {
+                found
+                    .query_map(params![silent_before], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+                    .collect()
+            })
+            .map_err(problem)?;
+        for (actor, action, key, run) in &silent {
+            keep(&conn, actor, action, key, &stopped_part_way(run.as_deref()), Some(now_ms)).map_err(problem)?;
+        }
+        let forgotten = conn
+            .execute("delete from answered_calls where status is not null and started_ms <= ?1", params![answered_before])
+            .map_err(problem)?;
+        conn.commit().map_err(problem)?;
+        Ok(forgotten)
     }
+}
+
+/// Write `answer` under a first call's key. A call's own answer
+/// (`stopped_at` is `None`) is kept where none is, or where the one kept is
+/// for its stopping. The answer for a stopping, judged at `stopped_at`, is
+/// kept only where none is, and for the declared time from then: a call
+/// judged silent may have arrived long before.
+fn keep(conn: &Connection, actor: &str, action: &str, key: &str, answer: &KeptAnswer, stopped_at: Option<u64>) -> rusqlite::Result<()> {
+    let headers = serde_json::to_string(&answer.headers).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let (kept_from, replaces) = match stopped_at {
+        Some(at) => (format!("started_ms = {}, stopped = 1", at as i64), "status is null"),
+        None => ("stopped = 0".to_string(), "(status is null or stopped = 1)"),
+    };
+    conn.execute(
+        &format!("update answered_calls set status = ?4, headers = ?5, body = ?6, {kept_from} where actor_id = ?1 and action = ?2 and key = ?3 and {replaces}"),
+        params![actor, action, key, answer.status as i64, headers, answer.body],
+    )
+    .map(|_| ())
 }
 
 /// The header a replayed answer carries, `true`, so a client can tell a
@@ -369,11 +472,12 @@ impl AnsweredCalls {
     /// Admit a call to `action` that carries the key `raw_key`, by the
     /// person `actor` (`None` when the action needs no sign-in), with the
     /// input `body` sent as `content_type`: the one decision both servers
-    /// make, in the order `corvid serve` has always made it.
-    pub fn admit(&self, actor: Option<&str>, action: &str, raw_key: &[u8], content_type: &str, body: &[u8], now_ms: u64) -> Result<Admitted, RetryRefusal> {
+    /// make, in the order `corvid serve` has always made it. `run` is the
+    /// call's run when the server records it ([`Self::arrive`]).
+    pub fn admit(&self, actor: Option<&str>, action: &str, raw_key: &[u8], content_type: &str, body: &[u8], run: Option<&str>, now_ms: u64) -> Result<Admitted, RetryRefusal> {
         let Some(actor) = actor else { return Err(RetryRefusal::NeedsSignIn { action: action.to_string() }) };
         let Some(key) = checked_key(raw_key) else { return Err(RetryRefusal::InvalidKey) };
-        match self.arrive(actor, action, &key, &input_hash(content_type, body), now_ms).map_err(RetryRefusal::from)? {
+        match self.arrive(actor, action, &key, &input_hash(content_type, body), run, now_ms).map_err(RetryRefusal::from)? {
             Arrival::First => Ok(Admitted::First(KeptCall { actor: actor.to_string(), action: action.to_string(), key })),
             Arrival::Answered(kept) => Ok(Admitted::Answered(kept)),
             Arrival::KeyReused => Err(RetryRefusal::KeyReused { action: action.to_string() }),
@@ -418,51 +522,127 @@ mod tests {
     #[test]
     fn a_retry_is_answered_once_and_misuse_is_refused() {
         let calls = AnsweredCalls::open(None, 60_000).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 1).unwrap(), Arrival::StillRunning);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 1).unwrap(), Arrival::StillRunning);
         calls.answer("ana", "move_card", "k1", &answer("\"moved\"")).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 2).unwrap(), Arrival::Answered(answer("\"moved\"")));
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h2", 3).unwrap(), Arrival::KeyReused);
-        assert_eq!(calls.arrive("bo", "move_card", "k1", "h1", 4).unwrap(), Arrival::First, "another person's key is their own");
-        assert_eq!(calls.arrive("ana", "archive", "k1", "h1", 5).unwrap(), Arrival::First, "keys are kept per action");
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 60_000).unwrap(), Arrival::First, "an answer older than the declared time is gone");
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 2).unwrap(), Arrival::Answered(answer("\"moved\"")));
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h2", None, 3).unwrap(), Arrival::KeyReused);
+        assert_eq!(calls.arrive("bo", "move_card", "k1", "h1", None, 4).unwrap(), Arrival::First, "another person's key is their own");
+        assert_eq!(calls.arrive("ana", "archive", "k1", "h1", None, 5).unwrap(), Arrival::First, "keys are kept per action");
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 60_000).unwrap(), Arrival::First, "an answer older than the declared time is gone");
     }
 
+    const MINUTE: u64 = 60 * 1000;
+    /// How long a call may be silent before it is judged stopped, at the
+    /// saying every minute servers use.
+    const SILENT: u64 = SILENT_SAYINGS as u64 * MINUTE;
+
+    fn ana() -> KeptCall {
+        KeptCall { actor: "ana".into(), action: "pay".into(), key: "k1".into() }
+    }
+
+    fn body_of(arrival: Arrival) -> serde_json::Value {
+        let Arrival::Answered(kept) = arrival else { panic!("{arrival:?}") };
+        serde_json::from_slice(&kept.body).unwrap()
+    }
+
+    /// A call whose server stopped or crashed says nothing more. A retry
+    /// after three missed sayings is told the first call stopped part way,
+    /// naming its run, and nothing runs again under the key, however often
+    /// it is retried, for the declared time. Before, the key was free after
+    /// ten minutes and the retry ran the action a second time.
     #[test]
-    fn an_unfinished_call_frees_its_key_and_a_sweep_forgets_old_answers() {
-        let calls = AnsweredCalls::open(None, 24 * 60 * 60 * 1000).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", UNFINISHED_AFTER_MS).unwrap(), Arrival::First, "a call that never finished frees its key");
-        calls.answer("ana", "move_card", "k1", &answer("1")).unwrap();
-        assert_eq!(calls.sweep(UNFINISHED_AFTER_MS + 24 * 60 * 60 * 1000 + 1).unwrap(), 1);
+    fn a_silent_call_is_judged_stopped_part_way_and_nothing_runs_again_under_its_key() {
+        let day = 24 * 60 * MINUTE;
+        let calls = AnsweredCalls::open(None, day).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", Some("run-1"), 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT - 1).unwrap(), Arrival::StillRunning);
+        let told = calls.arrive("ana", "pay", "k1", "h1", None, SILENT).unwrap();
+        assert_eq!(told, Arrival::Answered(stopped_part_way(Some("run-1"))));
+        let body = body_of(told);
+        assert_eq!(body["error"], STOPPED_PART_WAY);
+        assert_eq!(body["run"], "run-1");
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT + day - 1).unwrap(), Arrival::Answered(stopped_part_way(Some("run-1"))), "kept for the declared time from when it was judged");
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h2", None, SILENT + 1).unwrap(), Arrival::KeyReused, "another input needs a new key");
+        assert_eq!(calls.arrive("ana", "pay", "k2", "h1", None, SILENT + 1).unwrap(), Arrival::First, "a new key runs the action");
+        assert_eq!(calls.sweep(SILENT + day).unwrap(), 1, "the sweep forgets it once the declared time has passed");
+    }
+
+    /// A key that is silent and never named its run is told the same,
+    /// without a run.
+    #[test]
+    fn a_stopped_call_with_no_run_named_is_told_without_one() {
+        let calls = AnsweredCalls::open(None, 24 * 60 * MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
+        let body = body_of(calls.arrive("ana", "pay", "k1", "h1", None, SILENT).unwrap());
+        assert_eq!(body["error"], STOPPED_PART_WAY);
+        assert!(body.get("run").is_none(), "{body}");
+    }
+
+    /// The server that stops a call because its caller left keeps the
+    /// answer at once: the retry is told without waiting.
+    #[test]
+    fn a_call_stopped_when_its_caller_left_is_told_to_the_retry_at_once() {
+        let calls = AnsweredCalls::open(None, 24 * 60 * MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", Some("run-1"), 0).unwrap(), Arrival::First);
+        calls.stopped(&ana(), Some("run-1"), 5).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 6).unwrap(), Arrival::Answered(stopped_part_way(Some("run-1"))));
+        // A call that answered is not stopped after the fact.
+        assert_eq!(calls.arrive("bo", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
+        let bo = KeptCall { actor: "bo".into(), ..ana() };
+        calls.answer("bo", "pay", "k1", &answer("\"paid\"")).unwrap();
+        calls.stopped(&bo, None, 7).unwrap();
+        assert_eq!(calls.arrive("bo", "pay", "k1", "h1", None, 8).unwrap(), Arrival::Answered(answer("\"paid\"")));
+    }
+
+    /// A call judged stopped because it went silent, on a machine that
+    /// slept or a store busy for three sayings, may answer after all: its
+    /// answer replaces the kept stopping, so a later retry learns what it
+    /// did. Only a kept stopping is replaced this way, never an answer.
+    #[test]
+    fn a_call_that_answers_after_it_was_judged_stopped_replaces_only_that_answer() {
+        let calls = AnsweredCalls::open(None, 24 * 60 * MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
+        assert!(matches!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT).unwrap(), Arrival::Answered(_)));
+        calls.answer("ana", "pay", "k1", &answer("\"paid\"")).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT + 1).unwrap(), Arrival::Answered(answer("\"paid\"")), "the real answer replaces the stopping");
+        calls.answer("ana", "pay", "k1", &answer("\"twice\"")).unwrap();
+        calls.stopped(&ana(), None, SILENT + 2).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT + 3).unwrap(), Arrival::Answered(answer("\"paid\"")), "a kept answer is never replaced");
     }
 
     /// A call that still runs keeps its key however long it runs, through
-    /// a retry and through a sweep. Before, its key was free ten minutes
-    /// after it arrived, and a retry ran the action again beside it.
+    /// a retry and through a sweep, and longer than the declared time.
     #[test]
     fn a_call_that_still_runs_keeps_its_key_however_long_it_runs() {
-        let minute = 60 * 1000;
-        let calls = AnsweredCalls::open(None, 2 * minute).unwrap();
-        let call = KeptCall { actor: "ana".into(), action: "move_card".into(), key: "k1".into() };
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
-        for at in (1..=30).map(|n| n * minute) {
-            calls.still_running(&call, at).unwrap();
+        let calls = AnsweredCalls::open(None, 2 * MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
+        for at in (1..=30).map(|n| n * MINUTE) {
+            calls.still_running(&ana(), at).unwrap();
         }
-        let later = 30 * minute + UNFINISHED_AFTER_MS - 1;
+        let later = 30 * MINUTE + SILENT - 1;
         assert_eq!(calls.sweep(later).unwrap(), 0, "a sweep keeps a call that still runs");
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", later).unwrap(), Arrival::StillRunning, "a retry is told it still runs");
-        // Once nothing says it runs for the whole wait, its key is free.
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 30 * minute + UNFINISHED_AFTER_MS).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, later).unwrap(), Arrival::StillRunning, "a retry is told it still runs");
+        // Once nothing says it runs for the whole wait, it stopped part way.
+        assert!(matches!(calls.arrive("ana", "pay", "k1", "h1", None, later + 1).unwrap(), Arrival::Answered(_)));
         // An answered call is not taken back to running.
-        calls.answer("ana", "move_card", "k1", &answer("1")).unwrap();
-        let answered_at = 30 * minute + UNFINISHED_AFTER_MS;
-        calls.still_running(&call, answered_at + minute).unwrap();
-        assert!(matches!(calls.arrive("ana", "move_card", "k1", "h1", answered_at + minute).unwrap(), Arrival::Answered(_)));
+        calls.answer("ana", "pay", "k1", &answer("1")).unwrap();
+        calls.still_running(&ana(), later + MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, later + MINUTE).unwrap(), Arrival::Answered(answer("1")));
     }
 
-    /// A store made before calls said they still run gains the column, and
-    /// its calls count from when they arrived.
+    /// A run made for tests says it still runs more often, and the silent
+    /// wait shrinks with it.
+    #[test]
+    fn the_silent_wait_is_three_sayings() {
+        let calls = AnsweredCalls::open(None, MINUTE).unwrap().saying_still_running_every(Some(std::time::Duration::from_millis(200)));
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 599).unwrap(), Arrival::StillRunning);
+        assert!(matches!(calls.arrive("ana", "pay", "k1", "h1", None, 600).unwrap(), Arrival::Answered(_)));
+    }
+
+    /// A store made before calls said they still run gains the columns, and
+    /// its calls count from when they arrived and name no run.
     #[test]
     fn a_store_made_before_calls_said_they_run_is_read() {
         let dir = tempfile::tempdir().unwrap();
@@ -475,23 +655,71 @@ mod tests {
             )
             .unwrap();
         let calls = AnsweredCalls::open(Some(&path), 24 * 60 * 60 * 1000).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 1).unwrap(), Arrival::StillRunning);
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", UNFINISHED_AFTER_MS).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 1).unwrap(), Arrival::StillRunning);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, SILENT).unwrap(), Arrival::Answered(stopped_part_way(None)));
     }
 
     /// A call still running is not swept when the declared time is shorter
-    /// than an unfinished call's: a retry while it runs is told it still
-    /// runs, and does not run it again.
+    /// than the silent wait: a retry while it runs is told it still runs,
+    /// and does not run it again. Once silent for the wait, past its
+    /// declared time, it goes.
     #[test]
     fn a_sweep_leaves_a_call_still_running() {
         let minute = 60 * 1000;
         let calls = AnsweredCalls::open(None, minute).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", 0).unwrap(), Arrival::First);
-        assert_eq!(calls.arrive("ana", "move_card", "done", "h1", 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", None, 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "move_card", "done", "h1", None, 0).unwrap(), Arrival::First);
         calls.answer("ana", "move_card", "done", &answer("1")).unwrap();
         assert_eq!(calls.sweep(2 * minute).unwrap(), 1, "only the answer past its minute goes");
-        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", 2 * minute).unwrap(), Arrival::StillRunning);
-        assert_eq!(calls.sweep(UNFINISHED_AFTER_MS).unwrap(), 1, "a call unanswered for too long goes too");
+        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", None, 2 * minute).unwrap(), Arrival::StillRunning);
+        assert_eq!(calls.sweep(SILENT - 1).unwrap(), 0, "heard from within the silent wait");
+        assert_eq!(calls.sweep(SILENT).unwrap(), 0, "a call silent for the wait is judged stopped, not forgotten");
+        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", None, SILENT).unwrap(), Arrival::Answered(stopped_part_way(None)));
+        assert_eq!(calls.sweep(SILENT + minute).unwrap(), 1, "its stopping goes once kept for the declared time");
+    }
+
+    /// A sweep that finds a call silent for the wait, arrived longer ago
+    /// than the declared time, keeps that it stopped part way: a retry
+    /// after the sweep is told so, and does not run the action again.
+    #[test]
+    fn a_sweep_keeps_that_a_silent_call_stopped() {
+        let calls = AnsweredCalls::open(None, MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", Some("run-1"), 0).unwrap(), Arrival::First);
+        calls.still_running(&ana(), MINUTE).unwrap();
+        let later = MINUTE + SILENT;
+        assert_eq!(calls.sweep(later).unwrap(), 0, "nothing is forgotten");
+        assert_eq!(
+            calls.arrive("ana", "pay", "k1", "h1", None, later).unwrap(),
+            Arrival::Answered(stopped_part_way(Some("run-1"))),
+            "the retry is told the first call stopped part way"
+        );
+        assert_eq!(calls.sweep(later + MINUTE - 1).unwrap(), 0, "kept for the declared time from the sweep");
+        assert_eq!(calls.sweep(later + MINUTE).unwrap(), 1);
+    }
+
+    /// A server down for longer than the declared time comes back with a
+    /// call that was running when it went down. Its first sweep, as a
+    /// server starting runs it, keeps that the call stopped part way, and
+    /// a retry is told so; nothing runs twice under the key.
+    #[test]
+    fn an_outage_longer_than_the_declared_time_runs_nothing_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        let hour = 60 * MINUTE;
+        {
+            let before = AnsweredCalls::open(Some(&path), MINUTE).unwrap();
+            assert_eq!(before.arrive("ana", "pay", "k1", "h1", Some("run-1"), 0).unwrap(), Arrival::First);
+            before.still_running(&ana(), MINUTE).unwrap();
+            // The server goes down here, with the call running.
+        }
+        let after = AnsweredCalls::open(Some(&path), MINUTE).unwrap();
+        assert_eq!(after.sweep(hour).unwrap(), 0, "the call is judged, not forgotten");
+        assert_eq!(
+            after.arrive("ana", "pay", "k1", "h1", None, hour + 1).unwrap(),
+            Arrival::Answered(stopped_part_way(Some("run-1"))),
+            "the retry is told the first call stopped part way"
+        );
+        assert_eq!(after.arrive("ana", "pay", "k2", "h1", None, hour + 1).unwrap(), Arrival::First, "a new key runs the action");
     }
 
     /// One arrival, made at `asked`, as a test of calls arriving at once
@@ -537,7 +765,7 @@ mod tests {
                         };
                         barrier.wait();
                         let asked = std::time::Instant::now();
-                        found(asked, calls.arrive("ana", "move_card", &key_of(caller), "h1", 0))
+                        found(asked, calls.arrive("ana", "move_card", &key_of(caller), "h1", None, 0))
                     })
                 })
                 .collect();
@@ -557,6 +785,40 @@ mod tests {
                 one_was_first(&arrived_at_once(&path, callers, |_| format!("k{callers}-{round}")), round);
             }
         }
+    }
+
+    /// Retries that arrive at once at a silent key, each on a connection of
+    /// its own: none runs the action, and each that is not told the store
+    /// was busy is given the one kept answer, which exactly one wrote.
+    #[test]
+    fn retries_arriving_at_once_at_a_silent_key_are_all_told_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        let first = AnsweredCalls::open(Some(&path), 24 * 60 * MINUTE).unwrap();
+        assert_eq!(first.arrive("ana", "pay", "k1", "h1", Some("run-1"), 0).unwrap(), Arrival::First);
+        let callers = 8;
+        let barrier = std::sync::Barrier::new(callers);
+        let found: Vec<String> = std::thread::scope(|scope| {
+            let arriving: Vec<_> = (0..callers)
+                .map(|_| {
+                    let (barrier, path) = (&barrier, &path);
+                    scope.spawn(move || {
+                        let calls = AnsweredCalls::open(Some(path), 24 * 60 * MINUTE).unwrap();
+                        barrier.wait();
+                        let asked = std::time::Instant::now();
+                        match calls.arrive("ana", "pay", "k1", "h1", None, SILENT) {
+                            Ok(Arrival::Answered(kept)) if kept == stopped_part_way(Some("run-1")) => "Stopped".to_string(),
+                            Err(StoreProblem::Busy) if crate::sqlite_writes::waited_its_turn(asked) => "WaitedOut".to_string(),
+                            other => format!("{other:?}"),
+                        }
+                    })
+                })
+                .collect();
+            arriving.into_iter().map(|caller| caller.join().unwrap()).collect()
+        });
+        let unexpected: Vec<&String> = found.iter().filter(|found| !["Stopped", "WaitedOut"].contains(&found.as_str())).collect();
+        assert_eq!(unexpected, Vec::<&String>::new(), "{found:?}");
+        assert!(found.iter().any(|found| found == "Stopped"), "{found:?}");
     }
 
     #[test]
@@ -599,7 +861,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(at_ms.saturating_sub(now_ms) as u64));
         // A built server's runner opens the store and arrives in one go.
         let asked = std::time::Instant::now();
-        let arrival = AnsweredCalls::open(Some(std::path::Path::new(path)), 60_000).and_then(|calls| calls.arrive("ana", "move_card", key, "h1", 0));
+        let arrival = AnsweredCalls::open(Some(std::path::Path::new(path)), 60_000).and_then(|calls| calls.arrive("ana", "move_card", key, "h1", None, 0));
         println!("\narrived: {}", found(asked, arrival));
     }
 
@@ -657,7 +919,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("answered_calls.sqlite");
         let calls = waited_out(&path);
-        let admit = || calls.admit(Some("ana"), "move_card", b"k1", "application/json", b"{}", 0);
+        let admit = || calls.admit(Some("ana"), "move_card", b"k1", "application/json", b"{}", None, 0);
         let busy = writing(&path);
         let refused = admit().unwrap_err();
         assert_eq!(refused, RetryRefusal::StoreBusy);
@@ -678,7 +940,7 @@ mod tests {
         let path = dir.path().join("answered_calls.sqlite");
         let calls = waited_out(&path);
         let _busy = writing(&path);
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0), Err(StoreProblem::Busy));
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 0), Err(StoreProblem::Busy));
         assert_eq!(calls.sweep(0), Err(StoreProblem::Busy));
         assert!(StoreProblem::Busy.to_string().contains("busy"), "{}", StoreProblem::Busy);
         assert_eq!(RetryRefusal::from(StoreProblem::Failed("disk full".into())), RetryRefusal::StoreFailed("disk full".into()));
@@ -698,11 +960,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("answered_calls.sqlite");
         let calls = AnsweredCalls::open(Some(&path), 60_000).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 0).unwrap(), Arrival::First);
         BUSY.with(|busy| *busy.borrow_mut() = Some(writing(&path)));
         calls.conn.lock().unwrap().busy_handler(Some(the_wait_passes_and_the_writer_finishes)).unwrap();
         calls.answer("ana", "move_card", "k1", &answer("\"moved\"")).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 1).unwrap(), Arrival::Answered(answer("\"moved\"")));
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 1).unwrap(), Arrival::Answered(answer("\"moved\"")));
     }
 
     #[test]
@@ -710,11 +972,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("answered_calls.sqlite");
         let calls = AnsweredCalls::open(Some(&path), 60_000).unwrap();
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 0).unwrap(), Arrival::First);
         calls.conn.lock().unwrap().busy_timeout(std::time::Duration::ZERO).unwrap();
         let busy = writing(&path);
         assert_eq!(calls.answer("ana", "move_card", "k1", &answer("\"moved\"")), Err(StoreProblem::Busy));
         drop(busy);
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 1).unwrap(), Arrival::StillRunning, "the key is still held by the call that ran");
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 1).unwrap(), Arrival::StillRunning, "the key is still held by the call that ran");
     }
 }
