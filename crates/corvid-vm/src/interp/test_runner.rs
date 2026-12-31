@@ -223,7 +223,9 @@ async fn eval_stops_at_assertion<'ir>(
 /// caller was refused the call for that reason, before the action ran. It
 /// fails, saying what happened, when the call was admitted and returned,
 /// was refused for the other reason, or stopped for anything else: an
-/// approval, an `Err` it returned, a crash.
+/// approval, an `Err` it returned, a crash. A refusal of another action,
+/// called to make this one's argument, says nothing about this one: it
+/// fails too, naming the action that was refused.
 async fn eval_refused_assertion<'ir>(
     interp: &mut Interpreter<'ir>,
     call: &'ir IrExpr,
@@ -246,6 +248,9 @@ async fn eval_refused_assertion<'ir>(
             )),
         },
         Err(error) => match (&error.kind, wanted) {
+            (InterpErrorKind::RefusedForTestCaller { .. }, _) if error.span != call.span => {
+                failed(format!("the call was never made, because an argument's own call was refused first: {}", in_a_report(&error)))
+            }
             (InterpErrorKind::RefusedForTestCaller { refusal: TestCallerRefusal::SignedOut, .. }, RefusalReason::SignedOut)
             | (InterpErrorKind::RefusedForTestCaller { refusal: TestCallerRefusal::Lacks { .. }, .. }, RefusalReason::Forbidden) => {
                 (TestAssertionStatus::Passed, None)
