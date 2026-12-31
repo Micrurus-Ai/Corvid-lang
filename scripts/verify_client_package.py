@@ -89,6 +89,45 @@ for (const body of [conflict, stopped, { error: "retry_in_progress" }, "a proxy'
 """
 
 
+# An app whose server answers a retried call once, and calls that carry a
+# key. A page's live connection has no place for one, so a call with a key
+# is a request of its own, and one without goes over the connection.
+RETRIED = """identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+
+action buy(ticket: String) -> String requires authenticated:
+    return ticket
+
+action ping() -> String requires anyone:
+    return "pong"
+
+traces: none
+
+server shop:
+    retries answered for: 24 hours
+"""
+RETRIES = """import { CorvidClient, type ActionCall } from "PACKAGE";
+import { Api } from "./shop/api";
+
+const answer = async (how: string) => new Response(JSON.stringify(how), { status: 200 });
+globalThis.fetch = (async (_url: string, init: RequestInit) =>
+  answer(`sent with ${new Headers(init.headers).get("idempotency-key")}`)) as typeof fetch;
+const page = { origin: "http://127.0.0.1:9", href: "http://127.0.0.1:9/" };
+const live = { [Symbol.for("corvid.live.v1.page")]: { callIfOpen: () => answer("sent on the page's connection") } };
+Object.assign(globalThis, { location: page, window: live });
+
+const api = new Api(new CorvidClient({ baseUrl: "http://127.0.0.1:9" }));
+const call: ActionCall = { retryKey: "order-1" };
+console.log(await api.buy("front row", call));
+console.log(await api.buy("front row", { retryKey: "" }));
+console.log(await api.buy("front row"));
+console.log(await api.ping());
+"""
+
+
 def run(command: list[str], cwd: Path, passes: bool = True) -> str:
     done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, encoding="utf-8")
     text = done.stdout + done.stderr
@@ -211,6 +250,22 @@ def main() -> None:
         if text.splitlines() != ["returned No prices.", "refused 403", *by_hand]:
             sys.exit(f"The installed client did not run as expected:\n{text}")
         print("The installed package runs in Node")
+
+        shop = work / "shop.cor"
+        shop.write_text(RETRIED, encoding="utf-8")
+        run([cli, "contract", "ts-client", str(shop), "--out", str(project / "shop")], work)
+        retries = project / "retries.ts"
+        written = RETRIES.replace("PACKAGE", package)
+        retries.write_text(written.replace("api.ping()", "api.ping(call)"), encoding="utf-8")
+        text = run([*tsc, "--module", "esnext", "--moduleResolution", "bundler", "--noEmit", "retries.ts"], project, passes=False)
+        if "Expected 0 arguments" not in text:
+            sys.exit(f"A key sent to an action that takes none was not refused:\n{text}")
+        retries.write_text(written.replace("./shop/api", "./shop/api.js"), encoding="utf-8")
+        run([*tsc, "--module", "esnext", "--moduleResolution", "bundler", "retries.ts"], project)
+        text = run([node, "retries.js"], project)
+        if text.splitlines() != ["sent with order-1", "sent with ", *["sent on the page's connection"] * 2]:
+            sys.exit(f"A call did not carry its retry key as expected:\n{text}")
+        print("A call carries its own retry key")
 
 
 if __name__ == "__main__":
