@@ -106,6 +106,11 @@ fn validate_mutation_replacement(
                 })
             }
         }
+        // A reply that was unusable has no outputs to replace.
+        TraceEvent::ModelResult { unusable: Some(_), .. } => Err(RuntimeError::InvalidReplayMutation {
+            step,
+            message: "the recorded model_result is an unusable reply, which has no outputs to replace".to_string(),
+        }),
         // A model's outputs are replaced as a whole list, one per output,
         // each of the recorded output's JSON kind.
         TraceEvent::ModelResult { outputs, .. } => match replacement.as_array() {

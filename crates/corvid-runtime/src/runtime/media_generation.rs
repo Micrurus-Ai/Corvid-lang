@@ -123,6 +123,7 @@ impl Runtime {
                 model: call.label.clone(),
                 outputs: vec![call.record(&media)],
                 latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                unusable: None,
             });
         }
         Ok(media)
