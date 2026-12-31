@@ -73,7 +73,9 @@ server picks:
 const RANGE: &str = "Write a number between 1 and 30.";
 const WHOLE: &str = "Write a whole number.";
 const NO_POINT: &str = "Write a whole number, with no decimal point.";
-const INT: &str = "Write a whole number between -9223372036854775808 and 9223372036854775807.";
+/// Whole numbers no `Int` holds. They are told the field's own range, not
+/// the range of every `Int`, most of which the field refuses.
+const TOO_LARGE: &[&str] = &["12345678901234567890123", "1.0e400"];
 const AMOUNT: &str = "Write an amount such as 12.50.";
 const AMOUNT_AS_TEXT: &str = "Write an amount as text, such as \"12.50\".";
 
@@ -189,8 +191,8 @@ const WHOLE_NUMBERS: &[(&str, Option<&str>)] = &[
     ("1E+0", Some(WHOLE)),
     ("-0e0", Some(WHOLE)),
     ("2.5", Some(WHOLE)),
-    ("12345678901234567890123", Some(INT)),
-    ("1.0e400", Some(INT)),
+    ("12345678901234567890123", Some(RANGE)),
+    ("1.0e400", Some(RANGE)),
 ];
 
 #[test]
@@ -217,7 +219,7 @@ fn every_number_shape_is_held_to_an_ints_range_on_both_servers() {
                 Some(sentence) => {
                     refused_at(&answer, "n", sentence, &what);
                     let entry = &json(&answer)["refused"][0];
-                    if *sentence == RANGE {
+                    if *sentence == RANGE && !TOO_LARGE.contains(number) {
                         assert_eq!(entry["rule"], "between(1, 30)", "{what}: {answer:?}");
                         assert_eq!(entry["found"], *number, "{what}: {answer:?}");
                     }
