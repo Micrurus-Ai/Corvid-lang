@@ -357,6 +357,7 @@ fn rows() -> Vec<Row> {
             new: "Write true or false.",
         },
         Row { group: KIND, what: "`String`, sent a number", old_json: "must be String", old_text: NONE, refused: vec![in_json(&Type::String, None, json!(7))], new: "Write text." },
+        Row { group: KIND, what: "`String`, sent text with a NUL character in it", old_json: "(it was taken)", old_text: "(it was taken)", refused: both(&Type::String, None, json!("ab\0cd"), "ab\0cd"), new: "Write text without a NUL character (the character with the number 0)." },
         Row {
             group: KIND,
             what: "`Decimal`, sent `12,50` or left empty",

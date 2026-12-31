@@ -242,11 +242,29 @@ impl RunnerRoute {
     }
 }
 
+/// Why a built server refuses a route or an action, and whether
+/// `corvid serve` runs it, so the build's refusal points to `corvid serve`
+/// only where it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerRefusal {
+    /// The route or action, by its name, and what about it is refused.
+    pub reason: String,
+    /// Whether `corvid serve` runs it as written.
+    pub runs_under_corvid_serve: bool,
+}
+
+impl ServerRefusal {
+    /// A refusal of what `corvid serve` runs.
+    pub fn served_by_corvid_serve(reason: String) -> Self {
+        ServerRefusal { reason, runs_under_corvid_serve: true }
+    }
+}
+
 /// The program's routes, in declaration order, then its actions, or why
 /// each one native code cannot serve yet cannot, by its name: what `corvid
 /// build --target=server` refuses rather than serve differently from
 /// `corvid serve`.
-pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
+pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<ServerRefusal>> {
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
     // Whether a type has a native JSON form is judged on the program native
@@ -269,11 +287,15 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
                     limit: corvid_ast::RequestLimit::for_route(server.timeout.as_ref(), route.timeout.as_ref()),
                     ..runner
                 }),
-                Err(reason) => refused.push(format!("route `{label}`: {reason}")),
+                Err(reason) => refused.push(ServerRefusal::served_by_corvid_serve(format!("route `{label}`: {reason}"))),
             }
         }
     }
     for action in &ir.actions {
+        if let Some(reason) = file_taken_by_action(ir, action) {
+            refused.push(ServerRefusal { reason: format!("action `{}`: {reason}", action.name), runs_under_corvid_serve: false });
+            continue;
+        }
         match runner_action(ir, action, &judged, &plain) {
             // Every server answers the action, so it runs under the limit
             // they declare unless it declares its own; the checker refuses
@@ -283,7 +305,7 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
                     .unwrap_or(corvid_ast::RequestLimit::Undeclared),
                 ..runner
             }),
-            Err(reason) => refused.push(format!("action `{}`: {reason}", action.name)),
+            Err(reason) => refused.push(ServerRefusal::served_by_corvid_serve(format!("action `{}`: {reason}", action.name))),
         }
     }
     if refused.is_empty() {
@@ -382,6 +404,41 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, judged: &IrFile, pla
 fn returned_error(ir: &IrFile, handler: &corvid_ir::IrAgent) -> Option<corvid_runtime::action_status::ReturnedErrorStatus> {
     use corvid_runtime::action_status::{cases_in, of_returned_error};
     of_returned_error(&handler.return_ty, &cases_in(&ir.types)).map(|answered| answered.of_request_to(ir, &handler.name))
+}
+
+/// Why no server takes `action` yet, when one of its inputs takes a file.
+/// Each server reads an action's input as JSON or as a sent form's fields,
+/// so neither has a file to give it; a route with `body Upload<Format>`
+/// takes one on both.
+fn file_taken_by_action(ir: &IrFile, action: &corvid_ir::IrAction) -> Option<String> {
+    let agent = ir.agents.iter().find(|agent| agent.id == action.agent)?;
+    agent.params.iter().filter(|param| !corvid_types::action_input::is_caller(&param.ty)).find_map(|param| {
+        file_taken_by(ir, &param.ty).map(|place| {
+            format!(
+                "its input `{}` takes a file{place}, and an action does not take a file on either server yet; a route that takes `body Upload<Format>` does",
+                param.name
+            )
+        })
+    })
+}
+
+/// Where an action's input of type `ty` takes a file (`Upload<Format>`):
+/// `Some("")` when the input is the file itself, `Some(" in `field`")`
+/// when a record it reaches holds one, `None` when it takes none.
+fn file_taken_by(ir: &IrFile, ty: &Type) -> Option<String> {
+    let is_file = |ty: &Type| ty.mentions(&|inner| matches!(inner, Type::Upload(_)));
+    if is_file(ty) {
+        return Some(String::new());
+    }
+    let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    corvid_public_json::reachable_types(ty, &types_by_id).into_iter().find_map(|record| {
+        record
+            .fields
+            .iter()
+            .chain(record.variants.iter().flat_map(|variant| variant.fields.iter()))
+            .find(|field| is_file(&field.ty))
+            .map(|field| format!(" in `{}`", field.name))
+    })
 }
 
 /// An action's form for the route table (see [`RunnerAction::form`]).
