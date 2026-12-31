@@ -556,6 +556,23 @@ impl ContractBounds {
         Self { rule_message, ..bounds }
     }
 
+    /// The rule these bounds state, with its author's words, for a reader
+    /// that has the contract and not the program: the starter's form says
+    /// and holds it as Corvid's own forms do. `None` for a slot with no
+    /// rule, or with one of the program's own, which has no bounds.
+    ///
+    /// `len_between(0, n) and not_blank` comes back as `len_between(1, n)
+    /// and not_blank`, which admits the same text.
+    pub fn rule(&self) -> Option<Refinement> {
+        let length = self.min_length.zip(self.max_length);
+        let rule = match (self.minimum, self.maximum) {
+            (Some(min), Some(max)) => Some(Refinement::Between { min, max, message: None }),
+            _ if self.pattern.as_deref() == Some(corvid_ast::NOT_BLANK_PATTERN) => Some(Refinement::NotBlank { length, message: None }),
+            _ => length.map(|(min, max)| Refinement::LenBetween { min, max, message: None }).or_else(|| self.decimal_rule()),
+        };
+        rule.map(|rule| rule.with_message(self.rule_message.clone()))
+    }
+
     /// The rule these bounds state on a `Decimal`, when they state one: a
     /// range, a number of places, or both. Read back from the bounds so a
     /// schema says them in the words the server refuses with
@@ -2488,6 +2505,24 @@ action pay(amount: Decimal where between(0.30, 999.99), copies: Int where betwee
     /// anchored pattern a JSON Schema validator checks (the one a form's
     /// field carries), and in the server's words; a range joined to it is
     /// published as a range alone is.
+    #[test]
+    fn a_rule_is_read_back_from_its_bounds() {
+        let decimal = |text| corvid_decimal::Decimal::parse(text).unwrap();
+        let words = || Some("As we ask".to_string());
+        for (ty, rule) in [
+            ("Int", Refinement::Between { min: 1, max: 9, message: words() }),
+            ("Option<Int>", Refinement::Between { min: 1, max: 9, message: None }),
+            ("String", Refinement::LenBetween { min: 0, max: 5, message: None }),
+            ("String", Refinement::NotBlank { length: None, message: words() }),
+            ("String", Refinement::NotBlank { length: Some((2, 5)), message: None }),
+            ("Decimal", Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("5"), message: words() }),
+            ("Decimal", Refinement::AtMostPlaces { places: 2, range: None, message: None }),
+        ] {
+            assert_eq!(ContractBounds::of(Some(&rule), ty).rule(), Some(rule), "{ty}");
+        }
+        assert_eq!(ContractBounds::default().rule(), None);
+    }
+
     #[test]
     fn decimal_places_are_published_as_a_number_a_pattern_and_in_words() {
         let contract = contract_for(
