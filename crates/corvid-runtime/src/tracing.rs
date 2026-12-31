@@ -1,8 +1,8 @@
 //! JSONL trace emission.
 //!
 //! Every interesting runtime event becomes a JSON object on its own line,
-//! appended to `target/trace/<run_id>.jsonl`. Trace failures are swallowed:
-//! a broken tracer must never crash an agent.
+//! appended to `target/trace/<run_id>.jsonl`. A trace that cannot be written
+//! is said once, on standard error, and never stops an agent.
 //!
 //! Event shape is intentionally identical to the Python runtime's so the
 //! same downstream tooling reads both.

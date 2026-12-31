@@ -119,6 +119,8 @@ It takes `1`, or `0` to record as usual. Anything else, such as `true`, stops th
 
 **`CORVID_TRACE_PATH=run.jsonl` names the one file to record in.** It wins over `target/trace` and over the `traces:` block, `traces: none` included. A run is added after what the file already holds. A server adds every request, and a job worker every job, whether its agent is `@replayable` or not; each line carries its `run_id`. The file is yours: `keep:` never deletes it, and nothing in it is sent to a collector. Traces past `keep:` in the block's own folder still go. To replay a run, give it a file of its own.
 
+A trace that cannot be written, in the named file or in a command's own folder, never stops the program. It says so once, on standard error: `corvid: warning: nothing is recorded: the trace ... cannot be written`, or, when a file that opened stops taking what is written, as on a full disk, `some of what ran is not recorded`.
+
 Set them in the environment of the command. `corvid run`, `corvid test` and `corvid eval` also read them from the project's `.env`; `corvid act`, `corvid serve`, the job workers and built programs do not read that file.
 
 Some commands work from the trace of a run they make themselves. With recording off they refuse before they run anything, and say so: `corvid run --record`, `corvid test --from-traces --promote`, `corvid verify`, and the shadow daemon, `corvid-shadow start`. A command that reads a trace you already have, such as `corvid replay`, works as before.

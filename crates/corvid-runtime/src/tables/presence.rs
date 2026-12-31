@@ -32,6 +32,9 @@ pub struct TablePresence {
     /// read from the directory the server was started in, so the refusal
     /// names the file it looked at.
     pub files: Vec<(String, String)>,
+    /// Each `(table, database)` whose database is made empty each time it
+    /// is opened, such as one in memory: no migration can give it the table.
+    pub never_kept: Vec<(String, String)>,
 }
 
 impl TablePresence {
@@ -51,7 +54,9 @@ impl TablePresence {
             self.name_file(database, file);
             return;
         }
+        let starts_empty = target.as_ref().is_ok_and(|target| runtime.starts_empty(target));
         match standing(runtime, target).await {
+            Ok(Standing::Missing) if starts_empty => self.never_kept.push((table.to_string(), database.to_string())),
             Ok(Standing::Missing) => {
                 self.missing.push((table.to_string(), database.to_string()));
                 if let Some(file) = &file {
@@ -94,9 +99,15 @@ impl TablePresence {
     }
 
     /// Why `server` (`corvid serve`, say) does not start, or `None` when
-    /// every table asked for is there as declared. Missing tables are
-    /// named before tables that are behind.
+    /// every table asked for is there as declared. A database that cannot
+    /// keep its tables is named first, since migrating does not help there,
+    /// then missing tables, then tables that are behind.
     pub fn refusal(&self, server: &str) -> Option<String> {
+        if let Some((table, database)) = self.never_kept.first() {
+            return Some(format!(
+                "`{server}` did not start: database `{database}` is kept in memory, so it is empty each time it is opened and no migration can give it table `{table}`. Give it a file in the source, such as `location: \"{database}.sqlite\"`, then {CREATE_TABLES_HINT}. A test needs no file: `corvid test` makes each test's tables from the declarations"
+            ));
+        }
         missing_refusal(server, &self.missing, &self.files).or_else(|| behind_refusal(server, &self.behind))
     }
 }
@@ -183,6 +194,21 @@ mod tests {
         );
     }
 
+    /// Planning and applying a migration cannot help a database in memory,
+    /// so its refusal asks for a file first, whatever else is missing.
+    #[test]
+    fn a_database_in_memory_is_asked_for_a_file() {
+        let found = TablePresence {
+            missing: vec![("Ticket".into(), "desk".into())],
+            never_kept: vec![("Note".into(), "scratch".into())],
+            ..TablePresence::default()
+        };
+        assert_eq!(
+            found.refusal("corvid serve").unwrap(),
+            "`corvid serve` did not start: database `scratch` is kept in memory, so it is empty each time it is opened and no migration can give it table `Note`. Give it a file in the source, such as `location: \"scratch.sqlite\"`, then run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`. A test needs no file: `corvid test` makes each test's tables from the declarations"
+        );
+    }
+
     /// A SQLite database's file ends the refusal, one line for each.
     #[test]
     fn the_refusal_ends_with_the_file_each_database_is() {
@@ -202,6 +228,7 @@ mod tests {
             behind: vec![("Item".into(), "shelf".into(), "note".into())],
             unreachable: vec![("archive".into(), "no route".into())],
             files: Vec::new(),
+            never_kept: Vec::new(),
         };
         assert_eq!(
             found.refusal("./desk-server").unwrap(),

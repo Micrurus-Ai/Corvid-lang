@@ -10,6 +10,7 @@
 //! (`docs/proposals/a-built-program-opens-its-own-database.md`)
 
 #![allow(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::c_void;
 
@@ -19,9 +20,9 @@ use crate::abi::CorvidString;
 use crate::db::DbValue;
 use crate::native_layout::RESULT_TAG_OK;
 
-/// Whether native code makes `name`'s call through [`corvid_db_call`].
-/// `db_query_rows` is not among them: it answers `JsonValue`, which has
-/// no native form yet, and `corvid build` refuses it by name.
+/// Whether native code makes `name`'s call through [`corvid_db_call`]:
+/// every `std:db` call, `db_query_rows` included, whose rows come back as
+/// native `JsonValue`s ([`super::json_value_object`]).
 pub fn is_native_db_tool(name: &str) -> bool {
     matches!(name, "db_open" | "db_query" | "db_query_rows" | "db_execute")
 }
@@ -54,16 +55,23 @@ pub unsafe extern "C" fn corvid_db_call(
     place_len: i64,
 ) -> i64 {
     if super::outage::library_stop_held() {
+        // SAFETY: the caller promises `payload` is the result's writable
+        // payload slot.
         unsafe { payload.write(0) };
         return RESULT_TAG_OK;
     }
+    // SAFETY: the caller promises `name` is a live Corvid string.
     let name = unsafe { name.as_str() }.to_string();
     if !super::before_tool_call(&name, reversible != 0) {
+        // SAFETY: the caller promises `payload` is the result's writable
+        // payload slot.
         unsafe { payload.write(0) };
         return RESULT_TAG_OK;
     }
     let values: Vec<J> = (0..arg_count.max(0) as usize)
         .map(|index| {
+            // SAFETY: `index` is below `arg_count`, and the caller promises
+            // that many live Corvid strings at `args`.
             let text = unsafe { (*args.add(index)).as_str() };
             serde_json::from_str(text).unwrap_or_else(|err| {
                 panic!("internal compiler error: native code encoded an argument of `{name}` that is not JSON: {err}")
@@ -75,12 +83,16 @@ pub unsafe extern "C" fn corvid_db_call(
     let runtime = state.corvid_runtime();
     let call_runtime = runtime.clone();
     let call_name = name.clone();
+    // SAFETY: for any call but `db_open` the caller promises `handle` is a
+    // live native handle object.
     let connection = (name != "db_open").then(|| unsafe { super::db_handle_object::db_handle_of(handle) }.clone());
     // A parameter the database cannot take is the call's `Err`, as on the
     // interpreter, and nothing is sent to the database.
     let params = match DbValue::from_params(values.get(1).and_then(J::as_array).map(Vec::as_slice).unwrap_or_default()) {
         Ok(params) => params,
         Err(why) => {
+            // SAFETY: `plan`, `typeinfos`, `payload` and `place` are passed
+            // on as the caller handed them, under the same contract.
             return unsafe {
                 super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": why.to_string() }), plan, plan_len, typeinfos, payload, super::outage::static_place(place, place_len))
             }
@@ -110,19 +122,28 @@ pub unsafe extern "C" fn corvid_db_call(
         })
     });
     match answered {
+        // SAFETY: `plan`, `typeinfos`,
+        // `payload` and `place` are passed on as the caller handed them, and
+        // the new handle object is live, with the one reference the `Ok`
+        // takes over.
         Ok(Answered::Opened(opened)) => unsafe {
             super::typed_json::write_ok_object(plan, plan_len, typeinfos, super::db_handle_object::new_db_handle_object(opened), payload)
         },
+        // SAFETY: as for the arm above.
         Ok(Answered::Reply(json)) => unsafe {
             super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "ok": json }), plan, plan_len, typeinfos, payload, super::outage::static_place(place, place_len))
         },
+        // SAFETY: as for the arm above.
         Ok(Answered::Failed(message)) => unsafe {
             super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": message }), plan, plan_len, typeinfos, payload, super::outage::static_place(place, place_len))
         },
         Err(err) => {
             super::stop_if_replay_failed(&format!("corvid: `{name}`"), &err);
+            // SAFETY: `place` is the static text code generation embedded.
             let place = unsafe { super::outage::static_place(place, place_len) };
             super::outage::fail_error_at(format!("corvid: `{name}`: {err}"), &err, &name, place);
+            // SAFETY: the caller promises `payload` is the result's writable
+            // payload slot.
             unsafe { payload.write(0) };
             RESULT_TAG_OK
         }
