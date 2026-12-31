@@ -87,11 +87,6 @@ fn collect_decls<'a>(
     out: &mut Vec<&'a IrType>,
 ) {
     match ty {
-        Type::Option(inner) | Type::List(inner) | Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) => collect_decls(inner, types_by_id, seen, out),
-        Type::Map(key, value) | Type::Result(key, value) => {
-            collect_decls(key, types_by_id, seen, out);
-            collect_decls(value, types_by_id, seen, out);
-        }
         Type::Struct(id) | Type::ImportedStruct(ImportedStructType { def_id: id, .. }) => {
             let Some(decl) = types_by_id.get(id).copied() else { return };
             if !seen.insert(*id) {
@@ -102,7 +97,13 @@ fn collect_decls<'a>(
                 collect_decls(&field.ty, types_by_id, seen, out);
             }
         }
-        _ => {}
+        // The type in `Upload<Pdf>` names a format, which no value holds.
+        Type::Upload(_) => {}
+        other => {
+            for part in other.parts() {
+                collect_decls(part, types_by_id, seen, out);
+            }
+        }
     }
 }
 
@@ -161,7 +162,50 @@ fn collect_shapes(
                 }
             }
         }
-        _ => {}
+        // Held as themselves, with nothing allocated for a part.
+        Type::Int
+        | Type::Float
+        | Type::Decimal
+        | Type::Duration
+        | Type::Instant
+        | Type::TimeZone
+        | Type::ZonedTime
+        | Type::Currency
+        | Type::Locale
+        | Type::Bytes
+        | Type::Secret
+        | Type::String
+        | Type::Bool
+        | Type::Nothing
+        | Type::Tensor { .. }
+        | Type::Embedding(_)
+        | Type::JsonValue
+        | Type::JsonBuilder
+        | Type::DbHandle => {}
+        // No plan can carry these (`write_type` refuses each by name), so no
+        // decoder is asked to build one. Native code reads a `Conflict` and
+        // a `JsonError` as the records it makes of them.
+        Type::Conflict(..)
+        | Type::Response(_)
+        | Type::Page(_)
+        | Type::Ranked(_)
+        | Type::Upload(_)
+        | Type::Stream(_)
+        | Type::Partial(_)
+        | Type::ResumeToken(_)
+        | Type::Weak(..)
+        | Type::Function { .. }
+        | Type::RouteParams(_)
+        | Type::ModelOutputs(_)
+        | Type::TraceId
+        | Type::JsonError
+        | Type::Failure
+        | Type::FailureKind
+        | Type::RegexMatch
+        | Type::Segment
+        | Type::TextChunk
+        | Type::Refused
+        | Type::Unknown => {}
     }
 }
 
