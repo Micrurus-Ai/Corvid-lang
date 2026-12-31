@@ -1470,6 +1470,17 @@ jobs:
       - name: The TypeScript client installs from its package
         run: python scripts/verify_client_package.py --cli target/debug/corvid
 
+      # The client's own tests of live subscriptions, which drive its
+      # WebSocket boundary without a server, and the client generated for
+      # a table with a composite key, checked against them
+      # (docs/proposals/real-time.md).
+      - name: The TypeScript client's live subscriptions
+        run: |
+          tsc -p sdk/typescript/client --noEmit false --rootDir sdk/typescript/client/src --outDir sdk/typescript/client/target
+          node --test --test-isolation=none sdk/typescript/client/test/live.mjs
+          target/debug/corvid contract ts-client sdk/typescript/client/test/boards.cor --out sdk/typescript/client/target/boards
+          tsc -p sdk/typescript/client/test/tsconfig.live.json
+
       # Calls a running `corvid serve` with the client it generates.
       - name: The generated TypeScript client against a running server
         timeout-minutes: 10
