@@ -8,8 +8,7 @@
 //! - `CORVID_ROUTE`: the route's position in the runner's table;
 //! - `CORVID_ROUTE_PATH`: a JSON object of the path's raw segments by name;
 //! - `CORVID_ROUTE_QUERY`: the raw query string;
-//! - standard input: the request's body, for a route that declares one
-//!  .
+//! - standard input: the request's body, for a route that declares one.
 //!
 //! The runtime reads each parameter record as `corvid serve` reads it:
 //! - every field's text becomes public JSON by its text shape
@@ -27,6 +26,8 @@
 //! with `{"error", "detail"}` and the same words: the runner prints that body
 //! and exits with [`BAD_REQUEST_EXIT`]. A handled request prints the
 //! handler's answer and exits 0.
+
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -513,6 +514,8 @@ pub(super) fn request() -> &'static Request {
 /// `table` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
+    // SAFETY: `table` is a live Corvid string, as this function's
+    // `# Safety` requires.
     let table: RouteTable = serde_json::from_str(unsafe { table.as_str() })
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
     // The private directory a server that keeps nothing asks for at start.
@@ -1053,6 +1056,9 @@ fn write_envelope(status: u16, location: Option<String>, body: Value) {
 /// `plan`, `plan_len` and `typeinfos` describe the handler's `actor` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `plan`, `plan_len` and `typeinfos` describe this argument's
+    // type, as this function's `# Safety` requires, which is what a held
+    // argument is decoded by.
     if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
         return bits;
     }
@@ -1065,6 +1071,7 @@ pub unsafe extern "C" fn corvid_route_actor(plan: *const u8, plan_len: i64, type
         (None, Some(actor)) => actor.clone(),
         (None, None) => Value::Null,
     };
+    // SAFETY: as above.
     unsafe { super::typed_json::native_value_from_json_located(&actor, plan, plan_len, typeinfos) }.unwrap_or_else(|error| match actor {
         Value::Object(_) => stop(format!("internal compiler error: the caller does not decode as the handler's `actor`: {}", error.message())),
         _ => stop(format!("internal compiler error: the route `{}` reads a caller it does not require", request.table.routes[request.route].route)),
@@ -1139,6 +1146,8 @@ pub(super) fn form_pairs(text: &str, kind: &str) -> HashMap<String, Vec<String>>
 /// # Safety
 /// As for `corvid_json_decode_typed`.
 unsafe fn decode_record(record: Value, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, (String, Why)> {
+    // SAFETY: the plan and its typeinfos are as `corvid_json_decode_typed`
+    // takes them, as this function requires.
     match unsafe { super::typed_json::native_value_from_json_located(&record, plan, plan_len, typeinfos) } {
         Ok(bits) => Ok(bits),
         Err(error) => {
@@ -1155,6 +1164,9 @@ unsafe fn decode_record(record: Value, plan: *const u8, plan_len: i64, typeinfos
 /// `plan`, `plan_len` and `typeinfos` describe the route's `path` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `plan`, `plan_len` and `typeinfos` describe this argument's
+    // type, as this function's `# Safety` requires, which is what a held
+    // argument is decoded by.
     if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
         return bits;
     }
@@ -1169,6 +1181,8 @@ pub unsafe extern "C" fn corvid_route_path(plan: *const u8, plan_len: i64, typei
         let value = request_text_json(raw, field.shape).unwrap_or_else(|why| bad_request("invalid_path_param", &one_line_because(&field.name, &why)));
         record.insert(field.name.clone(), value);
     }
+    // SAFETY: `plan`, `plan_len` and `typeinfos` describe the `path` type,
+    // as this function's `# Safety` requires.
     unsafe { decode_record(Value::Object(record), plan, plan_len, typeinfos) }
         .unwrap_or_else(|(field, why)| bad_request("invalid_path_param", &one_line_because(&field, &why)))
 }
@@ -1221,6 +1235,8 @@ pub(super) fn text_refused(
 /// As for `corvid_json_decode_typed`.
 pub(super) unsafe fn text_value(field: &QueryField, given: &HashMap<String, Vec<String>>, kind: &str, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
     let value = field_json(field, given).unwrap_or_else(|why| bad_request(kind, &one_line_because(&field.name, &why)));
+    // SAFETY: the plan and its typeinfos are as `corvid_json_decode_typed`
+    // takes them, as this function requires.
     match unsafe { super::typed_json::native_value_from_json_located(&value, plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
         Err(error) => bad_request(kind, &one_line_because(&field.name, &error.why)),
@@ -1248,10 +1264,14 @@ pub(super) unsafe fn text_record(
     typeinfos: *const *const c_void,
 ) -> Result<i64, RefusedInput> {
     let kind = error_code(sent, WhichRules::BuiltIn);
+    // SAFETY: the plan is as `corvid_json_decode_typed` takes it, as this
+    // function requires.
     let (declared, record_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
     // A value left to a calc rule is listed under the record's own name:
     // the rule's refusal names its field by it (`Order.sku`).
+    // SAFETY: as above.
     let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
+    // SAFETY: as above.
     let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
     let types_by_id = read_plan.types_by_id();
     // A form and a query are read by each field's JSON key, by the rule
@@ -1275,6 +1295,7 @@ pub(super) unsafe fn text_record(
         // refused at the field, as serve refuses it, so every such field
         // is listed and not only the first the whole record's decode
         // would meet.
+        // SAFETY: as above; the plan knows the field's declared type.
         let why_not = |value: &Value| declared.and_then(|declared| unsafe { super::text_reads_as_its_type::why_text_is_not_its_type(plan, plan_len, &declared.ty, value) });
         let read = field_json(field, given).and_then(|value| {
             match why_not(&value) {
@@ -1316,6 +1337,8 @@ pub(super) unsafe fn text_record(
     if let Some(input) = RefusedInput::new(kind, refused) {
         return Err(input);
     }
+    // SAFETY: the plan and its typeinfos are as `corvid_json_decode_typed`
+    // takes them, as this function requires.
     Ok(unsafe { decode_record(Value::Object(record), plan, plan_len, typeinfos) }.unwrap_or_else(|(field, why)| bad_request(kind, &one_line_because(&field, &why))))
 }
 
@@ -1335,9 +1358,13 @@ pub(super) unsafe fn text_record_leaving_rules(
     typeinfos: *const *const c_void,
     not_checked: fn(&str) -> !,
 ) -> i64 {
+    // SAFETY: the arguments are as `text_record` takes them, as this
+    // function requires.
     let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, unknown, plan, plan_len, typeinfos) });
     match read {
         Ok(bits) => bits,
+        // SAFETY: the plan and its typeinfos are as `text_record` takes
+        // them, as this function requires.
         Err(refused) => unsafe {
             super::decoded_rules::answer_refused_with_rules(refused, sent, &[super::decoded_rules::PassedOverIn::new(passed, plan, plan_len, typeinfos)], not_checked)
         },
@@ -1350,6 +1377,9 @@ pub(super) unsafe fn text_record_leaving_rules(
 /// `plan`, `plan_len` and `typeinfos` describe the route's `query` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `plan`, `plan_len` and `typeinfos` describe this argument's
+    // type, as this function's `# Safety` requires, which is what a held
+    // argument is decoded by.
     if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
         return bits;
     }
@@ -1359,7 +1389,10 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
     // Decoded with its calc rules left to the runner, which runs them next.
+    // SAFETY: `plan`, `plan_len` and `typeinfos` describe the `query`
+    // type, as this function's `# Safety` requires.
     let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, UnknownFields::Ignore, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+    // SAFETY: `query` is the value just decoded through this plan.
     unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, Sent::Query) };
     query
 }
@@ -1372,6 +1405,9 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
 /// `plan`, `plan_len` and `typeinfos` describe the route's `body` type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `plan`, `plan_len` and `typeinfos` describe this argument's
+    // type, as this function's `# Safety` requires, which is what a held
+    // argument is decoded by.
     if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
         return bits;
     }
@@ -1380,6 +1416,8 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     // An upload is read as it arrives, by the reader `corvid serve` calls.
     if let Some(upload) = &entry.upload {
         let record = super::upload_route_exports::upload_json(upload);
+        // SAFETY: `plan`, `plan_len` and `typeinfos` describe the `body`
+        // type, as this function's `# Safety` requires.
         return unsafe { super::typed_json::native_value_from_json(&record, plan, plan_len, typeinfos) };
     }
     // A form arrives after a line with its media type; any other type is
@@ -1403,6 +1441,7 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     // hands them over, built through the plan from their JSON form.
     if entry.bytes {
         let given = Value::String(corvid_crypto::Bytes::new(&bytes).to_base64_url());
+        // SAFETY: as above.
         return unsafe { super::typed_json::native_value_from_json_every_refusal(&given, plan, plan_len, typeinfos) }
             .unwrap_or_else(|error| stop(format!("internal compiler error: a `Bytes` body does not read: {error}")));
     }
@@ -1412,7 +1451,9 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         // A field nobody declared is refused, except in a verified
         // delivery, whose provider adds fields without notice.
         let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+        // SAFETY: as above.
         let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, unknown, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+        // SAFETY: `form` is the value just decoded through this plan.
         unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, Sent::Form) };
         return form;
     }
@@ -1432,6 +1473,8 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         // notice: its declared fields are read and the rest skipped, as
         // `corvid serve` reads it. Any other body refuses an undeclared one.
         let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+        // SAFETY: `plan`, `plan_len` and `typeinfos` describe the `body`
+        // type, as this function's `# Safety` requires.
         sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, unknown) })
     });
     let body = match decoded {
@@ -1439,6 +1482,7 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         // `corvid serve`'s answer to a body not of its type, from the one
         // function both servers call: the first refusal and every one,
         // with each value a calc rule refuses among them.
+        // SAFETY: as above.
         Err(error) => unsafe {
             super::decoded_rules::answer_refused_with_rules(
                 corvid_public_json::action_input_refusals::body_refused(&error),
@@ -1448,6 +1492,7 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
             )
         },
     };
+    // SAFETY: `body` is the value just decoded through this plan.
     unsafe { super::decoded_rules::hold_route_value(body, plan, plan_len, typeinfos, Sent::Body) };
     body
 }
@@ -1472,6 +1517,9 @@ pub unsafe extern "C" fn corvid_route_answered(
     page: i64,
     page_status: i64,
 ) -> i64 {
+    // SAFETY: `value` is a live value of the plan's root type, and the plan
+    // and its typeinfos are as `corvid_json_decode_typed` takes them, as
+    // this function's `# Safety` requires.
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
     let page_status = u16::try_from(page_status).ok().filter(|status| *status != 0);
@@ -1497,6 +1545,7 @@ pub unsafe extern "C" fn corvid_route_answered(
     // answer is claimed the limit no longer stops the run.
     let end_run = || {
         super::request_deadline::answer_or_wait();
+        // SAFETY: as for the answer above; `value` is still alive.
         crate::native_trace::run_completed(&unsafe { super::typed_json::recorded_text(value, plan, plan_len, typeinfos) })
     };
     // A media route's bytes, checked against the format it promised.
@@ -1724,6 +1773,8 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
     };
     loop {
         let mut item = 0i64;
+        // SAFETY: `stream` is a live native stream object or null, as this
+        // function's `# Safety` requires, which the caller keeps alive.
         let more = unsafe { super::prompt_stream_object::corvid_stream_next(stream as *mut c_void, &mut item) };
         // A failure held for a `try` that none around the stream took.
         if let Some((message, typed)) = super::outage::held_message() {
@@ -1735,8 +1786,13 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
             end_stream(COMPLETED, "null");
             return 0;
         }
+        // SAFETY: `item` is a live item of the stream, whose type `plan`,
+        // `plan_len` and `typeinfos` describe, as this function's `# Safety`
+        // requires.
         let encoded = unsafe { super::typed_json::native_value_to_json(item, plan, plan_len, typeinfos) };
         if counted != 0 && item != 0 {
+            // SAFETY: a counted item that is not 0 is a heap value whose
+            // reference the read handed over, and it is not used again.
             unsafe { corvid_release(item as *const u8) };
         }
         match encoded {
