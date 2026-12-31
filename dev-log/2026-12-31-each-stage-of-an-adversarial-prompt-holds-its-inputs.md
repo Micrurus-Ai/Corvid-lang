@@ -12,4 +12,8 @@ The three stages are asked by one function in place of three copies. It checks t
 
 ## Tested
 
-See the pull request.
+On Linux: the two adversarial tests of `native_prompt_json.rs`, each on the interpreter and as a built program. The new one fails on the code before this change, where the interpreter asks all three models and answers, and passes on it.
+
+## Not tested
+
+The rest of the suite, before the pull request's own full run. Windows and macOS.
