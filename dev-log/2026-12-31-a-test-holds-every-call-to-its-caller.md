@@ -15,4 +15,4 @@ A test that called an action in a `parallel` arm as somebody who may not call it
 
 ## Tested
 
-See the pull request.
+The full run of #1694 passed: the workspace tests on Linux, with the new tests among them, and the checks on Windows and macOS.
