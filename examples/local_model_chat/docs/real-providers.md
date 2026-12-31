@@ -21,7 +21,7 @@ Real mode requires all of:
 
 ```text
 CORVID_RUN_REAL=1
-OLLAMA_HOST=http://localhost:11434
+OLLAMA_BASE_URL=http://localhost:11434
 CORVID_MODEL=ollama:llama3.2
 ```
 

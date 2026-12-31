@@ -30,6 +30,12 @@ use std::time::Duration;
 pub const OLLAMA_DEFAULT_BASE: &str = "http://localhost:11434";
 pub const OLLAMA_MODEL_PREFIX: &str = "ollama:";
 
+/// Where Ollama is: `OLLAMA_BASE_URL`, or this computer. The one reading of
+/// it, for prompts, embeddings and the search for a model to suggest.
+pub(crate) fn base_url() -> String {
+    std::env::var("OLLAMA_BASE_URL").ok().filter(|set| !set.trim().is_empty()).unwrap_or_else(|| OLLAMA_DEFAULT_BASE.to_string())
+}
+
 pub struct OllamaAdapter {
     base_url: String,
     client: reqwest::Client,
@@ -39,8 +45,7 @@ impl OllamaAdapter {
     /// Build with the default base URL (`http://localhost:11434`).
     /// Override via env: `OLLAMA_BASE_URL=http://my-ollama:11434`.
     pub fn new() -> Self {
-        let base: String = std::env::var("OLLAMA_BASE_URL")
-            .unwrap_or_else(|_| OLLAMA_DEFAULT_BASE.to_string());
+        let base = base_url();
         crate::known_secrets::note_address(&base);
         Self { base_url: base, client: build_client(&crate::http_trust::HttpTrust::built_in_only()) }
     }
