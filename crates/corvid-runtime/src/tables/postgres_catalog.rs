@@ -17,6 +17,9 @@ use tokio_postgres::Row;
 /// A table's columns in the current schema, in order; no rows when there
 /// is no such table. Its one parameter is the table's name.
 pub const STORED_COLUMNS_SQL: &str =
+    // The key is read from `pg_catalog`: `information_schema` shows a
+    // constraint only to a role that may change the table, so to one that
+    // may only read it every table seemed to have no key.
     // A pgvector column reports `USER-DEFINED`; its type with the
     // dimension, `vector(3)`, is what the planner reads.
     "SELECT c.column_name::text,
@@ -28,11 +31,12 @@ pub const STORED_COLUMNS_SQL: &str =
             ) ELSE coalesce(c.domain_name, c.data_type) END::text,
             c.is_nullable = 'NO',
             EXISTS (
-                SELECT 1 FROM information_schema.table_constraints tc
-                JOIN information_schema.key_column_usage k
-                  ON k.constraint_name = tc.constraint_name AND k.table_schema = tc.table_schema
-                WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema
-                  AND tc.table_name = c.table_name AND k.column_name = c.column_name
+                SELECT 1 FROM pg_catalog.pg_index i
+                JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (i.indkey::int2[])
+                WHERE i.indisprimary AND n.nspname = c.table_schema
+                  AND t.relname = c.table_name AND a.attname = c.column_name
             ),
             c.is_identity = 'YES'
      FROM information_schema.columns c

@@ -216,6 +216,20 @@ fn an_index_dropped_by_hand_is_found() {
 /// the same snapshot the start check reads; `None` without a test
 /// database.
 fn found_on_postgres(folder: &Path, schemas: &[TableSchema], by_hand: &str) -> Option<Vec<String>> {
+    found_on_postgres_as(folder, schemas, by_hand, Reader::Owner)
+}
+
+/// Who reads the schema.
+#[derive(Clone, Copy, PartialEq)]
+enum Reader {
+    /// The role that made its tables.
+    Owner,
+    /// A role that may read the tables and nothing else, as a server that
+    /// only shows data is given.
+    MayOnlyRead,
+}
+
+fn found_on_postgres_as(folder: &Path, schemas: &[TableSchema], by_hand: &str, reader: Reader) -> Option<Vec<String>> {
     let Ok(base) = std::env::var("CORVID_TEST_POSTGRES_URL") else {
         eprintln!("skipping the PostgreSQL half: set CORVID_TEST_POSTGRES_URL");
         return None;
@@ -237,10 +251,22 @@ fn found_on_postgres(folder: &Path, schemas: &[TableSchema], by_hand: &str) -> O
             admin.batch_execute(&sql).await.unwrap_or_else(|e| panic!("{}: {e}", migration.path.display()));
         }
         admin.batch_execute(by_hand).await.unwrap();
+        let role = format!("{schema}_reader");
+        let url = match reader {
+            Reader::Owner => url,
+            Reader::MayOnlyRead => {
+                let made = format!("DROP ROLE IF EXISTS {role}; CREATE ROLE {role}; GRANT USAGE ON SCHEMA {schema} TO {role}; GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role}");
+                admin.batch_execute(&made).await.unwrap();
+                format!("{url}%20-crole%3D{role}")
+            }
+        };
         let connection = PostgresTables::connect(&url, false).await.expect("connect to the test schema");
         let mut catalog = CatalogSnapshot::read(&connection, &schemas).await.expect("the catalog reads");
         let found = described(stored_differences(&schemas, &mut catalog, Rehearse::No).unwrap());
         admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        if reader == Reader::MayOnlyRead {
+            admin.batch_execute(&format!("DROP ROLE {role}")).await.unwrap();
+        }
         found
     }))
 }
@@ -266,6 +292,23 @@ fn the_reading_lists_postgres_migrations_build_a_database_the_start_check_accept
     }
     let found = found_on_postgres(&folder, &schemas, "ALTER TABLE shelves ALTER COLUMN title DROP NOT NULL").unwrap();
     assert!(found.iter().any(|line| line.contains("`shelves`") && line.contains("`title`")), "the column changed by hand is found and named: {found:#?}");
+}
+
+/// A server whose role may only read the tables finds them as declared, and
+/// still finds what is not. Every table seemed to it to have no key, so it
+/// refused to start.
+#[test]
+fn a_role_that_may_only_read_finds_the_tables_as_declared() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/reading_list");
+    let folder = project.join("postgres/migrations");
+    let program = project.join("src/main.cor");
+    let source = std::fs::read_to_string(&program).unwrap();
+    let schemas = corvid_driver::table_schemas(&source, &program).expect("the example compiles");
+    let Some(found) = found_on_postgres_as(&folder, &schemas, "", Reader::MayOnlyRead) else { return };
+    assert_eq!(found, Vec::<String>::new());
+    let by_hand = "ALTER TABLE shelves ALTER COLUMN title DROP NOT NULL";
+    let found = found_on_postgres_as(&folder, &schemas, by_hand, Reader::MayOnlyRead).unwrap();
+    assert!(found.iter().any(|line| line.contains("`shelves`") && line.contains("`title`")), "{found:#?}");
 }
 
 /// An index a person wrote under their own name serves the query it
