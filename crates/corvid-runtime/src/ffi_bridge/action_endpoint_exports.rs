@@ -29,6 +29,8 @@
 //! - A browser's form is answered with a page by the server, from this
 //!   answer (`browser_answer_exports`).
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
@@ -426,6 +428,9 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
 /// `plan`, `plan_len` and `typeinfos` describe the parameter's type.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `plan`, `plan_len` and `typeinfos` describe the parameter's
+    // type, as this function's `# Safety` requires, which is
+    // what a held argument is decoded by.
     if let Some(bits) = unsafe { super::held_run_exports::next_argument(plan, plan_len, typeinfos) } {
         return bits;
     }
@@ -437,11 +442,14 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     let bits = match INPUT.get_or_init(|| input(entry, call)) {
         Input::Json(sent) if entry.whole => {
             let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
+                // SAFETY: `plan`, `plan_len` and `typeinfos` describe the parameter's
+                // type, as this function's `# Safety` requires.
                 sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) })
             });
             match decoded {
                 Ok(bits) => bits,
                 // Every refused value, a calc rule's among them.
+                // SAFETY: as above; the one plan passed over is this one.
                 Err(error) => unsafe {
                     super::decoded_rules::answer_refused_with_rules(
                         refusals::whole_input_refusal(&error),
@@ -460,6 +468,8 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             let before = REFUSED.lock().unwrap().len();
             let (decoded, mut passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
                 corvid_public_json::passing_over_under(&param.name, || {
+                    // SAFETY: `plan`, `plan_len` and `typeinfos` describe the parameter's
+                    // type, as this function's `# Safety` requires.
                     sent.reading(|json| unsafe { super::typed_json::native_parameter_from_json_every_refusal(json.get(&param.name), param.rule.as_ref(), plan, plan_len, typeinfos) })
                 })
             });
@@ -488,6 +498,8 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                     None => bad_request("invalid_form", &field_cannot_be_text("form", &field.name)),
                 })
                 .collect();
+            // SAFETY: `plan`, `plan_len` and `typeinfos` describe the parameter's
+            // type, as this function's `# Safety` requires.
             unsafe { text_record_leaving_rules(&fields, given, Sent::ActionForm, UnknownFields::Reject, plan, plan_len, typeinfos, super::decoded_rules::form_rule_not_checked) }
         }
         Input::Form(given) => {
@@ -499,6 +511,8 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             // JSON not a value of the parameter's type (a `Decimal`'s or a
             // time's exact text, a choice's variant) is held the same way,
             // as serve holds it.
+            // SAFETY: `plan`, `plan_len` and `typeinfos` describe the parameter's
+            // type, as this function's `# Safety` requires.
             let why_not = |json: &Value| unsafe { super::text_reads_as_its_type::why_text_is_not_the_plans_type(plan, plan_len, json) };
             let read = field_json(&field, given).and_then(|json| match why_not(&json) {
                 Some(why) => Err(why),
@@ -508,6 +522,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                 Ok(json) => json,
                 Err(why) => {
                     // Named as the JSON decoder names it, as `corvid serve` does.
+                    // SAFETY: as above.
                     let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
                     let type_name = corvid_public_json::text_type_name(&read_plan.root, &read_plan.types_by_id());
                     REFUSED.lock().unwrap().push(text_refused(&field, given, |json| why_not(json).is_none(), Sent::ActionForm, why.in_a_place_held_to(param.rule.as_ref()), &type_name, None));
@@ -517,6 +532,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             // The parameter's own rule, held as `corvid serve` holds it
             // (`request_text::refused_by_rule`): a list is refused whole,
             // so it names no one text.
+            // SAFETY: as above.
             if let Some(error) = unsafe { super::typed_json::parameter_rule_violation(param.rule.as_ref(), plan, plan_len, &json) } {
                 let raw = match field.shape {
                     QueryFieldShape::Repeated(_) => None,
@@ -525,15 +541,19 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                 REFUSED.lock().unwrap().push(Refused::text_by_rule(Sent::ActionForm, &param.name, raw, &error, None));
                 return 0;
             }
+            // SAFETY: as above.
             leaving_rules(|| unsafe { text_value(&field, given, "invalid_form", plan, plan_len, typeinfos) })
         }
     };
     // Its calc rules run once every input is decoded, as `corvid serve`
     // runs them.
     let place = if entry.whole { "" } else { param.name.as_str() };
+    // SAFETY: `bits` is the value just decoded through this plan, which
+    // describes the parameter's type.
     unsafe { super::decoded_rules::keep_action_input(bits, plan, plan_len, typeinfos, place) };
     // What the record keeps is the decoded value in its public form, as
     // every client reads it, not the text as it was sent.
+    // SAFETY: as above; the value is still alive.
     let kept = unsafe { super::typed_json::native_value_to_json(bits, plan, plan_len, typeinfos) }.unwrap_or(Value::Null);
     INPUTS.lock().unwrap().push((param.name.clone(), kept));
     bits
@@ -611,6 +631,9 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     every.truncate(corvid_public_json::MOST_REFUSED);
     if let Some(refused) = RefusedInput::new(error_code(sent, WhichRules::BuiltIn), every) {
         let passed = std::mem::take(&mut *PASSED.lock().unwrap());
+        // SAFETY: each value passed over was listed by `corvid_action_input`
+        // with the plan the compiler passed it, which lives as long as the
+        // program.
         unsafe { super::decoded_rules::answer_refused_with_rules(refused, sent, &passed, super::decoded_rules::rule_not_checked_for(sent)) }
     }
     super::decoded_rules::hold_action_inputs(sent);
@@ -847,6 +870,9 @@ pub(super) fn waits_for_approval(approval_id: &str) {
 /// and `typeinfos` as for `corvid_json_decode_typed`.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `value` is a live value of the plan's root type, and the plan
+    // and its typeinfos are as `corvid_json_decode_typed` takes them, as
+    // this function's `# Safety` requires.
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
     let error_status = super::route_runner_exports::returned_error_status(&answer);
