@@ -255,6 +255,67 @@ fn work_before_an_approved_step_that_would_now_differ_is_refused() {
     }
 }
 
+/// An account read before an `approve` and again after it, with a row
+/// written from each reading.
+const ACCOUNTS: &str = r#"
+table Account:
+    key id: Int
+    holder: String
+"#;
+
+/// The ledger, paying whoever holds the account when it pays.
+fn account_ledger() -> String {
+    let accounts = ACCOUNTS.replace("\r\n", "\n");
+    let program = LEDGER.replace("\r\n", "\n");
+    let agent = program.find("agent pay_out").expect("the agent");
+    let traces = program.find("traces: none").expect("the end of the agent");
+    let paying = r#"agent pay_out(id: Int) -> String:
+    before = holder_of(id)
+    approve CheckAccount(id)
+    atomic:
+        checked = Ledger.add("checked " + before)
+    approve SendMoney(id)
+    paid_to = holder_of(id)
+    paid = Ledger.add("paid " + paid_to)
+    return "checked " + before + ", paid " + paid_to
+
+agent holder_of(id: Int) -> String:
+    return match Account.get(id):
+        Some(account) -> account.holder
+        None -> "nobody"
+
+"#;
+    format!("{}{}\n\n{}{}", &program[..agent], accounts.trim(), paying, &program[traces..])
+}
+
+/// A row read again after an `approve` is the row as it is then, not as it
+/// was when the request was asked. A holder renamed while the request waited
+/// was read fresh before the `approve`, and the old name was then read again
+/// after it, so what was written was the name no longer there. Where the request
+/// writes the table between its steps, the second approval's run goes on from
+/// what the first one's read, and not from what was read when it was asked,
+/// which refused the second step as work that changed.
+#[test]
+fn a_row_read_after_an_approval_is_the_row_as_it_is() {
+    let reads = account_ledger();
+    let checked = "        checked = Ledger.add(\"checked \" + before)\n";
+    let writes = reads.replace(checked, &format!("{checked}        kept = Account.insert(Account(id + 100, before))\n"));
+    assert_ne!(reads, writes);
+    for (built, program) in servers().into_iter().flat_map(|built| [(built, &reads), (built, &writes)]) {
+        let desk = desk_of(built, program);
+        let database = rusqlite::Connection::open(desk.dir.path().join("desk.sqlite")).unwrap();
+        database.execute("insert into \"Account\" (\"id\", \"holder\", \"revision\") values (1, 'Ama', 1)", []).unwrap();
+        let first = desk.ask();
+        database.execute("update \"Account\" set \"holder\" = 'Bea', \"revision\" = 2", []).unwrap();
+        let (status, approved) = desk.approve(&first);
+        assert_eq!(status, 202, "{approved}");
+        let second = approved["next_approval"]["id"].as_str().unwrap_or_else(|| panic!("a next step in {approved}")).to_string();
+        let (status, done) = desk.approve(&second);
+        assert_eq!((status, &done["result"]), (200, &json!("checked Bea, paid Bea")), "built: {built}, {program}: {done}");
+        assert_eq!(desk.rows(), json!(2), "one row for each step");
+    }
+}
+
 /// Whether a built server reserves a request's run when it starts, so the
 /// same request sent at the same moment waits and joins it. Both servers
 /// do (readiness item 371), so the test below runs on both.

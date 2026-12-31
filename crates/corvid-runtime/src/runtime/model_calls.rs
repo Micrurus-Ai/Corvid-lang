@@ -58,7 +58,7 @@ impl Runtime {
             }
             Ok::<Vec<serde_json::Value>, RuntimeError>(produced.iter().map(TensorValue::to_json).collect())
         };
-        let outputs: Vec<serde_json::Value> = match self.replay_source()? {
+        let answered: Result<Vec<serde_json::Value>, RuntimeError> = async { Ok(match self.replay_source()? {
             // In a durable job, outputs an earlier attempt computed are
             // served from the job's journal, and the model is not run.
             None => self.paid_once(PaidCall::LocalModel, model, &identity.sha256, &recorded_inputs, |outputs: &Vec<serde_json::Value>| Some(outputs.clone()), Ok, run_live).await?,
@@ -72,7 +72,9 @@ impl Runtime {
                     live
                 }
             },
-        };
+        }) }
+        .await;
+        let outputs = self.recording_an_unusable_reply(model, started, answered)?;
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if self.tracer.is_enabled() {
             self.tracer.emit(TraceEvent::ModelResult {
@@ -81,6 +83,7 @@ impl Runtime {
                 model: model.to_string(),
                 outputs: outputs.clone(),
                 latency_ms,
+                unusable: None,
             });
         }
         outputs

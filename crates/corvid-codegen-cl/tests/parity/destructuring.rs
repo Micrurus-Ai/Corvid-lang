@@ -32,3 +32,25 @@ agent main() -> String:
     assert_eq!(interpreted, "'red' true");
     assert_eq!(compiled, interpreted);
 }
+
+/// A record holding a `RegexMatch`, taken apart: the name bound to the
+/// match is a match native code builds as its own record, so it reads as
+/// one, the same on both engines. Such a program once did not build.
+#[test]
+fn destructuring_a_record_holding_a_regex_match_matches_the_interpreter() {
+    let out = super::scalar_harness::assert_parity_text(
+        r#"
+type Hit:
+    found: RegexMatch
+    line: Int
+
+agent main() -> String:
+    words = ""
+    for found in "id=7, id=42".find_all_regex("id=(\\d+)"):
+        Hit { found, line } = Hit(found, 3)
+        words = words + found.text + "@" + found.start.to_string() + ":" + line.to_string() + ";"
+    return words
+"#,
+    );
+    assert_eq!(out, "id=7@0:3;id=42@6:3;");
+}

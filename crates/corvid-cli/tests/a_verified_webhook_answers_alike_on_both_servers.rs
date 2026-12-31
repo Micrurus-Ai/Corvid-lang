@@ -146,6 +146,8 @@ fn deliver_to(port: u16, path: &str, headers: &[(&str, &str)], body: &str) -> (u
 
 /// Every delivery, signed every way, and what the server answered.
 fn answers(port: u16) -> Vec<(&'static str, u16, String)> {
+    // One day's record is read after.
+    serve_support::with_the_day_ahead();
     let fresh = now_s();
     let genuine = stripe_signature(fresh, EVENT);
     let tampered = EVENT.replacen("2000", "9000", 1);

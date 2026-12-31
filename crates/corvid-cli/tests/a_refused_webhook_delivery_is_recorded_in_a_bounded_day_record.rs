@@ -66,6 +66,15 @@ fn host_events(path: &Path) -> Vec<(String, serde_json::Value)> {
         .collect()
 }
 
+/// A run that starts in a day's last two minutes waits for the next day.
+#[test]
+fn the_record_is_of_one_day_whenever_the_test_runs() {
+    let midnight = 86_400 * 20_818;
+    assert_eq!(serve_support::left_of_a_short_day(midnight - 30), Some(30));
+    assert_eq!(serve_support::left_of_a_short_day(midnight - 121), None);
+    assert_eq!(serve_support::left_of_a_short_day(midnight), None);
+}
+
 #[test]
 fn a_built_server_records_a_verified_check_in_its_run_and_refusals_in_one_bounded_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -90,6 +99,7 @@ fn records_a_verified_check_in_its_run_and_refusals_in_one_bounded_file(mut comm
     command.env("GITHUB_WEBHOOK_SECRET", KEY).env("CORVID_TEST_TRACE_DIR", traces.path()).stderr(Stdio::null());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 
+    serve_support::with_the_day_ahead();
     assert_eq!(deliver(port, &signature(PAYLOAD), "genuine-1"), 200);
     let forged = signature("a different body");
     let past_the_cap = 40;

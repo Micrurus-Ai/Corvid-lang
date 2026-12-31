@@ -25,7 +25,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use corvid_ir::IrAgent;
 use corvid_types::Type;
@@ -187,13 +186,9 @@ impl HeldRequestStore {
     /// at start. The hour spares a file another server sharing the
     /// directory has kept and is about to name.
     pub fn sweep_kept(&self) {
-        self.sweep_kept_older_than(SWEEP_GRACE);
-    }
-
-    fn sweep_kept_older_than(&self, grace: Duration) {
         let Some(kept) = KeptUploads::existing(&self.dir) else { return };
         let conn = self.conn.lock().unwrap();
-        for name in kept.older_than(grace) {
+        for name in kept.older_than(SWEEP_GRACE) {
             let named: Result<Option<i64>, _> =
                 conn.query_row("select 1 from kept_uploads where name = ?1 limit 1", params![name], |row| row.get(0)).optional();
             if matches!(named, Ok(None)) {
@@ -218,11 +213,7 @@ impl HeldRequestStore {
     /// start. The hour spares a record another server sharing the
     /// directory is still writing.
     pub fn sweep_records(&self) {
-        self.sweep_records_older_than(SWEEP_GRACE);
-    }
-
-    fn sweep_records_older_than(&self, grace: Duration) {
-        let before = (crate::tracing::now_ms() as i64).saturating_sub(grace.as_millis() as i64);
+        let before = (crate::tracing::now_ms() as i64).saturating_sub(SWEEP_GRACE.as_millis() as i64);
         let _ = self.conn.lock().unwrap().execute(
             "delete from held_calls where record_key in (
                  select record_key from held_calls group by record_key having max(recorded_ms) < ?1
@@ -518,7 +509,11 @@ mod tests {
         store.sweep_kept();
         assert!(kept_path(dir.path(), &unnamed).exists(), "a new file is spared");
         // Past the grace, it was left by a server that stopped.
-        store.sweep_kept_older_than(Duration::ZERO);
+        for upload in [&named, &unnamed] {
+            let file = std::fs::File::options().write(true).open(kept_path(dir.path(), upload)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - 2 * SWEEP_GRACE).unwrap();
+        }
+        store.sweep_kept();
         assert!(!kept_path(dir.path(), &unnamed).exists(), "an old unnamed file is removed");
         assert!(kept_path(dir.path(), &named).exists(), "a file a request names is never swept");
     }
@@ -573,7 +568,10 @@ mod tests {
         store.hold_with_record("a", "pay_out", vec![], Some("named")).unwrap();
         store.sweep_records();
         assert_eq!(store.recorded("left").unwrap().len(), 1, "a record younger than an hour is spared");
-        store.sweep_records_older_than(Duration::ZERO);
+        // Both written over an hour ago, whatever the clock says now.
+        let old = crate::tracing::now_ms() as i64 - 2 * SWEEP_GRACE.as_millis() as i64;
+        store.conn.lock().unwrap().execute("update held_calls set recorded_ms = ?1", params![old]).unwrap();
+        store.sweep_records();
         assert!(store.recorded("left").unwrap().is_empty(), "an old record no request names is swept");
         assert_eq!(store.recorded("named").unwrap().len(), 1, "a record a request names is never swept");
     }
