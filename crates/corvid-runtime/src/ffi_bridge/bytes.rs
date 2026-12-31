@@ -19,6 +19,10 @@
 //! here is traced or replayed, as on the interpreter.
 //!
 //! Operands are borrowed; a returned String is a fresh +1 the caller owns.
+//!
+//! Every `unsafe` block here says why it is sound, and the lint below
+//! holds that for each new one.
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use super::native_scalar::{canonical, slot_string, write_parse_result};
 use super::strings::{borrow_corvid_string, string_from_rust};
@@ -31,6 +35,8 @@ use corvid_crypto::{Bytes, HmacKey};
 /// `value` must be a live Corvid string written by this module or by a
 /// native JSON decode.
 pub(super) unsafe fn bytes_of(value: &CorvidString) -> Bytes {
+    // SAFETY: the caller passes a live string written as Bytes text (this
+    // function's contract), which is what `canonical` asks.
     unsafe { canonical(value, "Bytes", Bytes::from_base64_url) }
 }
 
@@ -41,7 +47,12 @@ pub(super) fn text_of(bytes: &Bytes) -> CorvidString {
 
 /// Writes a decoded byte string, or the decoder's message, into a
 /// native `Result<Bytes, String>` payload slot and returns its tag.
+///
+/// # Safety
+/// `payload` must point to a writable native Result payload slot.
 unsafe fn write_decoded(outcome: Result<Bytes, String>, payload: *mut CorvidString) -> i64 {
+    // SAFETY: the caller passes a writable Result slot (this function's
+    // contract), which is what `write_parse_result` asks.
     unsafe { write_parse_result(outcome.map(|bytes| bytes.to_base64_url()), payload) }
 }
 
@@ -51,6 +62,7 @@ unsafe fn write_decoded(outcome: Result<Bytes, String>, payload: *mut CorvidStri
 /// The receiver must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_string_utf8(text: CorvidString) -> CorvidString {
+    // SAFETY: compiled code keeps the receiver live for the call.
     text_of(&Bytes::from_utf8_text(unsafe { borrow_corvid_string(&text) }))
 }
 
@@ -61,6 +73,8 @@ pub unsafe extern "C" fn corvid_string_utf8(text: CorvidString) -> CorvidString 
 /// point to a writable native Result payload slot.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_to_utf8(bytes: CorvidString, payload: *mut CorvidString) -> i64 {
+    // SAFETY: the receiver is a live Bytes string and `payload` a writable
+    // Result slot (this function's contract).
     unsafe { write_parse_result(bytes_of(&bytes).to_utf8(), payload) }
 }
 
@@ -76,6 +90,7 @@ extern "C" {
 /// `content` must be a live native Bytes string.
 unsafe fn held_content(content: &CorvidString) -> Option<Result<Bytes, String>> {
     let held = super::upload_route_exports::held()?;
+    // SAFETY: `content` is a live string (this function's contract).
     (unsafe { content.as_str() }.is_empty()).then(|| held.content().map(Bytes::from))
 }
 
@@ -86,11 +101,15 @@ unsafe fn held_content(content: &CorvidString) -> Option<Result<Bytes, String>> 
 /// The receiver must be a live native Bytes string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_upload_bytes(bytes: CorvidString) -> CorvidString {
+    // SAFETY: compiled code keeps the receiver live for the call.
     match unsafe { held_content(&bytes) } {
         Some(Ok(content)) => text_of(&content),
         Some(Err(problem)) => super::outage::held_or_trap(&problem),
         None => {
             // The caller owns what it is given, as from a field read.
+            // SAFETY: `CorvidString` is `#[repr(transparent)]` over the
+            // live descriptor pointer `corvid_retain` takes; the retain is
+            // the reference handed back.
             unsafe { corvid_retain(std::mem::transmute::<CorvidString, *const u8>(bytes)) };
             bytes
         }
@@ -104,9 +123,12 @@ pub unsafe extern "C" fn corvid_upload_bytes(bytes: CorvidString) -> CorvidStrin
 /// The receiver must be a live native Bytes string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_upload_text(bytes: CorvidString) -> CorvidString {
+    // SAFETY: compiled code keeps the receiver, a live Bytes string, for
+    // the call; both calls borrow it.
     let content = match unsafe { held_content(&bytes) } {
         Some(Ok(content)) => content,
         Some(Err(problem)) => return super::outage::held_or_trap(&problem),
+        // SAFETY: as above.
         None => unsafe { bytes_of(&bytes) },
     };
     string_from_rust(crate::upload_reading::upload_text(content.as_slice()))
@@ -119,6 +141,8 @@ pub unsafe extern "C" fn corvid_upload_text(bytes: CorvidString) -> CorvidString
 /// The receiver must be a live native Bytes string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_length(bytes: CorvidString) -> i64 {
+    // SAFETY: compiled code keeps the receiver, a live Bytes string, for
+    // the call.
     i64::try_from(unsafe { bytes_of(&bytes) }.len())
         .unwrap_or_else(|_| super::outage::held_or_trap(&"a byte string's length exceeds the Int range"))
 }
@@ -129,6 +153,8 @@ pub unsafe extern "C" fn corvid_bytes_length(bytes: CorvidString) -> i64 {
 /// The receiver must be a live native Bytes string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_to_hex(bytes: CorvidString) -> CorvidString {
+    // SAFETY: compiled code keeps the receiver, a live Bytes string, for
+    // the call.
     string_from_rust(unsafe { bytes_of(&bytes) }.to_hex())
 }
 
@@ -138,6 +164,8 @@ pub unsafe extern "C" fn corvid_bytes_to_hex(bytes: CorvidString) -> CorvidStrin
 /// The receiver must be a live native Bytes string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_to_base64(bytes: CorvidString) -> CorvidString {
+    // SAFETY: compiled code keeps the receiver, a live Bytes string, for
+    // the call.
     string_from_rust(unsafe { bytes_of(&bytes) }.to_base64())
 }
 
@@ -150,7 +178,10 @@ macro_rules! bytes_decoder {
         /// point to a writable native Result payload slot.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(text: CorvidString, payload: *mut CorvidString) -> i64 {
+            // SAFETY: compiled code keeps the text live for the call.
             let text = unsafe { borrow_corvid_string(&text) };
+            // SAFETY: `payload` is a writable Result slot (this function's
+            // contract).
             unsafe { write_decoded(Bytes::$decode(text), payload) }
         }
     };
@@ -168,6 +199,8 @@ macro_rules! bytes_digest {
         /// The receiver must be a live native Bytes string.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(bytes: CorvidString) -> CorvidString {
+            // SAFETY: compiled code keeps the receiver, a live Bytes
+            // string, for the call.
             text_of(&corvid_crypto::$digest(&unsafe { bytes_of(&bytes) }))
         }
     };
@@ -186,6 +219,8 @@ macro_rules! bytes_hmac {
         /// Both operands must be live native Bytes strings.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(message: CorvidString, key: CorvidString) -> CorvidString {
+            // SAFETY: compiled code keeps both operands, live Bytes
+            // strings, for the call.
             let (message, key) = unsafe { (bytes_of(&message), bytes_of(&key)) };
             text_of(&corvid_crypto::$mac(&message, HmacKey::Bytes(&key)))
         }
@@ -206,6 +241,8 @@ pub unsafe extern "C" fn corvid_bytes_verify_ed25519(
     signature: CorvidString,
     public_key: CorvidString,
 ) -> i64 {
+    // SAFETY: compiled code keeps all three operands, live Bytes strings,
+    // for the call.
     let (message, signature, public_key) =
         unsafe { (bytes_of(&message), bytes_of(&signature), bytes_of(&public_key)) };
     i64::from(corvid_crypto::verify_ed25519(&message, &signature, &public_key))
@@ -217,6 +254,8 @@ pub unsafe extern "C" fn corvid_bytes_verify_ed25519(
 /// Both operands must be live native Bytes strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_equal(left: CorvidString, right: CorvidString) -> i64 {
+    // SAFETY: compiled code keeps both operands, live Bytes strings, for
+    // the call.
     let (left, right) = unsafe { (borrow_corvid_string(&left), borrow_corvid_string(&right)) };
     i64::from(Bytes::canonical_texts_equal(left, right))
 }
@@ -228,6 +267,8 @@ pub unsafe extern "C" fn corvid_bytes_equal(left: CorvidString, right: CorvidStr
 /// Both operands must be live native Bytes strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_concat(left: CorvidString, right: CorvidString) -> CorvidString {
+    // SAFETY: compiled code keeps both operands, live Bytes strings, for
+    // the call.
     let (left, right) = unsafe { (bytes_of(&left), bytes_of(&right)) };
     text_of(&left.concat(&right))
 }
@@ -239,6 +280,8 @@ pub unsafe extern "C" fn corvid_bytes_concat(left: CorvidString, right: CorvidSt
 /// The operand must be a live native Bytes string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_bytes_display(bytes: CorvidString) -> CorvidString {
+    // SAFETY: compiled code keeps the operand, a live Bytes string, for
+    // the call.
     string_from_rust(format!("{:?}", unsafe { bytes_of(&bytes) }))
 }
 
@@ -248,7 +291,10 @@ pub unsafe extern "C" fn corvid_bytes_display(bytes: CorvidString) -> CorvidStri
 /// # Safety
 /// Both slots must hold live native Bytes strings.
 pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
+    // SAFETY: both slots hold live Bytes strings (this function's
+    // contract), which is what `slot_string` asks.
     let (left, right) = unsafe { (slot_string(left), slot_string(right)) };
+    // SAFETY: as above; the strings live in their slots for the call.
     let (left, right) = unsafe { (borrow_corvid_string(&left), borrow_corvid_string(&right)) };
     Bytes::canonical_texts_equal(left, right)
 }
