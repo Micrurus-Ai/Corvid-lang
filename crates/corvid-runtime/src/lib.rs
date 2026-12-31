@@ -407,7 +407,7 @@ pub use db::{
     SqliteDbRuntime,
 };
 pub use effect_filter::CorvidFindAgentsStatus;
-pub use ensemble::{majority_vote, weighted_vote, EnsembleVoteOutcome};
+pub use ensemble::{ensemble_measure, majority_vote, weighted_vote, EnsembleMeasure, EnsembleVoteOutcome};
 pub use env::{find_dotenv_walking, load_dotenv, load_dotenv_walking};
 pub use corvid_runtime_core::errors::RuntimeError;
 pub use http::{

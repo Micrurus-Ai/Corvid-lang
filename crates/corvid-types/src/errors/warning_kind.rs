@@ -55,6 +55,11 @@ pub enum TypeWarningKind {
     /// A parameter the function's body never reads. A name that starts
     /// with `_` says it is unused on purpose and is not warned about.
     UnusedParameter { function: String, parameter: String },
+    /// A function imported from one of the project's own Python files,
+    /// whose name is nowhere in that file, so every call to it fails when
+    /// it runs. A warning, not an error, because Python can make a name
+    /// while it runs, which the compiler does not see.
+    PythonFunctionNotInFile { function: String, file: String, nearest: Option<String> },
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
     /// It compiles for the same period.
     LambdaKeywordDeprecated,
@@ -135,6 +140,7 @@ impl TypeWarningKind {
             Self::BodyMayNotAnswer { .. } => "W0217",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
+            Self::PythonFunctionNotInFile { .. } => "W0216",
             Self::ReviewerRuleMissing { .. } => "W0102",
             Self::UntrustedMcpCallWithoutApproval { .. } => "W0103",
             Self::IrreversibleEffectWithoutTrust { .. } => "W0104",
@@ -255,6 +261,9 @@ impl TypeWarningKind {
                 };
                 format!("{has}, and `format_currency` stops the program when an amount has more than {shows}")
             }
+            Self::PythonFunctionNotInFile { function, file, .. } => {
+                format!("`{file}` has nothing named `{function}`, so a call to it fails when it runs")
+            }
             Self::FloatArithmeticAlwaysStops { reason } => {
                 format!("this arithmetic stops the run every time it is reached: {reason}")
             }
@@ -336,6 +345,10 @@ impl TypeWarningKind {
                     ),
                 })
             }
+            Self::PythonFunctionNotInFile { nearest, .. } => Some(match nearest {
+                Some(nearest) => format!("did you mean `{nearest}`? The name after `fn` is the Python function's own"),
+                None => "write the function in that file, or correct the name after `fn`, which is the Python function's own".to_string(),
+            }),
             Self::FloatArithmeticAlwaysStops { .. } => Some(
                 "check the divisor or the size first and say what the answer is then, such as `None` for \"no value yet\"".into(),
             ),
