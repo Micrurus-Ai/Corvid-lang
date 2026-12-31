@@ -636,6 +636,14 @@ jobs:
       - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
         run: cargo test -p corvid-driver --lib in_a_program_of_several_files
 
+      # A built program waits for calls at once, not one after another.
+      # These three tests measure that waiting, and once failed only on
+      # Windows, where a program takes longer to start and the tests counted
+      # its start as waiting. They now measure from the first call, and run
+      # here so the waiting is held on Windows as on the other systems.
+      - name: cargo test -p corvid-codegen-cl --test parity (waiting at once)
+        run: cargo test -p corvid-codegen-cl --test parity -- fan_out::compiled_runs_wait_at_once_up_to_the_limit outages::a_call_past_the_timeout_takes_the_fallback_and_one_in_time_answers parallel::compiled_arms_wait_at_once
+
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine
       # library has no backend for it) once failed two nightlies before
