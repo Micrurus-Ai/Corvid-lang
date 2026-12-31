@@ -29,6 +29,8 @@ missing (readiness items 705 and 707):
 - on a refused form, a field that is edited loses its mark, its sentence
   and its line in the list, and the heading counts what is left; corrected
   and sent, the form goes back to the page it was first on;
+- under a finger every button, field and choice is at least 44 px high
+  and wide, and a mouse still gets the smaller ones (readiness item 891);
 - the text of all of this reads at 4.5:1 or more, in light and in dark.
 
 What a refused form already did well is held too: the heading counts what
@@ -732,6 +734,52 @@ def check_long_words(found, browser, url, viewport, shots):
     context.close()
 
 
+# What is pressed on the page and is under 44 px in either direction. A box
+# or a dot is measured by its label, which is pressed too.
+TOO_SMALL = """() => [...document.querySelectorAll("button, select, textarea, input:not([type=hidden])")]
+    .map(el => el.matches("[type=checkbox], [type=radio]") ? el.closest("label") ?? el : el)
+    .map(el => [el.innerText?.trim() || el.name || el.tagName, el.getBoundingClientRect()])
+    .filter(([, box]) => box.width > 0 && (box.height < 43.5 || box.width < 43.5))
+    .map(([name, box]) => name + " (" + Math.round(box.width) + " by " + Math.round(box.height) + ")")"""
+
+
+def check_under_a_finger(found, browser, url, shots):
+    """What is pressed is large enough for a finger, and is not made larger for a mouse."""
+    finger = browser.new_context(viewport=PHONE, has_touch=True, is_mobile=True)
+    page = finger.new_page()
+
+    def large_enough(what):
+        def check():
+            small = page.evaluate(TOO_SMALL)
+            assert not small, f"{what}: under 44 px: {', '.join(small)}"
+        return check
+
+    page.goto(url + "/")
+    assert page.evaluate("matchMedia('(pointer: coarse)').matches"), "the browser does not stand in for a finger"
+    shot(page, shots, "home-under-a-finger")
+    found.hold("a finger: the home page's buttons and fields", large_enough("the home page"))
+    found.hold("a finger: the home page does not scroll sideways", lambda: does_not_scroll_sideways(page))
+    page.goto(url + "/auth/dev?next=/family")
+    found.hold("a finger: the development sign-in", large_enough("the development sign-in"))
+    sign_in(page, url, "ida", "member")
+    shot(page, shots, "family-under-a-finger")
+    found.hold("a finger: the signed-in page", large_enough("the signed-in page"))
+    refuse_the_form(page, url)
+    found.hold("a finger: a refused form", large_enough("a refused form"))
+    finger.close()
+
+    desk = browser.new_context(viewport=DESK)
+    page = desk.new_page()
+    page.goto(url + "/")
+
+    def a_mouse_keeps_its_size():
+        height = page.locator("td button").first.bounding_box()["height"]
+        assert height < 40, f"a row's button is {height} px high for a mouse"
+
+    found.hold("a mouse: a row's button keeps its size", a_mouse_keeps_its_size)
+    desk.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path, required=True, help="the corvid binary to serve and build with")
@@ -765,6 +813,7 @@ def main():
                         for viewport in (PHONE, DESK):
                             check_width(found, browser, url, viewport, shots)
                             check_long_words(found, browser, url, viewport, shots)
+                        check_under_a_finger(found, browser, url, shots)
                         check_what_is_said(found, browser, url, shots)
                     finally:
                         browser.close()
