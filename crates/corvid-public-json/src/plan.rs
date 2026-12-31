@@ -274,6 +274,12 @@ fn write_type(ty: &Type) -> Result<J, String> {
         Type::Tainted(inner) => json!({ "Tainted": write_type(inner)? }),
         Type::Uncertain(inner) => json!({ "Uncertain": write_type(inner)? }),
         Type::Grounded(inner) => json!({ "Grounded": write_type(inner)? }),
+        // A search result has no JSON form, so the decoder refuses one
+        // wherever it meets it, at its own place and by its own name. A
+        // plan carries it so a built job runner can be held to that
+        // refusal by the one decoder, before it reads the argument as the
+        // record native code makes of it.
+        Type::Ranked(item) => json!({ "Ranked": write_type(item)? }),
         Type::Map(key, value) => json!({ "Map": [write_type(key)?, write_type(value)?] }),
         Type::Result(ok, err) => json!({ "Result": [write_type(ok)?, write_type(err)?] }),
         Type::Struct(id) => json!({ "Struct": id.0 }),
@@ -321,6 +327,7 @@ fn read_type(json: &J) -> Result<Type, String> {
         "Tainted" => Type::Tainted(Box::new(read_type(body)?)),
         "Uncertain" => Type::Uncertain(Box::new(read_type(body)?)),
         "Grounded" => Type::Grounded(Box::new(read_type(body)?)),
+        "Ranked" => Type::Ranked(Box::new(read_type(body)?)),
         "Map" => {
             let (key, value) = pair(body)?;
             Type::Map(Box::new(key), Box::new(value))

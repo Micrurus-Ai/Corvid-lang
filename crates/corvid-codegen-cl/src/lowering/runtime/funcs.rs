@@ -129,6 +129,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_job_argument_without_form`: refuses the selected agent's
     /// argument whose type has no JSON form, as the interpreter does.
     pub job_argument_without_form: FuncId,
+    /// `corvid_job_argument_by_written_type`: [`Self::job_argument`] for
+    /// an argument read first by a plan of its type as the program writes
+    /// it, which refuses an item with no JSON form as the interpreter does.
+    pub job_argument_by_written_type: FuncId,
     /// `corvid_stream_generate`: opens a streaming agent's stream (NS-6b).
     pub stream_generate: FuncId,
     /// `corvid_stream_split_by`: `stream.split_by(field)`.
