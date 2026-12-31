@@ -284,6 +284,7 @@ fn a_held_run_that_stops_at_the_next_step_says_only_that() {
         handler: held.agent,
         arguments: held.arguments,
         granted: vec![("CheckAccount".into(), vec![json!(7)])],
+        decided_by: Default::default(),
         next_id: format!("{id}-step-2"),
         check: false,
         kept: Vec::new(),
