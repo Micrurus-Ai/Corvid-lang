@@ -52,13 +52,18 @@ function Get-LatestReleaseTagFromRedirect {
 # deleting it then fails with "being used by another process", and the
 # same step a little later works. A refusal is tried again for ten
 # seconds, the patience install/held_folders.py gives the release check;
-# any other error is thrown at once.
+# any other error is thrown at once, one for a path that is not there
+# too. PowerShell wraps what a .NET method throws, as Directory.Delete
+# does, so the error is looked for inside.
 function Invoke-PastPassingLock([scriptblock]$Action) {
     $waited = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         try { return & $Action }
         catch {
-            $held = ($_.Exception -is [IO.IOException]) -or ($_.Exception -is [UnauthorizedAccessException])
+            $cause = $_.Exception
+            while ($cause -is [Management.Automation.RuntimeException] -and $cause.InnerException) { $cause = $cause.InnerException }
+            $missing = ($cause -is [IO.FileNotFoundException]) -or ($cause -is [IO.DirectoryNotFoundException])
+            $held = -not $missing -and (($cause -is [IO.IOException]) -or ($cause -is [UnauthorizedAccessException]))
             if (-not $held -or $waited.Elapsed.TotalSeconds -ge 10) { throw }
             Start-Sleep -Milliseconds 250
         }
