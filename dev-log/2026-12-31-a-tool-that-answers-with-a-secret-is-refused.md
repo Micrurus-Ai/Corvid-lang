@@ -20,8 +20,13 @@ A program's own tool, or an imported Python function, could be declared to answe
 
 ## Tested
 
-@@GATE@@
+On Windows:
+
+- Six new tests of the checker: each type that is refused, each that is warned about, the two tools the runtime answers, a Python function, an added method, and a `Secret` parameter, which stays allowed. One new test of a record imported from another file.
+- By hand with the built command: `corvid check` refuses, warns and passes the programs in the release note and the learning; a program using `secret` and `random_token` checks and runs; `corvid upgrade check` lists the warning.
+- The library tests of the checker, the interpreter and the runtime: 2,499 pass. The driver's library tests and its 17 test files nearest to this: 516 pass. The 22 nearest test files of the command: 77 pass.
+- The workspace check, the corpus and the launch check.
 
 ## Not tested
 
-- Linux, until the pull request's own run.
+- The other test files of the driver and the command, and Linux, until the pull request's own run.
