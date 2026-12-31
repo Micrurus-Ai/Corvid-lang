@@ -366,17 +366,18 @@ class Film:
             [start, title],
         )
 
-    def travel(self, journeys: dict[str, tuple[list[float], list[float]]], seconds: float = 1.0, apart: float = 0.14) -> None:
-        """Carry each card's copy from where it was to where it is, lifted off the page on the way and one a little after another, then show the cards themselves."""
-        titles = list(journeys)
-        whole = seconds + apart * (len(titles) - 1)
-        steps = max(1, round(whole * self.fps))
+    def lift_every_moved(self, was: dict[str, list[float]], carried) -> dict[str, tuple[list[float], list[float]]]:
+        """Each card that is drawn elsewhere than it `was`, lifted, with where it goes from and to: the ones the sentence named (`carried`), and the ones that make room for them or close up after them. The named ones are lifted last, so they pass over the others."""
+        moved = [title for title, start in was.items() if max(abs(now - then) for now, then in zip(self.place(title)[:2], start[:2])) > 0.5]
+        return {title: (was[title], self.lift(title, was[title])) for title in sorted(moved, key=lambda title: title in carried)}
+
+    def travel(self, journeys: dict[str, tuple[list[float], list[float]]], seconds: float = 1.0) -> None:
+        """Carry each card's copy from where it was to where it is, lifted off the page on the way, all at the same time, then show the cards themselves."""
+        steps = max(1, round(seconds * self.fps))
         for step in range(1, steps + 1):
-            at = step / steps * whole
+            t = ease(step / steps)
             placed = []
-            for index, title in enumerate(titles):
-                start, end = journeys[title]
-                t = ease(min(1.0, max(0.0, (at - apart * index) / seconds)))
+            for title, (start, end) in journeys.items():
                 placed.append([title, start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, 4 * t * (1 - t)])
             self.inside.evaluate(
                 """(placed) => {
@@ -390,15 +391,19 @@ class Film:
                 placed,
             )
             self.draw()
-        self.land()
+        self.land(journeys)
 
-    def land(self) -> None:
-        """The journey is over: the copies go, and the cards themselves are shown where they are."""
+    def land(self, journeys: dict[str, tuple[list[float], list[float]]]) -> None:
+        """The journey is over: the copies go, and the cards themselves are shown where they are, which must be where each was taken to."""
         self.inside.evaluate("() => { document.querySelectorAll('[data-film-travelling]').forEach(c => c.remove()); document.querySelectorAll('[data-film-home]').forEach(home => { home.style.visibility = ''; delete home.dataset.filmHome; }); }")
+        for title, (_, end) in journeys.items():
+            place = self.place(title)
+            if max(abs(place[0] - end[0]), abs(place[1] - end[1])) > 1:
+                raise RuntimeError(f"`{title}` was taken to {end[:2]} and is drawn at {place[:2]}: a viewer sees it jump")
 
-    def carry(self, title: str, start: list[float], end: list[float], seconds: float = 1.1) -> None:
-        """A person drags a card: its copy goes from where it was to where it is, held by the pointer the whole way, and is set down."""
-        copy = self.app.locator("[data-film-travelling]")
+    def carry(self, title: str, journeys: dict[str, tuple[list[float], list[float]]], seconds: float = 1.1) -> None:
+        """A person drags a card: its copy goes from where it was to where it is, held by the pointer the whole way, and is set down. The cards that make room for it slide as it comes."""
+        copy = self.app.locator(f'[data-film-travelling="{title}"]')
         held = copy.bounding_box()
         grip = (self.state["cursorX"] - held["x"], self.state["cursorY"] - held["y"])
         steps = max(1, round(seconds * self.fps))
@@ -407,18 +412,21 @@ class Film:
             # Lifted as it is picked up, held up while it is carried, and lowered as it is set down.
             lifted = min(1.0, step / max(1, steps * 0.15), (steps - step) / max(1, steps * 0.15))
             self.inside.evaluate(
-                """([x, y, l]) => {
-                    const copy = document.querySelector('[data-film-travelling]');
-                    copy.style.left = x + 'px'; copy.style.top = y + 'px';
-                    copy.style.transform = `scale(${1 + l * 0.03}) rotate(${l * 1.2}deg)`;
-                    copy.style.boxShadow = `0 ${4 + l * 20}px ${10 + l * 36}px rgba(0,0,0,${0.06 + l * 0.16})`;
+                """(placed) => {
+                    for (const [mark, x, y, l] of placed) {
+                        const copy = [...document.querySelectorAll('[data-film-travelling]')].find(c => c.dataset.filmTravelling === mark);
+                        copy.style.left = x + 'px'; copy.style.top = y + 'px';
+                        if (l === null) continue;
+                        copy.style.transform = `scale(${1 + l * 0.03}) rotate(${l * 1.2}deg)`;
+                        copy.style.boxShadow = `0 ${4 + l * 20}px ${10 + l * 36}px rgba(0,0,0,${0.06 + l * 0.16})`;
+                    }
                 }""",
-                [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, lifted],
+                [[one, start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t, lifted if one == title else None] for one, (start, end) in journeys.items()],
             )
             now = copy.bounding_box()
             self.state.update(cursorX=now["x"] + grip[0], cursorY=now["y"] + grip[1])
             self.draw()
-        self.land()
+        self.land(journeys)
 
     def settle(self) -> None:
         """Wait until no request is under way and the application's page has stopped changing; no frame is drawn meanwhile."""
@@ -756,13 +764,13 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
             film.type_into(composer, said, per_second=30)
             film.hold(0.4)
             film.camera(0.7)
-            was = {title: film.place(title) for title in four}
-            now: dict[str, list[float]] = {}
+            was = {title: film.place(title) for title in board.cards()}
+            journeys: dict[str, tuple[list[float], list[float]]] = {}
             film.point_at(send, 0.5)
-            film.press(send, then=lambda: now.update({title: film.lift(title, was[title]) for title in four}))
+            film.press(send, then=lambda: journeys.update(film.lift_every_moved(was, four)))
             film.move(0.3, cursorOpacity=0.0)
             film.hold(0.25)
-            film.travel({title: (was[title], now[title]) for title in four})
+            film.travel(journeys)
             film.move(0.3, saidOpacity=0.0)
             film.hold(1.5)
             film.still(out / "beat-2.png")
@@ -788,14 +796,19 @@ def record(cli: Path, out: Path, channel: str | None, fps: int, scale: float, en
                 # is a real one, on the page; the film shows it being carried.
                 film.point_at(mine.get_by_role("heading"), 0.45, across=0.3)
                 film.hold(0.2)
-                was = film.place(unclaimed[0])
+                was = {title: film.place(title) for title in board.cards()}
                 mine.drag_to(app.get_by_role("region", name="In progress", exact=True))
                 film.settle()
                 if board.cards().get(unclaimed[0]) != "InProgress":
                     raise RuntimeError(f"dragging `{unclaimed[0]}` to In progress did not move it there: {board.cards()}")
-                film.carry(unclaimed[0], was, film.lift(unclaimed[0], was))
+                # A card shows its buttons while the pointer is on it or the
+                # keyboard is in it. The browser's own pointer rests on another
+                # card and the keyboard in this one: both are taken away, so
+                # each card is measured as it will stay.
                 page.mouse.move(2, 2)
+                film.inside.evaluate("() => document.activeElement?.blur()")
                 film.settle()
+                film.carry(unclaimed[0], film.lift_every_moved(was, [unclaimed[0]]))
                 film.hold(1.0)
                 film.still(out / "carried.png")
                 film.move(0.3, cursorOpacity=0.0)
