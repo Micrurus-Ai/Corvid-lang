@@ -69,6 +69,8 @@ APP = (1480, 960)
 BAR = 44
 STAGE_CENTRE = (960, 614)
 WIDE = {"cx": APP[0] / 2, "cy": (APP[1] + BAR) / 2, "s": 0.84}
+# The window stays below this, where the beat's title ends.
+BELOW_THE_TITLE = 190
 GOAL = "Launch the newsletter"
 MOVE = "Move this one to Done"
 TITLES = [
@@ -290,6 +292,9 @@ class Film:
             self.move(seconds, noteOpacity=1.0, **WIDE)
             return
         cx, cy = self.aimed(locator)
+        # Close in on something low on the page, the window would rise over the
+        # title: a notice at the top of the page moves all below it down.
+        cy = min(cy, (STAGE_CENTRE[1] - BELOW_THE_TITLE) / scale)
         self.move(seconds, cx=cx, cy=cy, s=scale, noteOpacity=0.0)
 
     def aimed(self, locator) -> tuple[float, float]:

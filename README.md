@@ -72,7 +72,7 @@ corvid new hello && cd hello && corvid run
 
 **Nothing to install:** the [playground](https://demo.corvid-lang.org/) checks a Corvid program in your browser as you type, and shows what the checker says when you change it. It checks a program; it does not run it.
 
-## A whole service in 26 lines
+## A whole service in 27 lines
 
 A smaller program, whole, that you can paste and run:
 
