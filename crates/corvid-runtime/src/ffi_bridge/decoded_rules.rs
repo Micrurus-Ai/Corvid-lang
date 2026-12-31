@@ -9,6 +9,8 @@
 //! refuses is answered from `corvid_public_json::calc_rule_answers`, as
 //! `corvid serve` answers it.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::ffi::c_void;
 
 use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused_input, AlsoRefused, RefusedByRule, RULE_NOT_CHECKED};
@@ -37,6 +39,8 @@ pub(super) unsafe fn refused_within(
     if refused.len() >= MOST_REFUSED {
         return Ok(());
     }
+    // SAFETY: the caller promises `value` is a live value of the plan's
+    // root type, and the plan is one `corvid_json_decode_typed` takes.
     unsafe {
         super::typed_json::each_calc_field(value, plan, plan_len, typeinfos, root, &mut |field, shown| {
             let slot = format!("{}.{}", field.owner, field.field.name);
@@ -87,6 +91,7 @@ impl PassedOverIn {
 /// # Safety
 /// Each [`PassedOverIn`]'s plan is live, as for `corvid_json_decode_typed`.
 pub(super) unsafe fn answer_refused_with_rules(mut refused: RefusedInput, sent: Sent, passed: &[PassedOverIn], not_checked: fn(&str) -> !) -> ! {
+    // SAFETY: the caller promises each group's plan is live.
     let also = super::rule_budget::answering_when_spent(not_checked, || unsafe { refused_among(passed) });
     match also {
         Ok(also) => also.add_to_input(sent, &mut refused),
@@ -98,6 +103,9 @@ pub(super) unsafe fn answer_refused_with_rules(mut refused: RefusedInput, sent: 
 /// Run the rule of each value a failed decode passed over, on the value
 /// alone, as the interpreter does (`corvid_vm`'s `hold_passed_over`): what
 /// it holds was passed over and is listed in its own right.
+///
+/// # Safety
+/// Each [`PassedOverIn`]'s plan is live, as for `corvid_json_decode_typed`.
 unsafe fn refused_among(passed: &[PassedOverIn]) -> Result<AlsoRefused, String> {
     let mut also = AlsoRefused::default();
     for group in passed {
@@ -108,6 +116,8 @@ unsafe fn refused_among(passed: &[PassedOverIn]) -> Result<AlsoRefused, String> 
             let calc = rule.def_id.ok_or_else(not_compiled)?;
             // The decoder read this JSON as the field's type a moment ago,
             // so it reads again; if it does not, the rule cannot be run.
+            // SAFETY: the caller promises the group's plan is live; `raw`
+            // is JSON, read again as the field's type.
             let (bits, found) = unsafe { super::typed_json::passed_over_value(&one.raw, &one.field.ty, group.plan as *const u8, group.plan_len, group.typeinfos as *const *const c_void) }
                 .map_err(|why| format!("the rules of a decoded value could not be checked: `{}` did not read again as its type: {why}", one.path))?;
             match super::rule_entries::admits(calc, &slot, &rule.name, bits) {
@@ -133,6 +143,7 @@ unsafe fn refused_among(passed: &[PassedOverIn]) -> Result<AlsoRefused, String> 
 /// As for [`refused_within`].
 pub(super) unsafe fn hold_route_value(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, sent: Sent) {
     let mut refused = Vec::new();
+    // SAFETY: as this function's caller promises.
     let checked = super::rule_budget::answering_when_spent(route_rule_not_checked, || unsafe {
         refused_within(value, plan, plan_len, typeinfos, "", &mut refused)
     });
@@ -187,6 +198,9 @@ pub(super) fn hold_action_inputs(sent: Sent) {
     let not_checked = rule_not_checked_for(sent);
     let mut refused = Vec::new();
     for input in &held {
+        // SAFETY: `keep_action_input`'s caller promised the plan and a
+        // value that stays live until the call's inputs are held, which is
+        // now.
         let checked = super::rule_budget::answering_when_spent(not_checked, || unsafe {
             refused_within(input.value, input.plan as *const u8, input.plan_len, input.typeinfos as *const *const c_void, &input.place, &mut refused)
         });

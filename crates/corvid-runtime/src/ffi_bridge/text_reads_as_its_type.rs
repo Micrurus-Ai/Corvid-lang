@@ -17,6 +17,8 @@
 //! value of another shape: a built job runner's argument holding a search
 //! result, which native code reads as a record of its own.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use corvid_ir::IrType;
 use corvid_public_json::refused_input::Why;
 use corvid_public_json::{UnknownFields, ValueBuilder};
@@ -59,6 +61,7 @@ impl ValueBuilder for Unbuilt {
 /// # Safety
 /// `plan` and `plan_len` as for `corvid_json_decode_typed`.
 pub(super) unsafe fn why_text_is_not_its_type(plan: *const u8, plan_len: i64, ty: &Type, value: &J) -> Option<Why> {
+    // SAFETY: the caller gives a plan as `corvid_json_decode_typed` takes.
     let plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     corvid_public_json::decode(value, ty, &types_by_id, UnknownFields::Reject, &mut Unbuilt { tensors: false }).err().map(|error| error.why)
@@ -70,7 +73,10 @@ pub(super) unsafe fn why_text_is_not_its_type(plan: *const u8, plan_len: i64, ty
 /// # Safety
 /// As for [`why_text_is_not_its_type`].
 pub(super) unsafe fn why_text_is_not_the_plans_type(plan: *const u8, plan_len: i64, value: &J) -> Option<Why> {
+    // SAFETY: the caller gives a plan as `corvid_json_decode_typed` takes,
+    // and its root is a type the plan knows.
     let root = unsafe { super::typed_json::cached_plan(plan, plan_len) }.root.clone();
+    // SAFETY: as above.
     unsafe { why_text_is_not_its_type(plan, plan_len, &root, value) }
 }
 
