@@ -212,3 +212,26 @@ fn a_refused_built_by_hand_is_told_what_makes_one() {
     let hints: Vec<String> = checked.errors.iter().filter_map(|error| error.kind.hint()).collect();
     assert!(hints.iter().any(|hint| hint.starts_with("only `check` makes a `Refused`: ask a field's rule with `Type.field.check(value)?`")), "{:?}", checked.errors);
 }
+
+/// A type the program declares as `Refused` hides the built-in one. The
+/// two are told apart where they meet: the message read "declared
+/// `Result<String, Refused>`, but the body returns `Result<String,
+/// Refused>`".
+#[test]
+fn a_hidden_built_in_type_is_told_apart_from_the_one_that_hides_it() {
+    let checked = check(&format!("type Refused:
+    why: String
+
+{PERSON}
+agent rename(name: String) -> Result<String, Refused>:
+    return Person.name.check(name)
+"));
+    let told: Vec<_> = checked.errors.iter().map(|error| (error.kind.message(), error.kind.hint().unwrap_or_default())).collect();
+    assert!(
+        told.iter().any(|(message, hint)| {
+            message == "type mismatch in the value returned: expected the `Refused` that this file declares, got the `Refused` that Corvid itself declares"
+                && hint.contains("Give yours another name")
+        }),
+        "{told:#?}"
+    );
+}

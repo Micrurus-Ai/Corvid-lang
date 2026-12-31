@@ -628,6 +628,18 @@ fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds
         if let Some(places) = bounds.max_decimal_places {
             map.insert("x-corvid-max-decimal-places".into(), json!(places));
         }
+        // The usual example of an amount is not shown where the rule refuses
+        // it: another that the rule takes is, or none.
+        if let Some(rule) = bounds.decimal_rule() {
+            let usual = corvid_public_json::text_scalar::USUAL_DECIMAL;
+            let example = format!(", such as \"{usual}\"");
+            let refused = corvid_decimal::Decimal::parse(usual).is_ok_and(|amount| !rule.on_a_decimal().admits_decimal(&amount));
+            if let Some(said) = map.get("description").and_then(Value::as_str).filter(|said| refused && said.contains(&example)) {
+                let instead = corvid_public_json::refusal_words::amount_such_as(Some(&rule)).map_or_else(String::new, |amount| format!(", such as \"{amount}\""));
+                let described = said.replace(&example, &instead);
+                map.insert("description".into(), json!(described));
+            }
+        }
         // The range, the places, or both, in the one sentence the server
         // refuses with: the author's own words when the rule has them, on
         // a rule of any type, and otherwise a `Decimal`'s rule in words.
