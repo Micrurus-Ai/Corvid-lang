@@ -4,7 +4,7 @@ Two review findings from when built servers learned media answers and redirects.
 
 ## What changed
 
-`corvid_route_answered` now ends the run's trace just before it sends an answer that ends the process. It records the handler's result, encoded the same way the generated code records it: the export the generated code calls (`corvid_json_encode_recorded`) and this path share one function, `typed_json::recorded_text`. A run's end is written only once (`RUN_ENDED`), so the generated code's own end, if it ever runs afterwards, adds nothing.
+`corvid_route_answered` now ends the run's trace just before it sends an answer that ends the process. It records the handler's result, encoded the same way the generated code records it: the export the generated code calls (`corvid_json_encode_recorded`) and this path share one function, `typed_json::recorded_text`. A run's end is written only once (`RUN_ENDED`), so the generated code's own end, if it ever runs afterwards, adds nothing. Review found that recording success before the answer is claimed lets a request's limit pass between the two. The stop then answers 504, but its failed end is not written, because the run already ended. So the answer is claimed through the deadline gate (`request_deadline::answer_or_wait`) first, as every other answer is, and a stop that came first wins both the answer and the trace.
 
 ## Why not return from the answer and let the generated code end the run
 
@@ -18,4 +18,5 @@ On macOS:
 
 ## Not tested
 
-Windows and Linux, which CI runs.
+- The race between a request's limit and the claim, which needs the limit to pass between two calls a few instructions apart. The claim's order is the one every other answer uses.
+- Windows and Linux, which CI runs.
