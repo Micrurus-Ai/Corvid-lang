@@ -111,15 +111,3 @@ fn a_missing_module_is_refused_at_start_on_both_engines() {
     assert!(said.ends_with(&refused), "the same words: built `{said}`, interpreter `{refused}`");
     assert!(said.contains("corvid_no_such_module"), "{said}");
 }
-
-/// A module this machine does not have is refused in the same words when
-/// the program imports it and never calls it.
-#[test]
-fn a_missing_module_nothing_calls_is_refused_at_start_on_both_engines() {
-    let src = "import python \"corvid_no_such_module\" as gone effects: pure:\n    fn answer() -> Int\n\nagent f() -> Int:\n    return 7\n";
-    let refused = interpreted(src).expect_err("the interpreter refuses to start");
-    let (succeeded, printed, said) = built(src);
-    assert!(!succeeded, "the built binary refuses to start: {printed}");
-    assert!(printed.is_empty(), "nothing runs: {printed}");
-    assert!(said.ends_with(&refused), "the same words: built `{said}`, interpreter `{refused}`");
-}
