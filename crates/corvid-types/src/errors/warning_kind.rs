@@ -79,6 +79,12 @@ pub enum TypeWarningKind {
     /// warning for the period `docs/stability.md` gives, then an error: a
     /// program whose other path is never taken is correct, and compiled.
     BodyMayNotAnswer { answer: String },
+    /// An action whose input holds a file. No server hands an action a
+    /// file yet, so a form, a client or an assistant cannot send one. A
+    /// warning, not an error, because the program itself can still call
+    /// the action, from a route that took the file, and a file that may be
+    /// left out can be.
+    ActionTakesAFile { action: String, input: String, at: String },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -138,6 +144,7 @@ impl TypeWarningKind {
             Self::PagesSayNoLanguage { .. } => "W0702",
             Self::ServerSetsNoTimeLimit { .. } => "W0704",
             Self::BodyMayNotAnswer { .. } => "W0217",
+            Self::ActionTakesAFile { .. } => "W0705",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
             Self::PythonFunctionNotInFile { .. } => "W0216",
@@ -261,6 +268,9 @@ impl TypeWarningKind {
                 };
                 format!("{has}, and `format_currency` stops the program when an amount has more than {shows}")
             }
+            Self::ActionTakesAFile { action, input, at } => format!(
+                "`{action}` cannot be sent a file from outside the program: its input `{input}` takes one{at}, and an action does not take a file on either server yet"
+            ),
             Self::PythonFunctionNotInFile { function, file, .. } => {
                 format!("`{file}` has nothing named `{function}`, so a call to it fails when it runs")
             }
@@ -345,6 +355,9 @@ impl TypeWarningKind {
                     ),
                 })
             }
+            Self::ActionTakesAFile { .. } => Some(
+                "take the file in a route, with `body Upload<Format>` under `@upload(max_mb: N)`; the route may call this action with it".into(),
+            ),
             Self::PythonFunctionNotInFile { nearest, .. } => Some(match nearest {
                 Some(nearest) => format!("did you mean `{nearest}`? The name after `fn` is the Python function's own"),
                 None => "write the function in that file, or correct the name after `fn`, which is the Python function's own".to_string(),

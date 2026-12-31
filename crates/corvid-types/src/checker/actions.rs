@@ -3,7 +3,7 @@
 //! `requires` is, through one rule.
 
 use super::Checker;
-use crate::errors::{TypeError, TypeErrorKind};
+use crate::errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
 use crate::action_input::{is_caller, ACTIONS_PATH};
 use corvid_ast::{ActionSpec, AgentDecl, Decl, File, RoutePolicy, TypeRef};
 
@@ -98,6 +98,27 @@ impl<'a> Checker<'a> {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::ActionInputReservedName { action: agent.name.name.clone(), name, carries },
                         span,
+                    ));
+                }
+            }
+        }
+    }
+
+    /// An action whose input holds an `Upload`, itself or in a record's
+    /// field, is one no server can hand a request to: said where the input
+    /// is written, not at the first refused call.
+    pub(super) fn check_action_files(&mut self, file: &File) {
+        for decl in &file.decls {
+            let Decl::Agent(agent) = decl else { continue };
+            if agent.action.is_none() {
+                continue;
+            }
+            for param in &agent.params {
+                let Some(ty) = self.type_refs.get(&param.ty.span()).cloned() else { continue };
+                if let Some(at) = self.type_reached(&ty, |ty| matches!(ty, crate::Type::Upload(_))) {
+                    self.warnings.push(TypeWarning::new(
+                        TypeWarningKind::ActionTakesAFile { action: agent.name.name.clone(), input: param.name.name.clone(), at },
+                        param.ty.span(),
                     ));
                 }
             }
