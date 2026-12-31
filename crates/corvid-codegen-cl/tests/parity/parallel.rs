@@ -120,13 +120,13 @@ agent main() -> Int:
     let tmp = tempfile::tempdir().expect("tempdir");
     let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
         .expect("compile + link");
-    let started = std::time::Instant::now();
-    let (stdout, stderr, status) = run_with_leak_detector(&bin);
-    let took = started.elapsed();
+    let start = crate::time_to_start_and_end_a_built_program();
+    let ((stdout, stderr, status), took) = crate::run_timed(&bin);
     assert!(status.success(), "compiled binary failed: {status:?} stderr={stderr}");
     assert_eq!(stdout.trim(), "1200", "stderr={stderr}");
-    // In sequence the calls alone take 1.2 s; the margin covers process start.
-    assert!(took < std::time::Duration::from_millis(1050), "the arms did not wait at once: {took:?}");
+    // In sequence the calls alone take 1.2 s past the program's start and
+    // end; at once, 0.6 s.
+    assert!(took < start + std::time::Duration::from_millis(1000), "the arms did not wait at once: {took:?}, where a program that waits for nothing takes {start:?}");
     assert_no_leaks(&stderr, src);
 }
 
