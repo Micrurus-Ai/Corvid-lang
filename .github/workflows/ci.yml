@@ -13,15 +13,18 @@ on:
   # they reach main.
   merge_group:
 
-# A push to main runs once per commit: grouped by its commit, a run
-# waiting for a runner is never replaced by the next push's, so every
-# commit pushed straight to main has its own result. A pull request keeps
-# one run, the newest: a new push cancels the stale one. Until 2026-12-19
-# main kept only the newest push waiting, after every push running in full
-# put a busy day's queue hours behind (2026-11-30); with two sessions
-# pushing to main, the time each run waits is measured on #931.
+# What the merge queue puts on main it has tested in full, so of those
+# runs one is kept waiting, the newest: it covers every merge before it. A
+# run that has started is left to finish. GitHub is the committer of such a
+# commit. A commit pushed straight to main was tested by nobody, so it is
+# grouped by itself and always has its own result. A pull request keeps one
+# run, the newest: a new push cancels the stale one.
+#
+# Until 2026-12-31 every commit on main had its own run, for two sessions
+# that were to push to main and did not. 39 runs then stood on main, the
+# oldest for nearly eight hours, while pull requests waited behind them.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.event.head_commit.committer.name == 'GitHub' && 'merged' || github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
