@@ -18,11 +18,11 @@ A program that calls its Python, asked only for its check, left a trace of a run
 
 ## What it costs
 
-@@COST@@
+A program that imports Python and never calls it now loads Python once as it starts. On Windows, with a debug build of the runtime, the median start and end of such a program was 86 ms, and 35 ms for the same program with no import (20 runs of each, taken in turn, 2026-12-31). A program that calls its Python already paid this.
 
 ## Tested
 
-@@GATE@@
+On Windows. `parity::python_calls`: a missing module nothing calls is warned about once and the program answers; one that is here is not mentioned; a replay looks for none; and with `CORVID_PYTHON_CHECK=1` no code runs and no trace is left, while the trace of an earlier run, and a file named by `CORVID_TRACE_PATH`, are kept. The trace that was left was seen first, by that test. The runtime's own tests, the driver's Python tests, `verify --corpus` and the launch check pass.
 
 ## Not tested
 
