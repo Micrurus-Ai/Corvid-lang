@@ -55,7 +55,7 @@ impl UploadDir {
     /// temporary directory ([`UploadDir::default_base`]).
     pub fn open(base: &Path) -> Result<Self, String> {
         crate::private_dir::make(base, HELD)?;
-        sweep(base);
+        sweep(base, std::time::SystemTime::now());
         let dir = base.join(random_name()?);
         crate::private_dir::make(&dir, HELD)?;
         let lock = crate::process_lock::hold(&dir.join(LOCK_FILE)).map_err(|e| match e {
@@ -212,16 +212,26 @@ impl Drop for HeldUpload {
     }
 }
 
+/// How long a directory whose lock is free stays before a sweep removes
+/// it. A server makes its directory, then takes its lock: in between, the
+/// directory has no lock that is held, and another server's sweep must not
+/// take it for a gone server's. A live server holds its lock for its
+/// whole life, so only the moment of making it needs the wait.
+const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Remove the directories under `base` whose server is gone: one whose
-/// lock can be taken, or that has no lock file at all.
-fn sweep(base: &Path) {
+/// lock can be taken, or that has no lock file at all, and that has not
+/// changed for [`SWEEP_AFTER`] before `now`. A directory whose age cannot
+/// be read is kept.
+fn sweep(base: &Path, now: std::time::SystemTime) {
     let Ok(entries) = std::fs::read_dir(base) else { return };
     for entry in entries.flatten() {
         let dir = entry.path();
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
-        if crate::process_lock::is_free(&dir.join(LOCK_FILE)) {
+        let settled = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|changed| changed + SWEEP_AFTER <= now);
+        if settled && crate::process_lock::is_free(&dir.join(LOCK_FILE)) {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -335,11 +345,26 @@ mod tests {
         std::fs::create_dir_all(&crashed).unwrap();
         std::fs::write(crashed.join("left.upload"), b"from a crash").unwrap();
         let next = UploadDir::open(&uploads).unwrap();
-        assert!(!crashed.exists(), "a directory with no live server is swept");
+        assert!(crashed.exists(), "a directory just changed is left for a while");
+        sweep(&uploads, std::time::SystemTime::now() + SWEEP_AFTER);
+        assert!(!crashed.exists(), "a directory with no live server is swept once it has settled");
         assert!(running.path().exists() && next.path().exists(), "a running server's directory is kept");
         let gone = running.path().to_path_buf();
         drop(running);
         assert!(!gone.exists(), "a server removes its own directory when it stops");
+    }
+
+    #[test]
+    fn start_leaves_a_directory_another_server_is_still_making() {
+        let base = tempfile::tempdir().unwrap();
+        let uploads = base.path().join("uploads");
+        // Another runner has made its directory and written a file, and
+        // has not yet taken the directory's lock.
+        let making = uploads.join("making");
+        std::fs::create_dir_all(&making).unwrap();
+        std::fs::write(making.join("arriving.upload"), b"a file arriving").unwrap();
+        let _next = UploadDir::open(&uploads).unwrap();
+        assert!(making.join("arriving.upload").exists(), "a directory just made is not swept");
     }
 
     #[test]

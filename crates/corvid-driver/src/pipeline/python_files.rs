@@ -99,6 +99,17 @@ pub fn python_files_imported_by(project: &Path, sources: impl IntoIterator<Item 
     out.into_iter().collect()
 }
 
+/// The project's own Python file that `module`, imported by
+/// `importing_file`, names, and how it is written from the project.
+/// `None` for an installed module, and for a file with something wrong
+/// with it, which [`diagnostics`] says.
+pub(super) fn own_file(importing_file: Option<&Path>, module: &str, source_path: Option<&Path>) -> Option<(PathBuf, String)> {
+    let project = project_of(source_path);
+    let found = find(importing_file, module, &project).filter(|found| found.problem.is_none())?;
+    let shown = found.named.strip_prefix(&project).unwrap_or(&found.named).display().to_string().replace('\\', "/");
+    Some((found.path, shown))
+}
+
 /// `None` for an installed module, which Python finds by its name.
 fn find(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<Found> {
     let requested = module.to_string();

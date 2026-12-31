@@ -38,6 +38,7 @@ mod local_prompts;
 mod priced_budgets;
 mod model_imports;
 mod python_files;
+mod python_functions;
 mod unreported_load_errors;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config};
@@ -375,7 +376,8 @@ pub(crate) fn lower_driver_file_with_notes(
         constant_calls::mark_rules_that_refuse_empty_text(&mut ir);
         // A budget the compiler could not check is said with the notes,
         // which every command and the editor show as warnings.
-        Ok((ir, budgets.warnings.into_iter().chain(constants.notes).collect()))
+        let not_in_python = python_functions::not_in_their_file(file, source_path, typechecked.modules.as_ref());
+        Ok((ir, budgets.warnings.into_iter().chain(constants.notes).chain(not_in_python).collect()))
     } else {
         Err(constants.errors)
     }
