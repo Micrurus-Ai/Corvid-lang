@@ -173,7 +173,16 @@ fn asked_for_its_check_alone_a_program_does_not_run() {
         // and is recorded there.
         if src.contains("math.sqrt(") {
             let (_, printed, said) = built_with(&src, &[kept_in]);
-            assert_eq!((printed.as_str(), recorded() > 0), ("true", true), "{said}");
+            assert_eq!((printed.as_str(), recorded()), ("true", 1), "{said}");
+            // A check removes its own trace alone: that run's stays, and so
+            // does a file the operator named, which holds other runs too.
+            assert!(built_with(&src, &[("CORVID_PYTHON_CHECK", "1"), kept_in]).0);
+            assert_eq!(recorded(), 1, "the earlier run's trace is kept");
+            let named = traces.path().join("named.jsonl");
+            let (_, _, said) = built_with(&src, &[kept_in, ("CORVID_TRACE_PATH", named.to_str().unwrap())]);
+            let earlier = std::fs::read_to_string(&named).expect(&said);
+            assert!(built_with(&src, &[("CORVID_PYTHON_CHECK", "1"), kept_in, ("CORVID_TRACE_PATH", named.to_str().unwrap())]).0);
+            assert!(!earlier.is_empty() && std::fs::read_to_string(&named).expect("the named file is kept").starts_with(&earlier), "what it held is kept");
         }
     }
 }
