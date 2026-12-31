@@ -261,15 +261,16 @@ where
     // (the guard ends it as it is dropped), so such a call is heard from no
     // more.
     let _saying = StopOnDrop({
-        let (state, call) = (state.clone(), call.clone());
+        let (calls, call) = (calls.clone(), call.clone());
         tokio::spawn(async move {
-            let mut every = tokio::time::interval(corvid_runtime::answered_calls::STILL_RUNNING_EVERY);
+            let mut every = tokio::time::interval(calls.still_running_every());
             every.tick().await;
             loop {
                 every.tick().await;
-                if let Some(calls) = &state.answered_calls {
-                    let _ = calls.still_running(&call, corvid_runtime::tracing::now_ms());
-                }
+                // The store may wait for another writer: off the server's
+                // own workers.
+                let (calls, call) = (calls.clone(), call.clone());
+                let _ = tokio::task::spawn_blocking(move || calls.still_running(&call, corvid_runtime::tracing::now_ms())).await;
             }
         })
     });

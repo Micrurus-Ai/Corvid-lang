@@ -93,6 +93,7 @@ fn problem(error: rusqlite::Error) -> StoreProblem {
 pub struct AnsweredCalls {
     conn: Mutex<Connection>,
     kept_ms: u64,
+    still_running_every: std::time::Duration,
 }
 
 impl AnsweredCalls {
@@ -124,7 +125,22 @@ impl AnsweredCalls {
             crate::sqlite_schema::add_column_if_missing(conn, "answered_calls", "seen_ms", "integer")
         })
         .map_err(problem)?;
-        Ok(Self { conn: Mutex::new(conn), kept_ms })
+        Ok(Self { conn: Mutex::new(conn), kept_ms, still_running_every: STILL_RUNNING_EVERY })
+    }
+
+    /// Have a call that still runs say so every `every` in place of every
+    /// [`STILL_RUNNING_EVERY`]: given only by a run made for tests, from
+    /// its honoured test switch (`crate::test_switches::Honoured::still_running_every`).
+    pub fn saying_still_running_every(mut self, every: Option<std::time::Duration>) -> Self {
+        if let Some(every) = every {
+            self.still_running_every = every;
+        }
+        self
+    }
+
+    /// How often a call that still runs says so ([`Self::still_running`]).
+    pub fn still_running_every(&self) -> std::time::Duration {
+        self.still_running_every
     }
 
     /// Record a call's arrival, or say what an earlier one with its key

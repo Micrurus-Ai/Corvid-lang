@@ -384,7 +384,7 @@ Tests run on the interpreter, through `corvid test`. A built program carries no 
 
 ## Test switches
 
-Four environment variables replace a part of a running program with a stand-in. They are for tests, and a run that is not a test refuses them.
+Five environment variables replace a part of a running program with a stand-in, or make something it does on a clock happen sooner. They are for tests, and a run that is not a test refuses them.
 
 | Variable | What it does |
 | --- | --- |
@@ -392,12 +392,13 @@ Four environment variables replace a part of a running program with a stand-in. 
 | `CORVID_TEST_MOCK_TOOLS` | the tools it names answer from a list: `{"lookup": {"found": true}, "next_id": [1, 2]}` |
 | `CORVID_TEST_MOCK_INT_TOOLS` | the tools it names return a fixed number: `lookup:42;count:7` |
 | `CORVID_APPROVE_AUTO=1` | every approval asked at the terminal is answered yes |
+| `CORVID_TEST_STILL_RUNNING_EVERY_MS` | an action call sent with an `Idempotency-Key` that still runs says so to the server's store every so many milliseconds (`200`), in place of every minute, so a test can see that a running call keeps its key |
 
-A switch is set when it holds the value that turns it on: `1` for the first and the last, any text for the two lists. `CORVID_TEST_MOCK_LLM=0` sets nothing.
+A switch is set when it holds the value that turns it on: `1` for `CORVID_TEST_MOCK_LLM` and `CORVID_APPROVE_AUTO`, any text for the others. `CORVID_TEST_MOCK_LLM=0` sets nothing. A `CORVID_TEST_STILL_RUNNING_EVERY_MS` that is not a whole number above zero is said on standard error, and a running call says so every minute.
 
 Who honours a switch:
 
-| Command | The model and tool stand-ins | `CORVID_APPROVE_AUTO` |
+| Command | The model and tool stand-ins, and `CORVID_TEST_STILL_RUNNING_EVERY_MS` | `CORVID_APPROVE_AUTO` |
 | --- | --- | --- |
 | `corvid test`, `corvid eval` | honoured | not read: a test declares its approvals with `approvals:` |
 | `corvid run`, `corvid act` | honoured | honoured only with `--for-tests`; without it, the command refuses to start |

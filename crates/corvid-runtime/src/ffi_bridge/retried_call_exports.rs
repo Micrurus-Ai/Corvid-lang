@@ -43,7 +43,8 @@ fn store(kept_ms: u64) -> Result<AnsweredCalls, StoreProblem> {
     let data_dir = crate::data_dir::from_environment()
         .and_then(|dir| dir.ok_or_else(|| "CORVID_SERVE_DATA_DIR is not set".to_string()))
         .map_err(StoreProblem::Failed)?;
-    AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)
+    let switches = super::build_mark::honoured().map_err(StoreProblem::Failed)?;
+    Ok(AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)?.saying_still_running_every(switches.still_running_every()))
 }
 
 /// Admit an action call that carries an `Idempotency-Key`, after its caller
@@ -77,7 +78,7 @@ fn refuse(action: &str, refusal: crate::answered_calls::RetryRefusal) -> ! {
 }
 
 /// While this runner runs the first call with its key, say so to the
-/// store every [`STILL_RUNNING_EVERY`](crate::answered_calls::STILL_RUNNING_EVERY),
+/// store as often as it asks ([`AnsweredCalls::still_running_every`]),
 /// so however long the call runs, a retry is told it still runs and the
 /// action is not started again beside it. The saying ends with the runner:
 /// a runner stopped part way is heard from no more, and its key is free
@@ -85,7 +86,7 @@ fn refuse(action: &str, refusal: crate::answered_calls::RetryRefusal) -> ! {
 /// at one saying is told at the next.
 fn say_still_running(calls: std::sync::Arc<AnsweredCalls>, call: KeptCall) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(crate::answered_calls::STILL_RUNNING_EVERY);
+        std::thread::sleep(calls.still_running_every());
         let _ = calls.still_running(&call, now_ms());
     });
 }
