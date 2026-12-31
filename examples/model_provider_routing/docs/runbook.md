@@ -83,7 +83,7 @@ is explicitly opt-in.
    CORVID_TEST_MOCK_LLM_RESPONSE=
    OPENAI_API_KEY=
    ANTHROPIC_API_KEY=
-   OLLAMA_HOST=
+   OLLAMA_BASE_URL=
    ```
 
 3. Re-run all committed replay fixtures from the repository root.

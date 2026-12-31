@@ -14,7 +14,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
-use super::ollama::{OLLAMA_DEFAULT_BASE, OLLAMA_MODEL_PREFIX};
+use super::ollama::{base_url, OLLAMA_MODEL_PREFIX};
 
 /// How long to wait for a connection, and then for the answer. A computer
 /// with no Ollama refuses the connection at once, so this is only ever
@@ -27,8 +27,7 @@ const MOST: usize = 256 * 1024;
 /// (`ollama:llama3.2:latest`), or `None` when Ollama is not running here,
 /// has no models, or does not answer in time.
 pub fn first_local_model() -> Option<String> {
-    let base = std::env::var("OLLAMA_BASE_URL").unwrap_or_else(|_| OLLAMA_DEFAULT_BASE.to_string());
-    let reply = ask_for_models(&base)?;
+    let reply = ask_for_models(&base_url())?;
     first_model_named(&reply).map(|name| format!("{OLLAMA_MODEL_PREFIX}{name}"))
 }
 

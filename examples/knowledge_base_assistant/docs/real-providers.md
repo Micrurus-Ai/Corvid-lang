@@ -35,7 +35,7 @@ or:
 
 ```text
 RAG_EMBEDDER_PROVIDER=ollama
-OLLAMA_HOST=http://localhost:11434
+OLLAMA_BASE_URL=http://localhost:11434
 CORVID_EMBEDDING_MODEL=ollama:nomic-embed-text
 ```
 
@@ -50,7 +50,7 @@ or:
 
 ```text
 CORVID_MODEL=ollama:llama3.2
-OLLAMA_HOST=http://localhost:11434
+OLLAMA_BASE_URL=http://localhost:11434
 ```
 
 The Ollama process must already be running and local models must be available.
