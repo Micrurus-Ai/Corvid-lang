@@ -267,7 +267,7 @@ impl Lifter<'_> {
         match &mut expr.kind {
             Match { scrutinee, arms } => {
                 self.expr(scrutinee, owner);
-                if !matches!(scrutinee.kind, Local { .. }) && (1..=MOST_GUARDS_PASSING_A_FAILURE_ON).contains(&guards_passing_a_failure_on(arms)) {
+                if !matches!(scrutinee.kind, Local { .. }) && guards_passing_a_failure_on(arms) > 0 {
                     // A guard that passes a failure on needs the value by
                     // name, to try the later arms on it again: `match e:
                     // arms` becomes `match e: matched -> match matched:
@@ -277,10 +277,10 @@ impl Lifter<'_> {
                     let name = format!("__corvid_matched_{}", local_id.0);
                     let span = scrutinee.span;
                     let named = IrExpr { kind: Local { local_id, name: name.clone() }, ty: scrutinee.ty.clone(), span };
-                    let inner = IrExpr { kind: Match { scrutinee: Box::new(named), arms: std::mem::take(arms) }, ty: match_ty, span };
+                    let inner = IrExpr { kind: Match { scrutinee: Box::new(named), arms: std::mem::take(arms) }, ty: match_ty.clone(), span };
                     arms.push(corvid_ir::IrMatchArm { pattern: corvid_ir::IrPattern::Bind { local_id, name }, guard: None, body: inner, span });
                 }
-                move_failing_guards_into_their_arms(scrutinee, arms);
+                move_failing_guards_into_their_arms(scrutinee, arms, &match_ty);
                 // An arm holding a `?` of its agent's own, `Some(t) ->
                 // Ok(parsed(t)? * 2)`, becomes a call of an agent returning
                 // `Ok(Ok(parsed(t)? * 2))`, every other arm gives
@@ -610,58 +610,81 @@ fn wrap_as_passed_on(body: &mut IrExpr, returned: &corvid_types::Type) {
 }
 
 /// Move each guard of a `match` on a name that passes a failure on with
-/// `?` into its arm, so the `?` stands in an arm's body, which the lifting
-/// above passes on: `P if g -> b` followed by the arms `rest` becomes
-/// `P -> (match g: true -> b; _ -> match name: rest)`. The guard runs where
-/// it ran, when `P` matched and no arm before it did; it holding runs `b`;
-/// it not holding tries the later arms on the same value, as before; and
-/// its failure leaves the agent before any later arm is tried. The arms
-/// after it stay where they are too, for a value `P` does not match. The
-/// guards are moved from the last to the first, so the arms each one
-/// copies have no failing guard left.
+/// `?` out of its arm's guard, so the `?` stands in an arm's body, which the
+/// lifting above passes on. Each such arm `P if g -> b`, with the arms
+/// `rest` after it, becomes a choice and then a run:
+///
+/// ```text
+/// match (match name: P -> g; _ -> false):
+///     true -> (match name: P -> b)
+///     _ -> rest
+/// ```
+///
+/// The guard runs where it ran, when `P` matched and no arm before it did;
+/// it holding runs `b`; it not holding tries the later arms on the same
+/// value; and its failure leaves the agent before any later arm is tried.
+/// The arms between two such guards stay one `match` of their own, which
+/// falls through to the next with `_`. Every arm is written once, so the
+/// size grows with the number of arms, whatever the number of guards. (An
+/// earlier form copied the later arms into each guard's arm, so `n` guards
+/// made `2^n - 1` copies.)
 ///
 /// A `match` on anything but a name has been made one first
-/// ([`Lifter::expr`]), since trying the later arms again needs the value
-/// without working it out a second time.
-///
-/// Each guard moved copies the arms after it, those already moved
-/// included, so `n` such guards make `2^n - 1` copies. A `match` with more
-/// than [`MOST_GUARDS_PASSING_A_FAILURE_ON`] is left as it is, and native
-/// code refuses it by name (`result_match::why_not_native`).
-fn move_failing_guards_into_their_arms(scrutinee: &IrExpr, arms: &mut [corvid_ir::IrMatchArm]) {
-    if !matches!(scrutinee.kind, IrExprKind::Local { .. }) || guards_passing_a_failure_on(arms) > MOST_GUARDS_PASSING_A_FAILURE_ON {
+/// ([`Lifter::expr`]), since trying the later arms needs the value without
+/// working it out a second time.
+fn move_failing_guards_into_their_arms(scrutinee: &IrExpr, arms: &mut Vec<corvid_ir::IrMatchArm>, ty: &corvid_types::Type) {
+    use corvid_ir::{IrLiteral, IrMatchArm, IrPattern};
+    if !matches!(scrutinee.kind, IrExprKind::Local { .. }) || guards_passing_a_failure_on(arms) == 0 {
         return;
     }
-    for at in (0..arms.len()).rev() {
-        if !arms[at].guard.as_ref().is_some_and(passes_failure_to_its_agent) {
+    let on = |arms: Vec<IrMatchArm>, ty: corvid_types::Type, span| IrExpr {
+        kind: IrExprKind::Match { scrutinee: Box::new(scrutinee.clone()), arms },
+        ty,
+        span,
+    };
+    // The arms without such a guard, met since the last one moved: one
+    // `match`, falling through to `rest` when none of them matches.
+    let group = |plain: &mut Vec<IrMatchArm>, rest: Option<IrExpr>| -> Option<IrExpr> {
+        if plain.is_empty() {
+            return rest;
+        }
+        let mut arms: Vec<IrMatchArm> = plain.drain(..).rev().collect();
+        let span = arms[0].span;
+        if let Some(rest) = rest {
+            arms.push(IrMatchArm { pattern: IrPattern::Wildcard, guard: None, span: rest.span, body: rest });
+        }
+        Some(on(arms, ty.clone(), span))
+    };
+    let mut rest: Option<IrExpr> = None;
+    let mut plain = Vec::new();
+    for arm in std::mem::take(arms).into_iter().rev() {
+        if !arm.guard.as_ref().is_some_and(passes_failure_to_its_agent) {
+            plain.push(arm);
             continue;
         }
-        let rest: Vec<corvid_ir::IrMatchArm> = arms[at + 1..].to_vec();
-        let arm = &mut arms[at];
-        let guard = arm.guard.take().expect("checked above");
-        let span = arm.body.span;
-        let ty = arm.body.ty.clone();
-        let body = std::mem::replace(&mut arm.body, nothing(span));
-        let otherwise = IrExpr { kind: IrExprKind::Match { scrutinee: Box::new(scrutinee.clone()), arms: rest }, ty: ty.clone(), span };
-        arm.body = IrExpr {
-            kind: IrExprKind::Match {
-                scrutinee: Box::new(guard),
-                arms: vec![
-                    corvid_ir::IrMatchArm { pattern: corvid_ir::IrPattern::Literal(corvid_ir::IrLiteral::Bool(true)), guard: None, body, span },
-                    corvid_ir::IrMatchArm { pattern: corvid_ir::IrPattern::Wildcard, guard: None, body: otherwise, span },
-                ],
-            },
-            ty,
+        rest = group(&mut plain, rest);
+        let IrMatchArm { pattern, guard, body, span } = arm;
+        let guard = guard.expect("checked above");
+        let refused = IrExpr { kind: IrExprKind::Literal(IrLiteral::Bool(false)), ty: corvid_types::Type::Bool, span };
+        let chosen = on(
+            vec![
+                IrMatchArm { pattern: pattern.clone(), guard: None, body: guard, span },
+                IrMatchArm { pattern: IrPattern::Wildcard, guard: None, body: refused, span },
+            ],
+            corvid_types::Type::Bool,
             span,
-        };
+        );
+        // Chosen, the pattern matches: the arm needs no way out.
+        let run = on(vec![IrMatchArm { pattern, guard: None, body, span }], ty.clone(), span);
+        let mut decided = vec![IrMatchArm { pattern: IrPattern::Literal(IrLiteral::Bool(true)), guard: None, body: run, span }];
+        if let Some(rest) = rest {
+            decided.push(IrMatchArm { pattern: IrPattern::Wildcard, guard: None, span: rest.span, body: rest });
+        }
+        rest = Some(IrExpr { kind: IrExprKind::Match { scrutinee: Box::new(chosen), arms: decided }, ty: ty.clone(), span });
     }
+    let whole = group(&mut plain, rest).expect("a `match` has an arm");
+    *arms = vec![IrMatchArm { pattern: IrPattern::Wildcard, guard: None, span: whole.span, body: whole }];
 }
-
-/// How many guards of one `match` native code passes a failure on from
-/// with `?`. Moving each into its arm copies the arms after it, so the
-/// copies double with each one: four make fifteen. Past this, the `match`
-/// is refused by name until the later arms are shared, not copied.
-pub(crate) const MOST_GUARDS_PASSING_A_FAILURE_ON: usize = 4;
 
 /// How many of `arms` have a guard that passes a failure on with `?`.
 pub(crate) fn guards_passing_a_failure_on(arms: &[corvid_ir::IrMatchArm]) -> usize {
