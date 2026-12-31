@@ -1,5 +1,4 @@
-//! The calls a compiled job runner's `main` makes (native durable jobs
-//! ND-2). The runner is bound to its job (`CORVID_JOB_QUEUE`,
+//! The calls a compiled job runner's `main` makes. The runner is bound to its job (`CORVID_JOB_QUEUE`,
 //! `CORVID_JOB_ID`), so it reads the job's task and arguments from the
 //! queue row itself. It picks the agent, decodes each argument by the
 //! agent's parameter type through the public JSON mapping, runs it, and
@@ -7,6 +6,8 @@
 //! fingerprint come from [`crate::job_arguments`], the interpreter
 //! executor's own, so a job is refused and fingerprinted alike on both
 //! tiers.
+
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -114,6 +115,7 @@ fn runner_name() -> String {
 /// `table` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_job_select(table: CorvidString) -> i64 {
+    // SAFETY: the caller promises `table` is a live Corvid string.
     let table: RunnerTable = match serde_json::from_str(unsafe { table.as_str() }) {
         Ok(table) => table,
         Err(error) => stop(format!("internal compiler error: the job runner's agent table does not read: {error}")),
@@ -188,6 +190,7 @@ pub unsafe extern "C" fn corvid_job_argument(index: i64, plan: *const u8, plan_l
     let (Some(argument), Some(param)) = (selected.arguments.get(index), selected.params.get(index)) else {
         stop(format!("internal compiler error: the job runner read argument {index} of `{}`", selected.agent))
     };
+    // SAFETY: the caller promises the plan describes the parameter's type.
     match unsafe { super::typed_json::native_value_from_json_checked(argument, plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
         Err(problem) => finish(job_arguments::argument_refused(&selected.agent, param, &problem)),
@@ -242,6 +245,8 @@ pub unsafe extern "C" fn corvid_job_succeeded(value: i64, plan: *const u8, plan_
     let output = if plan.is_null() {
         Value::Null
     } else {
+        // SAFETY: `plan` is non-null here, and the caller promises `value`
+        // is a live value of the plan's root type.
         match unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) } {
             Ok(output) => output,
             Err(reason) => stop(format!("the job's result has no public JSON form: {reason}")),
@@ -255,7 +260,7 @@ pub unsafe extern "C" fn corvid_job_succeeded(value: i64, plan: *const u8, plan_
 /// Refuse the selected agent's argument at `index`, whose type, named
 /// `type_name`, has no JSON form (a `Caller`): no job can supply one. The
 /// failure is the interpreter executor's, in the public JSON decoder's
-/// words (worker tools WT-3). Never returns.
+/// words. Never returns.
 ///
 /// # Safety
 /// `type_name` must be a live Corvid string.
@@ -266,6 +271,7 @@ pub unsafe extern "C" fn corvid_job_argument_without_form(index: i64, type_name:
     let (Some(argument), Some(param)) = (selected.arguments.get(index), selected.params.get(index)) else {
         stop(format!("internal compiler error: the job runner refused argument {index} of `{}`", selected.agent))
     };
+    // SAFETY: the caller promises `type_name` is a live Corvid string.
     let problem = corvid_public_json::no_json_form("", unsafe { type_name.as_str() }, argument).message();
     finish(job_arguments::argument_refused(&selected.agent, param, &problem))
 }

@@ -11,6 +11,8 @@
 //! Bridge functions that observe a null pointer panic loudly rather
 //! than silently initialising on first access.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -372,7 +374,7 @@ fn start_runtime_once() -> Result<(), String> {
 /// models' prices, its `traces:` block) through its exported
 /// `corvid_library_declare`, before the runtime is built from them. A call
 /// through `corvid_call_agent` starts the runtime before any exported
-/// wrapper runs, so without this the runtime ignored them (LF-2b).
+/// wrapper runs, so without this the runtime ignored them.
 ///
 /// Every library the compiler builds exports it, and a built program has
 /// started its runtime before anything reaches here, so a library without
