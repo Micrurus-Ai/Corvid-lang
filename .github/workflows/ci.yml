@@ -648,6 +648,14 @@ jobs:
       - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
         run: cargo test -p corvid-driver --lib in_a_program_of_several_files
 
+      # A built program waits for calls at once, not one after another.
+      # These three tests measure that waiting, and once failed only on
+      # Windows, where a program takes longer to start and the tests counted
+      # its start as waiting. They now measure from the first call, and run
+      # here so the waiting is held on Windows as on the other systems.
+      - name: cargo test -p corvid-codegen-cl --test parity (waiting at once)
+        run: cargo test -p corvid-codegen-cl --test parity -- fan_out::compiled_runs_wait_at_once_up_to_the_limit outages::a_call_past_the_timeout_takes_the_fallback_and_one_in_time_answers parallel::compiled_arms_wait_at_once
+
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine
       # library has no backend for it) once failed two nightlies before
@@ -1473,6 +1481,17 @@ jobs:
       # the packed file into a new project. It publishes nothing.
       - name: The TypeScript client installs from its package
         run: python scripts/verify_client_package.py --cli target/debug/corvid
+
+      # The client's own tests of live subscriptions, which drive its
+      # WebSocket boundary without a server, and the client generated for
+      # a table with a composite key, checked against them
+      # (docs/proposals/real-time.md).
+      - name: The TypeScript client's live subscriptions
+        run: |
+          tsc -p sdk/typescript/client --noEmit false --rootDir sdk/typescript/client/src --outDir sdk/typescript/client/target
+          node --test --test-isolation=none sdk/typescript/client/test/live.mjs
+          target/debug/corvid contract ts-client sdk/typescript/client/test/boards.cor --out sdk/typescript/client/target/boards
+          tsc -p sdk/typescript/client/test/tsconfig.live.json
 
       # Calls a running `corvid serve` with the client it generates.
       - name: The generated TypeScript client against a running server

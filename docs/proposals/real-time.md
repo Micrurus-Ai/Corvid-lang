@@ -223,7 +223,7 @@ Run the independent SDK checks from the repository root with TypeScript and
 Node installed:
 
 ```sh
-tsc -p sdk/typescript/client --noEmit false --outDir sdk/typescript/client/target
+tsc -p sdk/typescript/client --noEmit false --rootDir sdk/typescript/client/src --outDir sdk/typescript/client/target
 node --test --test-isolation=none sdk/typescript/client/test/live.mjs
 corvid contract ts-client sdk/typescript/client/test/boards.cor --out sdk/typescript/client/target/boards
 tsc -p sdk/typescript/client/test/tsconfig.live.json
