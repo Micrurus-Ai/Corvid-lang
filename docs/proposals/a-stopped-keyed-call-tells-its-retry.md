@@ -73,7 +73,10 @@ So the kept answer comes first. Letting a keyed run go on can follow as its own 
 
 ## Slices
 
-1. The store: the stopped answer, its words, the silent-key rule, the shorter wait. Unit tests with given times.
+1. The store: the stopped answer, its words, the silent-key rule, the shorter wait. Unit tests with given times, including these orders:
+   - **A call that finishes after its key was judged silent** (a laptop that slept, a store busy for three sayings): its real answer replaces the kept "stopped part way", so a later retry learns the truth. Only a kept stopped answer is replaced this way, never a real one.
+   - **Two retries that arrive at once at a silent key:** both get the kept answer and neither runs. The judgement is made inside the arrival's one transaction, so exactly one writes the answer and both read it.
+   - **Who may look at `run`:** a key is taken only by an action that needs a sign-in (a key to one that needs none is refused `400`), so the caller is always a signed-in person whose activity shows that run. The answer names the run only to that person, as any kept answer is given only to the person who sent the key.
 2. Both servers write it when a caller leaves a keyed call, with one test on both that drops a caller part way and retries.
 3. A test on both servers that kills the server mid-call, starts it again, and retries.
 4. The error reference, the action-runs reference, the release note, and the generated clients' words.
