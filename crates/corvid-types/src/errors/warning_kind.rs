@@ -69,6 +69,11 @@ pub enum TypeWarningKind {
     /// `docs/stability.md` gives, then an error: a time limit is a
     /// consequential policy, so it is declared, never assumed.
     ServerSetsNoTimeLimit { server: String },
+    /// A body that says it returns a value returns one on some paths and can
+    /// reach its end on another, where a call of it is handed nothing. A
+    /// warning for the period `docs/stability.md` gives, then an error: a
+    /// program whose other path is never taken is correct, and compiled.
+    BodyMayNotAnswer { answer: String },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -127,6 +132,7 @@ impl TypeWarningKind {
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
             Self::ServerSetsNoTimeLimit { .. } => "W0704",
+            Self::BodyMayNotAnswer { .. } => "W0217",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
             Self::ReviewerRuleMissing { .. } => "W0102",
@@ -142,7 +148,7 @@ impl TypeWarningKind {
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704", "W0217"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -229,6 +235,9 @@ impl TypeWarningKind {
             Self::ServerSetsNoTimeLimit { server } => format!(
                 "server `{server}` sets no time limit for a request"
             ),
+            Self::BodyMayNotAnswer { answer } => format!(
+                "a path through this body ends here without returning the `{answer}` it says it returns, and a call that takes it stops the program"
+            ),
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
@@ -310,6 +319,9 @@ impl TypeWarningKind {
             Self::ServerSetsNoTimeLimit { .. } => Some(
                 "write `timeout: 30s` in the server, or `timeout: none` for no limit; a route or an action may write its own `timeout:` as its first line. `corvid upgrade` writes `timeout: 30s` for you. This compiles for now and stops compiling in a release on or after 2027-06-30".into(),
             ),
+            Self::BodyMayNotAnswer { answer } => Some(format!(
+                "end the body with `return` and a `{answer}`, so every path answers. This compiles for now and stops compiling in a release on or after 2027-06-30"
+            )),
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),
