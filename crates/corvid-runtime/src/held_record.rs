@@ -154,7 +154,7 @@ impl HeldRecord {
         Ok(())
     }
 
-    fn recorded_result(&self, label: &str) -> Result<Option<Value>, RuntimeError> {
+    pub(crate) fn recorded_result(&self, label: &str) -> Result<Option<Value>, RuntimeError> {
         let mut recorded = self.recorded.lock().unwrap();
         if recorded.is_none() {
             let read = self.store.recorded(&self.key).map_err(|error| RuntimeError::Other(format!("the approval's record could not be read: {error}")))?;
