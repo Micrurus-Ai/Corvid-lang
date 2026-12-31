@@ -2576,6 +2576,11 @@ impl TypeErrorKind {
                 None if receiver.starts_with("Result<") => format!(
                     "a `Result` may hold an error: take the value out first, with `?`, `value.unwrap_or(default).{method}()` or a `match`"
                 ),
+                // A number written with a point is a `Float` until its type
+                // says otherwise, and money is never one.
+                None if receiver == "Float" && crate::builtin_methods::builtin_method(&crate::types::Type::Decimal, method).is_some() => format!(
+                    "`{method}` is a method of `Decimal`, the type for money, and a number such as `12.5` is a `Float` unless its type is written: `amount: Decimal = 12.5`"
+                ),
                 None => "a record type gets methods with `extend`; the reference lists each type's builtin methods".into(),
             }),
             Self::DurationLiteralInvalid { .. } => Some(

@@ -38,6 +38,9 @@ pub enum ParseErrorKind {
     /// `pattern -> return x`: a match arm gives a value, and `return`
     /// belongs before the `match`.
     ReturnInMatchArm,
+    /// `pattern -> pass`: `pass` is a statement, and an arm that does
+    /// nothing gives `nothing`.
+    PassInMatchArm,
     /// A match arm whose body is an indented block of statements.
     BlockInMatchArm,
     /// A line that is not an assertion after the first assertion of a
@@ -87,6 +90,7 @@ impl ParseErrorKind {
                 let offered = name_in_place_of(word);
                 Some(format!("use another name, such as `{offered}`: write `{offered}` here and wherever this name is used"))
             }
+            Self::PassInMatchArm => Some("for an arm that does nothing, write `nothing` in its place: `Err(_) -> nothing`".into()),
             Self::RefusalWithoutPage { code } => Some(format!("write the page after the number: `return status {code} \"<h1>Choose at most four seats</h1>\"`")),
             _ => None,
         }
@@ -104,7 +108,7 @@ impl ParseErrorKind {
             Self::UnclosedBracket { .. } => "E0057",
             Self::EmptyBlock { .. } => "E0054",
             Self::ExpectedBlock { .. } => "E0053",
-            Self::ReturnInMatchArm => "E0058",
+            Self::ReturnInMatchArm | Self::PassInMatchArm => "E0058",
             Self::BlockInMatchArm => "E0059",
             Self::SetupAfterAssertion { .. } => "E0060",
             Self::UnexpectedIndent => "E0061",
@@ -145,6 +149,7 @@ impl fmt::Display for ParseErrorKind {
                 f,
                 "a match arm gives a value, so it cannot start with `return`; to return what the match gives, write `return match ...:` and give each arm its value"
             ),
+            Self::PassInMatchArm => write!(f, "a match arm gives a value, so it cannot be `pass`"),
             Self::BlockInMatchArm => write!(
                 f,
                 "a match arm is one expression after `->`, and this one is a block of statements, which is not supported yet; put the statements in a `calc` or an `agent` and call it from the arm"
