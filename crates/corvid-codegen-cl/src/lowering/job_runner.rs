@@ -64,12 +64,13 @@ pub(crate) fn runner_table(
         // the argument by type once the ones before it have decoded; the
         // runner refuses it there too, with the same words.
         if let Some(index) = agent.params.iter().position(|param| corvid_types::action_input::is_caller(&param.ty)) {
-            let before = &agent.params[..index];
             if judged_agent.params[..index].iter().all(|param| super::native_edge_input_type(&param.ty, &judged.types)) {
                 let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
                 agents.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "params": params }));
                 runnable.push(RunnerEntry::RefuseArgument {
-                    before: before.iter().map(|param| (param.ty.clone(), param.span)).collect(),
+                    // Decoded as native code holds them (a search result is
+                    // a record of its own), the types judged just above.
+                    before: judged_agent.params[..index].iter().map(|param| (param.ty.clone(), param.span)).collect(),
                     index,
                     type_name: corvid_ir::type_name_among(&ir.types, &agent.params[index].ty),
                 });

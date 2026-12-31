@@ -160,7 +160,8 @@ fn a_runner_outside_a_job_refuses_to_start() {
 /// Worker tools WT-3: a program with an action taking a `Caller` still gets
 /// a runner. The agents that take a `Caller` are left out of it; a job
 /// naming an action's body is refused as on the interpreter, and one naming
-/// another left-out agent is refused by name.
+/// another left-out agent is refused by name. An agent that takes a search
+/// result before its `Caller` once stopped the whole runner from building.
 const WITH_CALLER: &str = r#"
 identity users:
     provider google
@@ -175,6 +176,15 @@ agent count(n: Int) -> Int:
 
 agent who(by: Caller) -> String:
     return by.id
+
+type Note:
+    text: String
+
+agent scored(found: Ranked<Note>, by: Caller) -> String:
+    return found.item.text + by.id
+
+agent ranked(found: Ranked<Note>) -> String:
+    return found.item.text
 
 action claim(card: Int, by: Caller) -> Int requires permission("cards.edit"):
     return card
@@ -203,6 +213,10 @@ async fn a_program_with_a_caller_action_builds_a_runner_for_its_other_agents() {
         (claim.as_str(), json!([1, forged.clone()]), "ActionNotRunAsAgent"),
         ("who", json!([forged.clone()]), "PayloadType"),
         ("who", json!(["anyone"]), "PayloadType"),
+        // A search result decodes before the `Caller` is refused: the
+        // runner decodes it as native code holds it, a record of its own.
+        ("scored", json!([{"item": {"text": "a"}, "score": 0.5}, forged.clone()]), "PayloadType"),
+        ("ranked", json!([{"item": {"text": "a"}, "score": 0.5}]), "PayloadType"),
     ];
     for (task, payload, kind) in cases {
         let job = queue.enqueue(task, payload, 0, 0.0, None, None).expect("enqueue");
