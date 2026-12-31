@@ -180,6 +180,11 @@ impl Checker<'_> {
         self.flow_end_path();
     }
 
+    /// Whether some path reaches the line being checked.
+    pub(super) fn flow_reaches_here(&self) -> bool {
+        !self.value_flow.now.ended
+    }
+
     pub(super) fn flow_snapshot(&self) -> FlowState {
         self.value_flow.now.clone()
     }
