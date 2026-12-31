@@ -423,6 +423,27 @@ agent main() -> String:
     assert_eq!(out, "PT1.5S PT2S 2026-07-11T08:30:02Z");
 }
 
+/// Times held in a map are changed in place as in a list, by the same
+/// operators, on both engines. The checker refused every one of these.
+#[test]
+fn compound_assignment_on_a_maps_times_matches_the_interpreter() {
+    let out = assert_parity_text(
+        r#"
+agent main() -> String:
+    start = Instant.from_epoch_milliseconds(1783758600000)
+    step: Duration = Instant.from_epoch_milliseconds(1783758600500) - start
+    spent = {"ana": step, "bo": step}
+    spent["ana"] += step
+    spent["ana"] *= 3
+    spent["bo"] -= step / 2
+    seen = {"ana": start}
+    seen["ana"] += spent["ana"].unwrap_or(step)
+    return spent["ana"].unwrap_or(step).to_string() + " " + spent["bo"].unwrap_or(step).to_string() + " " + seen["ana"].unwrap_or(start).to_string()
+"#,
+    );
+    assert_eq!(out, "PT3S PT0.25S 2026-07-11T08:30:03Z");
+}
+
 /// B06: the duration literal is exact on both tiers, combines with the
 /// duration arithmetic, and a computed duration multiplies one.
 #[test]
