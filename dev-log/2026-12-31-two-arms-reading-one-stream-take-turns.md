@@ -27,7 +27,9 @@ Desktop asked for the fix in the native runtime rather than a checker refusal: t
 - Four unit tests hold the turn decision: free is taken at once, held is waited for only on an arm, released is free again, and the refusal's words.
 - The checks run before the push are listed in the pull request.
 
+- **Windows on Arm and WebAssembly have no arm scheduler**, so the first push did not build there (CI's Windows record/replay job). Whether code runs on an arm is now asked through `waiting.rs`, the bridge's one portable way to wait, which answers false where there are no arms, as its `before_tool_call` already does.
+
 ## Not tested
 
 - The off-arm refusal is held only by its unit test. No program reaches it today (see above).
-- Windows and Linux run these tests in CI, not here.
+- Windows and Linux run these tests in CI, not here. A local check for Windows on Arm could not run: a dependency's C build needs that platform's compiler.
