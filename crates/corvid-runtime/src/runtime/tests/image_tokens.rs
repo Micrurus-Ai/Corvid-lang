@@ -152,3 +152,41 @@ async fn an_unreported_count_charges_the_picture_at_its_ceiling() {
     runtime.call_llm(request_with_picture("Say what is in [image].")).await.unwrap();
     assert_eq!(runtime.llm_usage_records()[0].prompt_tokens, 23 + 1_445);
 }
+
+/// A model of a known provider whose family is not in the table is charged
+/// an image at the provider's largest ceiling, as it was estimated before
+/// the call. It was charged the text alone, and the picture as nothing.
+#[test]
+fn an_unreported_count_on_an_unlisted_family_charges_the_largest_ceiling() {
+    let runtime = Runtime::builder().build();
+    runtime.register_model_declaration(&openai_model("newest", "gpt-99-unlisted", "0.15", "0.60"));
+    assert_eq!(runtime.image_token_ceiling("newest"), None, "its family publishes no ceiling here");
+    let request = request_with_picture("Say what is in [image].");
+    let largest = corvid_ast::largest_image_token_ceiling("openai").unwrap();
+    assert_eq!(runtime.unreported_prompt_bound(&request.as_ref(), "newest"), 23 + largest);
+    assert_eq!(runtime.unreported_prompt_bound(&request.as_ref(), "llava"), 23, "a provider that publishes none has nothing to count by");
+}
+
+/// What a function-calling prompt and a structured reply add to a request
+/// is text the provider counts, so it does not look like an image counted
+/// past its ceiling.
+#[test]
+fn the_functions_and_the_schema_a_request_sends_are_counted_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let trace_path = dir.path().join("functions.jsonl");
+    let runtime = Runtime::builder().tracer(Tracer::open_path(&trace_path, "functions-run")).build();
+    let turn = crate::llm::ToolTurn { definitions: vec![json!("d".repeat(2_000))], history: vec![json!("h".repeat(2_000))], final_answer_only: false };
+    let schema = json!("s".repeat(2_000));
+    let request = request_with_picture("Say what is in [image].");
+    let sent = crate::llm::LlmRequestRef { tool_turn: Some(&turn), output_schema: Some(&schema), ..request.as_ref() };
+    runtime.check_image_ceiling(&sent, "gpt-4o", usage(6_500));
+    runtime.check_image_ceiling(&request.as_ref(), "gpt-4o", usage(1_400));
+    let passed = || {
+        let text = std::fs::read_to_string(&trace_path).unwrap_or_default();
+        text.matches(IMAGE_CEILING_PASSED_EVENT).count()
+    };
+    assert_eq!(passed(), 0, "both are within what they sent");
+    runtime.check_image_ceiling(&sent, "gpt-4o", usage(9_000));
+    drop(runtime);
+    assert_eq!(passed(), 1, "a count past all of it is still recorded");
+}

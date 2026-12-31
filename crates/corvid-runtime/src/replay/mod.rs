@@ -651,7 +651,31 @@ impl ReplaySource {
         self.replay_tool(tool, args, true)
     }
 
+    /// Refuses a trace that recorded the call `name`, or a question to
+    /// approve it, under the usual name two imports then shared. This
+    /// program names them apart, so a trace of it never holds that name;
+    /// one that does was recorded before they were told apart, when one
+    /// import's function ran for both.
+    fn refuse_a_name_two_imports_shared(&self, name: &str) -> Result<(), RuntimeError> {
+        let Some(usual) = crate::python_calls::usual_name(name) else { return Ok(()) };
+        let shared = self.events.iter().any(|event| match event {
+            TraceEvent::ToolCall { tool, .. } => tool == usual,
+            TraceEvent::ApprovalRequest { label, .. } => label == usual,
+            _ => false,
+        });
+        if !shared {
+            return Ok(());
+        }
+        Err(RuntimeError::ReplayTraceLoad {
+            path: self.path.clone(),
+            message: format!(
+                "it was recorded when two imports of this program were both called `{usual}`, and it does not say which of them ran. Record it again; this program calls them by names of their own, such as `{name}`"
+            ),
+        })
+    }
+
     fn replay_tool(&self, tool: &str, args: &[serde_json::Value], streamed: bool) -> Result<serde_json::Value, RuntimeError> {
+        self.refuse_a_name_two_imports_shared(tool)?;
         let args = self.redaction.recorded_args(args);
         let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
@@ -1123,6 +1147,7 @@ impl ReplaySource {
         label: &str,
         args: &[serde_json::Value],
     ) -> Result<ReplayApprovalOutcome, RuntimeError> {
+        self.refuse_a_name_two_imports_shared(label)?;
         let args = self.redaction.recorded_args(args);
         let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();

@@ -9,6 +9,19 @@ use corvid_types::Type;
 use super::PromptCallResult;
 
 impl<'ir> Interpreter<'ir> {
+    /// Ask one stage, as a call to that prompt is asked: its inputs held
+    /// to their rules before the model is called, and its cost charged. An
+    /// earlier stage's answer is an input here, and the bound `@budget`
+    /// counts for a stage rests on those rules.
+    async fn ask_stage(&mut self, stage: &'ir IrPrompt, args: &[Value], span: Span) -> Result<PromptCallResult, InterpError> {
+        Self::check_refined_arguments(&stage.name, &stage.params, args, span)?;
+        let answered = self.dispatch_prompt(stage, &stage.name, args, span).await?;
+        if !answered.cost_charged && !matches!(&stage.return_ty, Type::Stream(_)) {
+            self.charge_cost(answered.cost, span)?;
+        }
+        Ok(answered)
+    }
+
     pub(super) async fn dispatch_adversarial_prompt(
         &mut self,
         prompt: &'ir IrPrompt,
@@ -58,31 +71,12 @@ impl<'ir> Interpreter<'ir> {
 
         let pipeline_start = std::time::Instant::now();
         let proposer = self.prompt_by_id(spec.proposer_def_id, &spec.proposer_name, span)?;
-        let proposed = self
-            .dispatch_prompt(proposer, &spec.proposer_name, arg_values, span)
-            .await?;
-        if !proposed.cost_charged && !matches!(&proposer.return_ty, Type::Stream(_)) {
-            self.charge_cost(proposed.cost, span)?;
-        }
-
-        let challenge_args = vec![proposed.value.clone()];
+        let proposed = self.ask_stage(proposer, arg_values, span).await?;
         let challenger = self.prompt_by_id(spec.challenger_def_id, &spec.challenger_name, span)?;
-        let challenge = self
-            .dispatch_prompt(challenger, &spec.challenger_name, &challenge_args, span)
-            .await?;
-        if !challenge.cost_charged && !matches!(&challenger.return_ty, Type::Stream(_)) {
-            self.charge_cost(challenge.cost, span)?;
-        }
-
+        let challenge = self.ask_stage(challenger, &[proposed.value.clone()], span).await?;
         let adjudicator =
             self.prompt_by_id(spec.adjudicator_def_id, &spec.adjudicator_name, span)?;
-        let verdict_args = vec![proposed.value.clone(), challenge.value.clone()];
-        let verdict = self
-            .dispatch_prompt(adjudicator, &spec.adjudicator_name, &verdict_args, span)
-            .await?;
-        if !verdict.cost_charged && !matches!(&adjudicator.return_ty, Type::Stream(_)) {
-            self.charge_cost(verdict.cost, span)?;
-        }
+        let verdict = self.ask_stage(adjudicator, &[proposed.value.clone(), challenge.value.clone()], span).await?;
 
         let proposed_json = self.answer_model_json(&proposed.value, &proposer.return_ty, span)?;
         let challenge_json = self.answer_model_json(&challenge.value, &challenger.return_ty, span)?;

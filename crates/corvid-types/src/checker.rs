@@ -547,6 +547,7 @@ fn typecheck_knowing_quiet_agents(
     c.check_action_paths(file);
     c.check_actor_sources(file);
     c.check_action_reserved_names(file);
+    c.check_action_files(file);
     c.check_response_boundaries(file);
     c.check_ranked_boundaries(file);
     c.check_embedding_columns(file);
@@ -1668,7 +1669,7 @@ impl<'a> Checker<'a> {
     /// Provenance Propagation D5 (slice 7): record `span` if `from`
     /// is a `Grounded<...>` type being silently coerced into a
     /// non-grounded `to` slot. Call at every slot-check site that
-    /// invokes `is_assignable_to` (return / let / yield / call-arg /
+    /// invokes `is_assignable_to` (return, with a status or without / let / yield / call-arg /
     /// struct-field-init), plus control-flow conditions that strip
     /// grounded via `.ungrounded()`. The recorded spans drive IR
     /// lowering to emit visible `UnwrapGrounded` nodes; missing a
@@ -1677,7 +1678,7 @@ impl<'a> Checker<'a> {
     ///
     /// The same sites are where a confidence is dropped or a plain value
     /// becomes an uncertain one, so the one enumeration records both.
-    fn record_if_grounded_coercion(&mut self, from: &Type, to: &Type, span: Span) {
+    pub(super) fn record_if_grounded_coercion(&mut self, from: &Type, to: &Type, span: Span) {
         if matches!(from, Type::Grounded(_)) && !matches!(to, Type::Grounded(_)) {
             self.grounded_coercion_sites.insert(span);
         }

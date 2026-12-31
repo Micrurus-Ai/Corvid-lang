@@ -5,14 +5,17 @@
 /// It starts before any thread does, so every route runner inherits where
 /// it listens. It runs one call at a time, as `corvid serve` does, and a
 /// module keeps what it holds between requests while it lives. When it
-/// stops, the server says so and starts it once more, where the first one
-/// listened; that one starts with fresh module state. A call that was in
+/// stops, the server says so and starts another, where the first one
+/// listened; that one starts with fresh module state. It does so for as
+/// long as the server runs, waiting longer before each new start while they
+/// stop soon after it, up to a minute. A call that was in
 /// the stopped host is never sent again: it answers that Python is not
 /// there, since it may already have done what it does.
 mod python_host {
     use std::io::BufRead;
     use std::process::{Child, ChildStdin, Stdio};
     use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
     const HOST_ENV: &str = __HOST_ENV__;
     const ADDRESS_ENV: &str = __ADDRESS_ENV__;
@@ -85,16 +88,36 @@ mod python_host {
         Ok((child, address, token))
     }
 
-    /// Wait for the host to stop, say so, and start it once more.
-    fn watch(mut child: Child, port: String, token: String) {
-        let ended = child.wait().map(|status| status.to_string()).unwrap_or_else(|error| error.to_string());
-        say!("corvid: the Python host stopped ({ended}); starting it again, with fresh module state");
-        match spawn(Some((&port, &token))) {
-            Ok((mut again, _, _)) => {
-                let ended = again.wait().map(|status| status.to_string()).unwrap_or_else(|error| error.to_string());
-                say!("corvid: the Python host stopped again ({ended}); Python calls now answer that Python is not available");
+    /// Each time the host stops, say so and start another, for as long as
+    /// the server runs. The first start again is at once; while hosts keep
+    /// stopping within a minute of their start, each next one waits longer.
+    fn watch(child: Child, port: String, token: String) {
+        const LONGEST_WAIT: Duration = Duration::from_secs(60);
+        let mut running = Some(child);
+        let mut wait = Duration::ZERO;
+        loop {
+            let started = Instant::now();
+            let stopped = match running.take() {
+                Some(mut child) => {
+                    let ended = child.wait().map(|status| status.to_string()).unwrap_or_else(|error| error.to_string());
+                    if started.elapsed() >= LONGEST_WAIT {
+                        wait = Duration::ZERO;
+                    }
+                    format!("the Python host stopped ({ended})")
+                }
+                None => "the Python host is not running".to_string(),
+            };
+            if wait.is_zero() {
+                say!("corvid: {stopped}; starting it again, with fresh module state");
+            } else {
+                say!("corvid: {stopped}; starting it again in {} seconds, with fresh module state. Until then a call to Python answers that Python is not available", wait.as_secs());
             }
-            Err(error) => say!("corvid: the Python host could not start again ({error}); Python calls now answer that Python is not available"),
+            std::thread::sleep(wait);
+            wait = (wait * 2).clamp(Duration::from_secs(1), LONGEST_WAIT);
+            match spawn(Some((&port, &token))) {
+                Ok((child, _, _)) => running = Some(child),
+                Err(error) => say!("corvid: the Python host could not start again ({error})"),
+            }
         }
     }
 }

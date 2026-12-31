@@ -394,3 +394,63 @@ fn an_operation_credential_is_refused_on_an_async_operation() {
     let text = errors.iter().map(|e| e.kind.message()).collect::<Vec<_>>().join("\n");
     assert!(text.contains("a person's token is never stored"), "{text}");
 }
+
+const LOGIN: &str = "type Login:
+    name: String
+    password: Secret
+
+";
+
+/// The places `source` is refused for a secret, by the message of each.
+fn secret_refusals(source: &str) -> Vec<String> {
+    let errors = check(source).errors;
+    errors.iter().filter(|e| matches!(e.kind, TypeErrorKind::SecretAtBoundary { .. })).map(|e| e.kind.message()).collect()
+}
+
+/// Whatever a record that holds a `Secret` is wrapped in, it is refused
+/// where the record itself is. `Conflict<Login>` was let through: a request
+/// with the wrong shape was then answered with the secret in it.
+#[test]
+fn a_secret_is_refused_whatever_its_record_is_wrapped_in() {
+    let refused = |boundary: &str| vec![format!("{boundary} cannot hold a `Secret` in field `Login.password`: a secret's text never leaves the program")];
+    for wrapped in [
+        "Login",
+        "Conflict<Login>",
+        "Option<Conflict<Login>>",
+        "Result<String, Conflict<Login>>",
+        "List<Login>",
+        "Map<String, Login>",
+        "Page<Login>",
+        "Grounded<Login>",
+    ] {
+        let main = format!("{LOGIN}agent main(given: {wrapped}) -> String:\n    return \"kept\"\n");
+        assert_eq!(secret_refusals(&main), refused("the `main` agent's signature"), "{wrapped}");
+        let action = format!("{LOGIN}action keep(given: {wrapped}) -> String requires anyone:\n    return \"kept\"\n");
+        assert_eq!(secret_refusals(&action), refused("an action's inputs and result"), "{wrapped}");
+        let prompt = format!("{LOGIN}prompt say(given: {wrapped}) -> String:\n    \"Say it\"\n");
+        assert_eq!(secret_refusals(&prompt), refused("a prompt parameter"), "{wrapped}");
+    }
+    let route = format!("{LOGIN}server api:\n    route POST \"/a\" body Conflict<Login> -> json Bool:\n        return true\n");
+    assert_eq!(secret_refusals(&route), refused("a route's path, query or body"));
+    let answer = format!(
+        "{LOGIN}agent made() -> Result<String, Conflict<Login>>:\n    return Ok(\"x\")\n\nserver api:\n    route GET \"/a\" -> json Result<String, Conflict<Login>>:\n        return made()\n"
+    );
+    assert_eq!(secret_refusals(&answer), refused("a route's response"));
+    let connector = format!(
+        "{LOGIN}connector vault:\n    timeout: 10s\n    redirects: never\n    published: no\n    base_url: \"https://vault.example\"\n    modes: [real]\n    operation read_login() -> Response<Login>:\n        GET \"/login\"\n"
+    );
+    assert_eq!(secret_refusals(&connector), refused("a connector operation's signature"));
+
+    // Inside the program it may go anywhere, and a record with no secret
+    // may go out in a `Conflict`.
+    assert_clean(&format!("{LOGIN}agent held(given: Conflict<Login>) -> String:\n    return \"kept\"\n"));
+    assert_clean("type Book:\n    title: String\n\naction keep(given: Conflict<Book>) -> String requires anyone:\n    return \"kept\"\n");
+}
+
+/// A `Caller` says who is asking, so no request may supply one, in a
+/// `Conflict` either.
+#[test]
+fn a_caller_in_a_conflict_is_refused_as_an_input() {
+    let errors = check("action keep(who: Conflict<Caller>) -> String requires anyone:\n    return \"kept\"\n").errors;
+    assert!(errors.iter().any(|e| matches!(e.kind, TypeErrorKind::ActorFromInput { .. })), "{errors:?}");
+}

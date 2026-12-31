@@ -43,6 +43,7 @@ pub(super) fn lower_unwrap_or(
     expr: &IrExpr,
     receiver: &IrExpr,
     fallback: &IrExpr,
+    ok_or: bool,
     current_return_ty: &Type,
     env: &HashMap<LocalId, (Variable, clir::Type)>,
     func_ids_by_def: &HashMap<DefId, FuncId>,
@@ -55,10 +56,12 @@ pub(super) fn lower_unwrap_or(
     let (value, borrowed) =
         lower_container_maybe_borrowed(builder, fallback, current_return_ty, env, func_ids_by_def, module, runtime)?;
     // `ok_or` answers a `Result` that wraps the payload or the fallback;
-    // `unwrap_or` answers the payload's type.
-    let wrapped = matches!(expr.ty, Type::Result(_, _)) && matches!(receiver.ty, Type::Option(_));
+    // `unwrap_or` answers the payload's type, which may itself be a
+    // `Result` (`Option<Result<T, E>>.unwrap_or(Ok(x))`), so which one
+    // this is is the method's, never read from the types.
+    let wrapped = ok_or;
     let (payload_ty, fallback_ty) = match (&expr.ty, &receiver.ty) {
-        (Type::Result(_, err), Type::Option(inner)) => (&**inner, &**err),
+        (Type::Result(_, err), Type::Option(inner)) if ok_or => (&**inner, &**err),
         _ => (&expr.ty, &expr.ty),
     };
     let other = Operand { value, borrowed, counted: is_refcounted_type(fallback_ty) };

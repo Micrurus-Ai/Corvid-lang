@@ -23,20 +23,21 @@ use corvid_types::{Checked, ImportedCallKind, ImportedCallTarget, Type};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// The names calls to imported Python functions go by, for each one whose
+/// name is not the usual `python:<module>.<function>`. The driver gives
+/// them to declarations that would otherwise share a name and not be the
+/// same call; a call and an `approve` of it both take the name from here.
+pub type PythonCallNames = HashMap<DefId, String>;
+
 /// Entry point: produce an `IrFile` from parsed/resolved/checked sources.
 pub fn lower(file: &File, resolved: &Resolved, checked: &Checked) -> IrFile {
-    let imported_def_ids = HashMap::new();
-    let mut l = Lowerer::new(file, resolved, checked, None, None, &imported_def_ids);
-    l.lower_file(file)
+    lower_naming_python_calls(file, resolved, checked, None, None, &PythonCallNames::new())
 }
 
 /// [`lower`], given the file's text, so each declaration and lambda
 /// carries its [`crate::source_hash`]: what names it in a durable job.
 pub fn lower_from_source(file: &File, resolved: &Resolved, checked: &Checked, source: &str) -> IrFile {
-    let imported_def_ids = HashMap::new();
-    let mut l = Lowerer::new(file, resolved, checked, None, None, &imported_def_ids);
-    l.source = Some(source);
-    l.lower_file(file)
+    lower_naming_python_calls(file, resolved, checked, None, Some(source), &PythonCallNames::new())
 }
 
 /// Lower with cross-file module metadata. This is the file-backed
@@ -51,8 +52,28 @@ pub fn lower_with_modules(
     checked_modules: &HashMap<PathBuf, Checked>,
     root_source: Option<&str>,
 ) -> IrFile {
+    lower_naming_python_calls(file, resolved, checked, Some((modules, checked_modules)), root_source, &PythonCallNames::new())
+}
+
+/// [`lower_from_source`], or [`lower_with_modules`] when given modules,
+/// with the calls to imported Python functions in `names` going by the
+/// names it gives them.
+pub fn lower_naming_python_calls(
+    file: &File,
+    resolved: &Resolved,
+    checked: &Checked,
+    modules: Option<(&ModuleResolution, &HashMap<PathBuf, Checked>)>,
+    root_source: Option<&str>,
+    names: &PythonCallNames,
+) -> IrFile {
+    let Some((modules, checked_modules)) = modules else {
+        let imported_def_ids = HashMap::new();
+        let mut l = Lowerer::new(file, resolved, checked, None, None, &imported_def_ids, names);
+        l.source = root_source;
+        return l.lower_file(file);
+    };
     let imported_def_ids = build_imported_def_ids(resolved, modules);
-    let mut l = Lowerer::new(file, resolved, checked, Some(modules), None, &imported_def_ids);
+    let mut l = Lowerer::new(file, resolved, checked, Some(modules), None, &imported_def_ids, names);
     l.source = root_source;
     let mut ir = l.lower_file(file);
 
@@ -73,6 +94,7 @@ pub fn lower_with_modules(
             Some(modules),
             Some(module),
             &imported_def_ids,
+            names,
         )
         .numbering_forms_after(ir.forms.len());
         let module_ir = module_lowerer.lower_file(module.file.as_ref());
@@ -228,6 +250,7 @@ struct Lowerer<'a> {
     /// The file being lowered, for declarations expressions refer to.
     file: &'a File,
     python_members: HashMap<(DefId, String), (DefId, String)>,
+    python_call_names: &'a PythonCallNames,
     symbols: &'a SymbolTable,
     bindings: &'a HashMap<Span, Binding>,
     /// Expression types as lowering reads them: the checker's, with every
@@ -361,10 +384,12 @@ impl<'a> Lowerer<'a> {
         module_resolution: Option<&'a ModuleResolution>,
         current_module: Option<&'a ResolvedModule>,
         imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
+        python_call_names: &'a PythonCallNames,
     ) -> Self {
         Self {
             file,
             python_members: HashMap::new(),
+            python_call_names,
             symbols: &resolved.symbols,
             bindings: &resolved.bindings,
             types: types_without_uncertain(&checked.types),
@@ -560,7 +585,11 @@ impl<'a> Lowerer<'a> {
                 let Some(Binding::Decl(id)) = self.bindings.get(&function.name.span) else {
                     unreachable!("resolved Python function signature")
                 };
-                let name = format!("python:{}.{}", import.module, function.name.name);
+                let name = self
+                    .python_call_names
+                    .get(&self.remap_def_id(*id))
+                    .cloned()
+                    .unwrap_or_else(|| format!("python:{}.{}", import.module, function.name.name));
                 let declaration = ToolDecl {
                     name: Ident::new(name.clone(), function.name.span),
                     retired: None,
@@ -580,6 +609,7 @@ impl<'a> Lowerer<'a> {
                 tool.python = Some(crate::types::IrPythonCall {
                     module: import.module.clone(),
                     member: function.name.name.clone(),
+                    alias: alias.clone(),
                     declared_in: self.current_module.map(|module| module.path.clone()),
                     file: None,
                 });

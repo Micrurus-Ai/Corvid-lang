@@ -602,6 +602,10 @@ impl Type {
             Type::Uncertain(inner) => format!("Uncertain<{}>", name(inner)),
             Type::Partial(inner) => format!("Partial<{}>", name(inner)),
             Type::ResumeToken(inner) => format!("ResumeToken<{}>", name(inner)),
+            // A format (`Csv`) is a tag only the contract reads, so the
+            // checker does not know it: the type is named without one, and
+            // never as `Upload<<unknown>>`.
+            Type::Upload(inner) if matches!(**inner, Type::Unknown) => "Upload".into(),
             Type::Upload(inner) => format!("Upload<{}>", name(inner)),
             Type::Page(inner) => format!("Page<{}>", name(inner)),
             Type::Response(inner) => format!("Response<{}>", name(inner)),
@@ -826,13 +830,16 @@ impl Type {
         ty
     }
 
-    /// Whether this type, or any type inside it, satisfies `found`. The
-    /// one walk over a type's parts; it does not enter a declared
-    /// record's fields, which live in its declaration.
-    pub fn mentions(&self, found: &dyn Fn(&Type) -> bool) -> bool {
-        if found(self) {
-            return true;
-        }
+    /// The types written directly inside this one: `Login` of
+    /// `List<Login>`, both sides of a `Map`, a function's parameters and
+    /// its result. Every walk through a type takes its parts from here, so
+    /// a new wrapper is placed once, and has to be: the match has no
+    /// catch-all, because a wrapper a walk does not enter is one that can
+    /// hide a `Secret`.
+    ///
+    /// A declared record has none here. Its fields live in its declaration,
+    /// which a walk that has the declarations enters itself.
+    pub fn parts(&self) -> Vec<&Type> {
         match self {
             Type::List(inner)
             | Type::Option(inner)
@@ -847,13 +854,47 @@ impl Type {
             | Type::Response(inner)
             | Type::Conflict(inner, _)
             | Type::Ranked(inner)
-            | Type::Weak(inner, _) => inner.mentions(found),
-            Type::Map(a, b) | Type::Result(a, b) => a.mentions(found) || b.mentions(found),
-            Type::Function { params, ret, .. } => ret.mentions(found) || params.iter().any(|p| p.mentions(found)),
-            Type::RouteParams(params) => params.iter().any(|(_, param)| param.mentions(found)),
-            Type::ModelOutputs(outputs) => outputs.fields.iter().any(|(_, field)| field.mentions(found)),
-            _ => false,
+            | Type::Weak(inner, _) => vec![&**inner],
+            Type::Map(a, b) | Type::Result(a, b) => vec![&**a, &**b],
+            Type::Function { params, ret, .. } => params.iter().chain(std::iter::once(&**ret)).collect(),
+            Type::RouteParams(params) => params.iter().map(|(_, param)| param).collect(),
+            Type::ModelOutputs(outputs) => outputs.fields.iter().map(|(_, field)| field).collect(),
+            Type::Struct(_) | Type::ImportedStruct(_) => Vec::new(),
+            Type::Int
+            | Type::Float
+            | Type::Decimal
+            | Type::Duration
+            | Type::Instant
+            | Type::TimeZone
+            | Type::ZonedTime
+            | Type::Currency
+            | Type::Locale
+            | Type::Bytes
+            | Type::Secret
+            | Type::String
+            | Type::Bool
+            | Type::Nothing
+            | Type::Tensor { .. }
+            | Type::TraceId
+            | Type::DbHandle
+            | Type::JsonValue
+            | Type::JsonBuilder
+            | Type::JsonError
+            | Type::Failure
+            | Type::FailureKind
+            | Type::RegexMatch
+            | Type::Segment
+            | Type::TextChunk
+            | Type::Refused
+            | Type::Embedding(_)
+            | Type::Unknown => Vec::new(),
         }
+    }
+
+    /// Whether this type, or any type inside it, satisfies `found`. It
+    /// does not enter a declared record's fields ([`Type::parts`]).
+    pub fn mentions(&self, found: &dyn Fn(&Type) -> bool) -> bool {
+        found(self) || self.parts().into_iter().any(|part| part.mentions(found))
     }
 
     /// Offer this type, and then each type inside it, to `replace`, the

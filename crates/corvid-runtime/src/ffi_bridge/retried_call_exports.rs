@@ -43,7 +43,8 @@ fn store(kept_ms: u64) -> Result<AnsweredCalls, StoreProblem> {
     let data_dir = crate::data_dir::from_environment()
         .and_then(|dir| dir.ok_or_else(|| "CORVID_SERVE_DATA_DIR is not set".to_string()))
         .map_err(StoreProblem::Failed)?;
-    AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)
+    let switches = super::build_mark::honoured().map_err(StoreProblem::Failed)?;
+    Ok(AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)?.saying_still_running_every(switches.still_running_every()))
 }
 
 /// Admit an action call that carries an `Idempotency-Key`, after its caller
@@ -52,22 +53,49 @@ fn store(kept_ms: u64) -> Result<AnsweredCalls, StoreProblem> {
 /// keep its answer.
 pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw_key: &str, content_type: &str, body: &[u8]) {
     let Some(kept_ms) = kept_ms else { bad_request(corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.0, corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.1) };
-    let admitted = store(kept_ms)
-        .map_err(crate::answered_calls::RetryRefusal::from)
-        .and_then(|calls| calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now_ms()));
-    match admitted {
-        Ok(Admitted::First(call)) => eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default()),
-        Ok(Admitted::Answered(kept)) => replay(kept),
-        // A store that failed answers 500, and one busy for the whole wait
-        // 503 with the call not run: neither is a refusal, and neither is
-        // recorded as one.
-        Err(refusal) => {
-            if let Some(cause) = refusal.cause() {
-                say!("corvid server: POST /actions/{action} failed ({}): {cause}", crate::answered_calls::STORE_FAILED.0);
-            }
-            answer_refused_envelope(refusal.status(), refusal.body())
+    let calls = match store(kept_ms) {
+        Ok(calls) => std::sync::Arc::new(calls),
+        Err(problem) => refuse(action, problem.into()),
+    };
+    let now = now_ms();
+    // Answers past their declared time are forgotten first. The store is a
+    // file that outlives the server, so nothing else would: it would grow
+    // without end and keep an action's answer longer than the source says.
+    // A sweep that finds the store busy is left to the next call; the call
+    // itself is not held to it.
+    let _ = calls.sweep(now);
+    match calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now) {
+        Ok(Admitted::First(call)) => {
+            eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default());
+            say_still_running(calls, call);
         }
+        Ok(Admitted::Answered(kept)) => replay(kept),
+        Err(refusal) => refuse(action, refusal),
     }
+}
+
+/// Answer a keyed call that is not run. A store that failed answers 500,
+/// and one busy for the whole wait 503 with the call not run: neither is a
+/// refusal, and neither is recorded as one.
+fn refuse(action: &str, refusal: crate::answered_calls::RetryRefusal) -> ! {
+    if let Some(cause) = refusal.cause() {
+        say!("corvid server: POST /actions/{action} failed ({}): {cause}", crate::answered_calls::STORE_FAILED.0);
+    }
+    answer_refused_envelope(refusal.status(), refusal.body())
+}
+
+/// While this runner runs the first call with its key, say so to the
+/// store as often as it asks ([`AnsweredCalls::still_running_every`]),
+/// so however long the call runs, a retry is told it still runs and the
+/// action is not started again beside it. The saying ends with the runner:
+/// a runner stopped part way is heard from no more, and its key is free
+/// once the store's wait for an unfinished call has passed. A store busy
+/// at one saying is told at the next.
+fn say_still_running(calls: std::sync::Arc<AnsweredCalls>, call: KeptCall) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(calls.still_running_every());
+        let _ = calls.still_running(&call, now_ms());
+    });
 }
 
 /// Give back a kept answer, as it was first given, marked as a replay.

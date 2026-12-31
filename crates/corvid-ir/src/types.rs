@@ -519,6 +519,8 @@ pub struct IrPythonCall {
     /// The module as the source writes it, which is how traces name it.
     pub module: String,
     pub member: String,
+    /// The name the import gives the module (`as crunch`).
+    pub alias: String,
     /// The module whose import it is, as on [`IrImport::declared_in`].
     pub declared_in: Option<std::path::PathBuf>,
     /// The project's own file, for a module written as a path. The driver

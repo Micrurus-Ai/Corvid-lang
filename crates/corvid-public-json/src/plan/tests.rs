@@ -228,3 +228,14 @@ fn an_embedding_reads_back_with_its_model() {
     let read = DecodePlan::from_text(&plan.to_text().expect("writes")).expect("reads");
     assert_eq!(read.root, embedding);
 }
+
+/// Every record a type can hold is reached, whatever holds it.
+#[test]
+fn a_record_inside_a_conflict_is_reached() {
+    let decls = decls();
+    let by_id: HashMap<DefId, &IrType> = decls.iter().map(|t| (t.id, t)).collect();
+    let conflict = Type::Conflict(Box::new(ORDER), corvid_types::ConflictCases::ALL);
+    let reached = |ty: &Type| reachable_types(ty, &by_id).iter().map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!(reached(&conflict), reached(&ORDER));
+    assert_eq!(reached(&Type::Upload(Box::new(ORDER))), [], "the type in `Upload<Pdf>` names a format");
+}

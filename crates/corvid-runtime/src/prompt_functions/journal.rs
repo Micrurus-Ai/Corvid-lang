@@ -125,7 +125,7 @@ impl ConversationJournal {
             return Ok(None);
         };
         let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|e| e.to_string())?;
-        Ok(Some(LlmResponse::new(recorded["response"].clone(), usage)))
+        Ok(Some(LlmResponse { confidence: recorded["confidence"].as_f64(), ..LlmResponse::new(recorded["response"].clone(), usage) }))
     }
 
     pub(crate) fn response(&mut self) -> Result<Option<LlmResponse>, String> {
@@ -143,6 +143,7 @@ impl ConversationJournal {
         // The model that answered when the call moved to it (`fall_back_to`):
         // the turn is charged at its price again.
         let answered_by = step.payload[ANSWERED_BY].as_str().map(str::to_string);
+        let confidence = step.payload["confidence"].as_f64();
         if step.kind == JobCheckpointKind::AgentStep {
             // An answer is the conversation's last turn, unless a retry of
             // it follows.
@@ -152,7 +153,7 @@ impl ConversationJournal {
             }
             self.saved.pop_front();
         }
-        Ok(Some(LlmResponse { answered_by, ..LlmResponse::new(value, usage) }))
+        Ok(Some(LlmResponse { answered_by, confidence, ..LlmResponse::new(value, usage) }))
     }
 
     pub(crate) fn tool_result(
@@ -235,6 +236,9 @@ impl ConversationJournal {
         let mut payload = json!({"response": response.value, "usage":response.usage, "result":result});
         if let Some(model) = &response.answered_by {
             payload[ANSWERED_BY] = json!(model);
+        }
+        if let Some(confidence) = response.confidence {
+            payload["confidence"] = json!(confidence);
         }
         if self.named_by_source {
             payload["named"] = json!(NAMED_BY_SOURCE);

@@ -27,6 +27,9 @@ pub enum Replaces {
     Answer,
     /// A person's answer to an approval asked at the terminal.
     Approval,
+    /// How often a server does something on a clock, made short so a test
+    /// sees it without waiting: honoured where the stand-ins are.
+    Pace,
 }
 
 /// The value that turns a switch on.
@@ -62,6 +65,10 @@ pub const TOOL_ANSWERS: &str = "CORVID_TEST_MOCK_TOOLS";
 pub const TOOL_NUMBERS: &str = "CORVID_TEST_MOCK_INT_TOOLS";
 /// The variable that answers yes to every approval asked at the terminal.
 pub const APPROVE_ALL: &str = "CORVID_APPROVE_AUTO";
+/// The variable that makes a keyed action call that still runs say so
+/// every so many milliseconds, in place of every minute
+/// (`crate::answered_calls::STILL_RUNNING_EVERY`).
+pub const STILL_RUNNING_EVERY: &str = "CORVID_TEST_STILL_RUNNING_EVERY_MS";
 
 /// Every test switch, in the order a refusal and the start line name them.
 pub const SWITCHES: &[Switch] = &[
@@ -92,6 +99,13 @@ pub const SWITCHES: &[Switch] = &[
         line_says: "every approval asked at the terminal is answered yes",
         replaces: Replaces::Approval,
         on_when: OnWhen::One,
+    },
+    Switch {
+        name: STILL_RUNNING_EVERY,
+        refusal_says: "It makes a keyed action call that still runs say so every so many milliseconds, in place of every minute",
+        line_says: "a keyed action call that still runs says so every so many milliseconds, in place of every minute",
+        replaces: Replaces::Pace,
+        on_when: OnWhen::AnyText,
     },
 ];
 
@@ -214,6 +228,7 @@ pub struct Honoured {
     tool_answers: Option<String>,
     tool_numbers: Option<String>,
     approve_all: bool,
+    still_running_every: Option<String>,
 }
 
 impl Honoured {
@@ -243,9 +258,24 @@ impl Honoured {
         self.approve_all
     }
 
+    /// How often a keyed action call that still runs says so, when the
+    /// run was told: a whole number of milliseconds above zero. A value
+    /// that is not one is said on standard error, and the call says so
+    /// every minute.
+    pub fn still_running_every(&self) -> Option<std::time::Duration> {
+        let said = self.still_running_every.as_deref()?.trim();
+        match said.parse::<u64>() {
+            Ok(milliseconds) if milliseconds > 0 => Some(std::time::Duration::from_millis(milliseconds)),
+            _ => {
+                say!("corvid: {STILL_RUNNING_EVERY} is `{said}`, not a whole number of milliseconds above zero, so a call that still runs says so every minute");
+                None
+            }
+        }
+    }
+
     /// Whether any switch is honoured.
     pub fn any(&self) -> bool {
-        self.model_stand_in || self.tool_answers.is_some() || self.tool_numbers.is_some() || self.approve_all
+        self.model_stand_in || self.tool_answers.is_some() || self.tool_numbers.is_some() || self.approve_all || self.still_running_every.is_some()
     }
 
     fn honours(&self, switch: &Switch) -> bool {
@@ -254,6 +284,7 @@ impl Honoured {
             TOOL_ANSWERS => self.tool_answers.is_some(),
             TOOL_NUMBERS => self.tool_numbers.is_some(),
             APPROVE_ALL => self.approve_all,
+            STILL_RUNNING_EVERY => self.still_running_every.is_some(),
             _ => false,
         }
     }
@@ -334,7 +365,7 @@ pub fn decide_from(made_for: &MadeFor, read: impl Fn(&str) -> Option<String>) ->
             continue;
         }
         let honour = match switch.replaces {
-            Replaces::Answer => made_for.stand_ins,
+            Replaces::Answer | Replaces::Pace => made_for.stand_ins,
             Replaces::Approval => match made_for.approval {
                 Approval::Honoured => true,
                 Approval::Refused => false,
@@ -350,6 +381,7 @@ pub fn decide_from(made_for: &MadeFor, read: impl Fn(&str) -> Option<String>) ->
             TOOL_ANSWERS => honoured.tool_answers = value,
             TOOL_NUMBERS => honoured.tool_numbers = value,
             APPROVE_ALL => honoured.approve_all = true,
+            STILL_RUNNING_EVERY => honoured.still_running_every = value,
             _ => {}
         }
     }
@@ -396,6 +428,7 @@ mod tests {
         (TOOL_ANSWERS, "{\"lookup\": 1}"),
         (TOOL_NUMBERS, "lookup:42"),
         (APPROVE_ALL, "1"),
+        (STILL_RUNNING_EVERY, "200"),
     ];
 
     #[test]
@@ -448,9 +481,10 @@ mod tests {
             assert_eq!(honoured.tool_answers(), Some("{\"lookup\": 1}"));
             assert_eq!(honoured.tool_numbers(), vec![("lookup".to_string(), 42)]);
             assert!(honoured.approves_all());
+            assert_eq!(honoured.still_running_every(), Some(std::time::Duration::from_millis(200)));
             assert_eq!(
                 honoured.line().as_deref(),
-                Some("corvid: test switches are on: CORVID_TEST_MOCK_LLM (a stand-in answers every model call), CORVID_TEST_MOCK_TOOLS (the tools it names answer from a list), CORVID_TEST_MOCK_INT_TOOLS (the tools it names return a fixed number), CORVID_APPROVE_AUTO (every approval asked at the terminal is answered yes). Not for production.")
+                Some("corvid: test switches are on: CORVID_TEST_MOCK_LLM (a stand-in answers every model call), CORVID_TEST_MOCK_TOOLS (the tools it names answer from a list), CORVID_TEST_MOCK_INT_TOOLS (the tools it names return a fixed number), CORVID_APPROVE_AUTO (every approval asked at the terminal is answered yes), CORVID_TEST_STILL_RUNNING_EVERY_MS (a keyed action call that still runs says so every so many milliseconds, in place of every minute). Not for production.")
             );
         }
     }

@@ -624,7 +624,10 @@ fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecod
             start = at + 1;
         }
     }
-    if let Some(&(column, end)) = keys.iter().find(|(key, _)| table.columns.iter().any(|column| column == key)) {
+    // The path holds a field's name in the JSON; the sentence says the
+    // column's, as the interpreter's does.
+    let column_of = |key: &str| table.columns.iter().find(|column| table.json_name(column) == key);
+    if let Some((column, end)) = keys.iter().find_map(|&(key, end)| Some((column_of(key)?, end))) {
         let within = err.path[end..].trim_start_matches('.');
         if !within.is_empty() {
             let mut inside = err.clone();
@@ -634,6 +637,7 @@ fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecod
     }
     let field = err.path.rsplit('.').next().unwrap_or(&err.path);
     let field = field.split('[').next().unwrap_or(field);
+    let field = column_of(field).map_or(field, String::as_str);
     // A calc rule the decoder could not run: shown as the interpreter
     // shows a stored value no rule has checked.
     let shown = if err.expected == corvid_public_json::calc_rule_expected(rule) {
@@ -660,6 +664,7 @@ mod tests {
             unique: Vec::new(),
             grounded: false,
             embedding_models: Vec::new(),
+            json_names: Default::default(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: "sqlite".into(),
