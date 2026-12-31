@@ -2421,6 +2421,20 @@ agent main() -> Decimal:
         // Compound assignment on a `Decimal` local is the rebinding it
         // means, which is native (`scalar_compound`).
         assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
+
+        // So it is on text, by name and in a record's field.
+        let ir = crate::compile_to_ir("type Note:
+    text: String
+
+agent main() -> String:
+    said = \"a\"
+    said += \"b\"
+    note = Note(said)
+    note.text += \"c\"
+    return note.text
+")
+            .expect("valid compound text assignment");
+        assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
     }
 
     #[test]
