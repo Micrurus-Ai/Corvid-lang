@@ -183,22 +183,34 @@ fn run_with_leak_detector(bin: &std::path::Path) -> (String, String, std::proces
     (stdout, stderr, output.status)
 }
 
+/// Run `bin` as [`run_with_leak_detector`] does, and how long the run
+/// took, timing a later launch and not the first. The first launch of a
+/// newly written program can take seconds of its own: on a Windows
+/// machine, about 2.6 s, where each later launch took about 20 ms
+/// (measured 2026-12-31, five programs, four launches each). A test that
+/// times a program's waiting times a later launch, so the first launch's
+/// cost is not counted as waiting.
+fn run_timed(bin: &std::path::Path) -> ((String, String, std::process::ExitStatus), std::time::Duration) {
+    let _first = run_with_leak_detector(bin);
+    let started = std::time::Instant::now();
+    let ran = run_with_leak_detector(bin);
+    (ran, started.elapsed())
+}
+
 /// How long a built program that calls one tool that answers at once
-/// takes to start, run and end, the least of three runs. A test that
-/// times a built program measures against this, so its bound is about
-/// the waiting it holds and not about how fast the machine starts a
-/// process: on a Windows machine that start took over a second, and the
-/// tests that counted it failed there though the program waited at once.
+/// takes to start, run and end, the least of three later launches. A test
+/// that times a built program measures against this, so its bound is
+/// about the waiting it holds and not about how fast the machine starts
+/// a process.
 fn time_to_start_and_end_a_built_program() -> std::time::Duration {
     let ir = ir_of("tool slow_answer(ms: Int) -> Int\n\nagent main() -> Int:\n    return slow_answer(0)\n");
     let tmp = tempfile::tempdir().expect("tempdir");
     let bin = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()]).expect("compile + link");
     (0..3)
         .map(|_| {
-            let started = std::time::Instant::now();
-            let (stdout, stderr, status) = run_with_leak_detector(&bin);
+            let ((stdout, stderr, status), took) = run_timed(&bin);
             assert!(status.success() && stdout.trim() == "0", "the program that starts and ends failed: {status:?} {stdout} {stderr}");
-            started.elapsed()
+            took
         })
         .min()
         .expect("three runs")

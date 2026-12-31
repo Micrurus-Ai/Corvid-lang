@@ -207,9 +207,7 @@ agent main() -> Int:
         let bin =
             build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
                 .expect("compile + link");
-        let started = std::time::Instant::now();
-        let (stdout, stderr, status) = run_with_leak_detector(&bin);
-        let took = started.elapsed();
+        let ((stdout, stderr, status), took) = crate::run_timed(&bin);
         assert!(status.success(), "compiled binary failed: {status:?} stderr={stderr}");
         assert_eq!(stdout.trim(), "1500", "stderr={stderr}");
         assert_no_leaks(&stderr, &src);
