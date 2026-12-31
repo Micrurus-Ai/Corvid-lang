@@ -8,12 +8,12 @@ Three places counted an image, or what is sent beside it, for less than it is. A
 
 ## What is left
 
-An image that may be left out, or a list of images, is not sent as pictures. It goes on the readiness list as 1197, with the next change to that list.
+An image that may be left out, or a list of images, is not sent as pictures. It is on the readiness list as 1197.
 
 ## Tested
 
-On Linux: the 20 unit tests of the compile-time bound of model calls, the runtime's tests of images and of its model catalog, and `an_image_counts_in_the_compile_time_bound.rs`. Three of them are new, one for each place.
+On Linux: the 20 unit tests of the compile-time bound of model calls, the runtime's tests of images and of its model catalog, and `an_image_counts_in_the_compile_time_bound.rs`. Three of them are new, one for each place. On the code before this change each fails: the optional image has a known bound of $0.001096, the image on the unlisted model is charged as 23 tokens, its text alone, where 73,823 is the most it can be, and the warning is given for a request within what it sent.
 
 ## Not tested
 
-The new tests on the code before this change: that each figure was too low is read from the code. A real provider's count. The rest of the suite, before the pull request's own full run.
+A real provider's count. The rest of the suite, before the pull request's own full run.

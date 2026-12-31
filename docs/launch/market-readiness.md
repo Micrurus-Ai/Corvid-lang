@@ -850,6 +850,7 @@ The nightly run had failed since 2026-12-25 and nobody saw. Eight of its failure
 - [ ] **1139. A live page's query has no time limit and cannot declare one.** Found 2026-12-30 with 412.
 - [ ] **1141. Some `docs/releases/next-*.md` records are stale,** or name the wrong version as the first with a fault. Found 2026-12-30 while folding them into the draft notes (#1631), which are right. Stronger: correct each record as its release is published.
 - [ ] **1143. What Python prints to its standard output reaches a server's output with no secret replaced,** and so does what a C extension, or a program Python starts, writes to the error stream itself. Found 2026-12-30 with 738, a narrowing, alike on both servers.
+- [ ] **1197. An image that may be left out, and a list of images, are sent to a model as text.** Found 2026-12-31 while fixing what an image is counted at. A prompt sends a picture only for a parameter that is a `PromptImage` itself. An `Option<PromptImage>` or a `List<PromptImage>` is placed in the prompt's text as its record, the whole file in base64: the model does not see a picture, and the text is long and paid for. The bound of such a prompt is unknown and says why. Stronger: `Some` sends the picture and `None` sends none, a list sends each of its images up to the most its `where` allows, each counts at its model's ceiling, and both engines do the same.
 
 ### What the launch needs to be seen, tried and joined
 
