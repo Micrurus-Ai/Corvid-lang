@@ -54,6 +54,11 @@ pub enum TypeErrorKind {
     /// nothing after it runs on that path.
     LocalMayHaveNoValue { name: String, path: String, before: String },
 
+    /// A body that says it returns a value has no `return`, so a call of it
+    /// is handed nothing. Often its last line is the answer, written without
+    /// `return` (`last_is_a_value`): a `match`, a call, a value.
+    BodyNeverAnswers { answer: String, last_is_a_value: bool },
+
     /// A name that held a value before an `if`, an `else` or a loop is
     /// given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
@@ -1044,6 +1049,7 @@ impl TypeErrorKind {
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } | Self::TypeOfTheSameName { .. } => "E0208",
             Self::LocalMayHaveNoValue { .. } => "E0275",
+            Self::BodyNeverAnswers { .. } => "E0276",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
             Self::UnknownField { .. } => "E0202",
@@ -1295,6 +1301,9 @@ impl TypeErrorKind {
             }
             Self::LocalMayHaveNoValue { name, path, .. } => {
                 format!("`{name}` may have no value here: {path}")
+            }
+            Self::BodyNeverAnswers { answer, .. } => {
+                format!("this ends without returning the `{answer}` it says it returns")
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
@@ -2113,6 +2122,12 @@ impl TypeErrorKind {
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
+            Self::BodyNeverAnswers { last_is_a_value: true, .. } => Some(
+                "write `return` before it: a value on a line of its own is worked out and dropped".into(),
+            ),
+            Self::BodyNeverAnswers { answer, .. } => Some(format!(
+                "end it with `return` and a `{answer}`, or write `-> Nothing` if it answers nothing"
+            )),
             Self::LocalMayHaveNoValue { name, before, .. } => Some(format!(
                 "give `{name}` a value before {before}, such as `{name} = ...` with the value it should have otherwise, so every path to this line gives it one"
             )),
