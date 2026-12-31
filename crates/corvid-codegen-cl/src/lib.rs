@@ -237,7 +237,7 @@ fn compile_object(
     let route_runner = match entry {
         ObjectEntry::RouteRunner(facts) => Some((
             route_runner::runner_routes(ir).map_err(|refused| {
-                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.join("; ")), span_zero())
+                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.iter().map(|refusal| refusal.reason.as_str()).collect::<Vec<_>>().join("; ")), span_zero())
             })?,
             facts,
         )),
