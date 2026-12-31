@@ -196,6 +196,22 @@ fn an_image_on_a_model_with_no_ceiling_is_unknown_and_never_free() {
     assert_eq!(known(bound(LOOK, "main", &free)), Decimal::ZERO);
 }
 
+/// An image that may be left out, or one of a list, is placed in the text
+/// as its record, the file's content in it, which nothing bounds. It was
+/// counted as the seven bytes of `[image]` and no picture.
+#[test]
+fn an_image_that_is_placed_as_text_has_no_bound() {
+    for wrapped in ["Option<PromptImage>", "List<PromptImage>"] {
+        let src = LOOK.replace("photo: PromptImage", &format!("photo: {wrapped}"));
+        let reasons = match bound(&src, "main", &PRICED) {
+            CostBound::Unknown(reasons) => reasons,
+            CostBound::Known(amount) => panic!("{wrapped}: expected an unknown bound, got {amount}"),
+        };
+        assert_eq!((reasons.len(), reasons[0].kind), (1, UnknownKind::NoMaxLength), "{wrapped}: {reasons:#?}");
+        assert!(reasons[0].message.contains("only by a parameter that is a PromptImage itself"), "{}", reasons[0].message);
+    }
+}
+
 /// A prompt over two models, `haiku` ($1 in, $5 out a million) and `sonnet`
 /// ($3, $15), each with the limit given it, and `body` for its clauses.
 fn over_two_models(haiku: Option<u64>, sonnet: Option<u64>, body: &str) -> String {
