@@ -1467,8 +1467,14 @@ pub unsafe extern "C" fn corvid_route_answered(
         print_answer(&text);
         return 0;
     }
+    // An answer below that ends the process ends the run's trace first,
+    // with the result the generated code would have recorded after this
+    // call returned (`emit_trace_run_completed`), as `corvid serve` records
+    // it; the run's end is written once, so a later end adds nothing.
+    let end_run = || crate::native_trace::run_completed(&unsafe { super::typed_json::recorded_text(value, plan, plan_len, typeinfos) });
     // A media route's bytes, checked against the format it promised.
     if let Some(promised) = REQUEST.get().and_then(|request| request.table.routes[request.route].media) {
+        end_run();
         super::media_answer_exports::answer(promised, &answer);
     }
     // A route that returned a declared error is answered with its status,
@@ -1521,12 +1527,15 @@ pub unsafe extern "C" fn corvid_route_answered(
                     answer_text(500, format!("This page could not be shown: {why}."));
                 }
                 Ok(crate::page_answer::PageAnswer { status: 200, location: None }) => document,
-                Ok(crate::page_answer::PageAnswer { status, location }) => send_answer(crate::sign_in::answers::SignInAnswer {
+                Ok(crate::page_answer::PageAnswer { status, location }) => {
+                    end_run();
+                    send_answer(crate::sign_in::answers::SignInAnswer {
                     status,
                     location,
                     set_cookies: Vec::new(),
                     body: crate::sign_in::answers::SignInBody::Html(document),
-                }),
+                    })
+                }
             }
         }
         (_, answer) => answer.to_string(),
