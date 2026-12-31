@@ -12,6 +12,8 @@ builds, this checks in a browser:
   preview shows nothing for it;
 - a value the rule refuses, typed by a person, is refused with the rule's
   sentence in the page's alert, and the record keeps its last value;
+- a number that is not finished, `40e`, is refused too, and does not empty the
+  field;
 - an assistant's whole record is accepted or refused exactly as the posted
   form accepts or refuses the same values, with the same sentence: `null`
   is an empty control, which the form reads as `None`.
@@ -148,6 +150,18 @@ def check(browser, url, server):
     age.fill("151")
     expect(alert).to_have_text("Age: Write an age from 0 to 150")
     age.fill("")
+    expect(alert).to_have_text("")
+
+    # A number that is not finished is no empty field: it is refused, and
+    # the last number is kept while it is typed.
+    age.fill("40")
+    expect(alert).to_have_text("")
+    age.press("End")
+    age.press_sequentially("e")
+    expect(alert).to_have_text("Age: Write an age from 0 to 150")
+    assert age.evaluate("node => node.validity.badInput"), f"{server}: what was typed is gone"
+    note.fill("call back")
+    expect(age).to_have_value("40")
     expect(alert).to_have_text("")
 
     # An assistant's record, and the same values posted by a form: one

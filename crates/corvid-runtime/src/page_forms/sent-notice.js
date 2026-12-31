@@ -41,6 +41,10 @@ export function say(words) {
     setTimeout(() => { region.textContent = words; }, 100);
 }
 
+// What was kept for the form this page draws again because it was refused:
+// that page holds the one form, whichever of its page's forms it was.
+let refusedBefore = null;
+
 function forgetWhatWasKept() {
     try {
         const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null");
@@ -61,12 +65,14 @@ export function keepWhatIsSent() {
         if (event.defaultPrevented || !(form instanceof HTMLFormElement) || !form.hasAttribute("data-corvid-action")) return;
         const action = form.dataset.corvidAction;
         const same = Array.from(document.querySelectorAll("form[data-corvid-action]")).filter(other => other.dataset.corvidAction === action);
+        // A form drawn again alone is still the one it was on its own page.
+        const again = same.length === 1 && refusedBefore?.action === action && Number.isInteger(refusedBefore.nth);
         const controls = Array.from(form.elements);
         const button = event.submitter ?? controls.find(control => control.type === "submit");
         const from = controls.includes(document.activeElement) ? document.activeElement : button;
         const kept = {
             action,
-            nth: same.indexOf(form),
+            nth: again ? refusedBefore.nth : same.indexOf(form),
             // A field by its name, which the form has on any page that
             // draws it; the form's button by being the button.
             control: from === button ? null : from?.getAttribute("name"),
@@ -86,7 +92,11 @@ export function keepWhatIsSent() {
 // every page, used or not, so a send that was refused never says "done".
 export function sayWhatWasSent() {
     const kept = forgetWhatWasKept();
-    if (location.hash !== DONE) return;
+    if (location.hash !== DONE) {
+        // Only a refusal draws a form with a field marked as refused.
+        if (document.querySelector('form[data-corvid-action] [aria-invalid="true"]')) refusedBefore = kept;
+        return;
+    }
     history.replaceState(history.state, "", location.pathname + location.search);
     if (!kept || typeof kept.label !== "string" || typeof kept.action !== "string" || !(Date.now() - kept.at < FRESH_MS)) return;
     say(kept.label ? kept.label + ": done." : "Done.");
