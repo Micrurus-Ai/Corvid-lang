@@ -487,8 +487,10 @@ pub(crate) fn lower_file(
             entry_agent,
             entry_func_id,
             &runtime,
-            // Checking the tables reads the database, through the runtime.
-            uses_runtime || connector_specs.is_some() || start_tables.is_some(),
+            // Checking the tables reads the database, through the runtime,
+            // and so is the Python a program imports checked before it
+            // starts, whether or not the program calls it.
+            uses_runtime || connector_specs.is_some() || start_tables.is_some() || runtime.python_calls.is_some(),
             connector_specs,
             start_tables.as_deref(),
         )?;
