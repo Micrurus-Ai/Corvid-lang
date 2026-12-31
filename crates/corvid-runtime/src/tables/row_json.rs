@@ -5,7 +5,8 @@
 //! back the same way. This is the one place that says how each field's
 //! JSON becomes the value its column stores: a `Decimal` as exact text,
 //! a `Duration` as its nanoseconds, an `Instant` as text that sorts in
-//! time order, `Bytes` as the bytes.
+//! time order, `Bytes` as the bytes. A field is found by its name in the
+//! JSON, which `@json(key: ...)` may give it, and stored under its column's.
 //!
 //! Two kinds do not cross here. A sealed `Secret` has no public JSON,
 //! and an embedding is stored with its model's identity; each is named
@@ -140,7 +141,8 @@ pub(crate) fn bridged_row_from_json(table: &DeclaredTable, record: &J, bridge: O
         .zip(table.kinds.iter().zip(&table.nullable))
         .enumerate()
         .map(|(at, (column, (kind, nullable)))| {
-            let field = fields.get(column).ok_or_else(|| format!("a `{}` row has no `{column}`", table.name))?;
+            let name = table.json_name(column);
+            let field = fields.get(name).ok_or_else(|| format!("a `{}` row has no `{name}`", table.name))?;
             match (kind, sealing, &row_key, embeddings) {
                 (ColumnKind::Sealed, Some(sealing), Some(row_key), _) => sealing.seal(&table.name, column, row_key, *nullable, field),
                 (ColumnKind::Embedding { .. }, _, _, Some(embeddings)) => embeddings.store(at, *kind, *nullable, field),
@@ -178,13 +180,13 @@ pub(crate) fn bridged_json_from_row(table: &DeclaredTable, row: Row, bridge: Opt
             _ => json_from_column(*kind, *nullable, value),
         }
         .map_err(|problem| named(column, problem))?;
-        fields.insert(column.clone(), json);
+        fields.insert(table.json_name(column).to_string(), json);
     }
     if let Some(sealing) = sealing {
         let row_key = table.live_key(&J::Object(fields.clone()))?;
         for (column, nullable, value) in sealed_columns {
             let json = sealing.open(&table.name, column, &row_key, nullable, value).map_err(|problem| named(column, problem))?;
-            fields.insert(column.clone(), json);
+            fields.insert(table.json_name(column).to_string(), json);
         }
     }
     Ok(J::Object(fields))
@@ -306,6 +308,7 @@ mod tests {
             unique: vec![],
             grounded: false,
             embedding_models: Vec::new(),
+            json_names: Default::default(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: "sqlite".into(),
@@ -316,6 +319,20 @@ mod tests {
                 encryption_previous_secret: None,
             },
         }
+    }
+
+    /// A field with a JSON name of its own is read and written under it, and
+    /// stored under its column's name. A built program could not write such
+    /// a row: "a `Book` row has no `note`".
+    #[test]
+    fn a_field_crosses_under_its_json_name() {
+        let named = DeclaredTable { json_names: [("note".to_string(), "aboutThis".to_string())].into(), ..book() };
+        let record = json!({"isbn": "978-0", "copies": 2, "aboutThis": "worn", "revision": 3});
+        let row = row_from_json(&named, &record).unwrap();
+        assert_eq!(row[2], DbValue::Text("worn".into()));
+        assert_eq!(json_from_row(&named, row).unwrap(), record);
+        let by_column = json!({"isbn": "978-0", "copies": 2, "note": "worn", "revision": 3});
+        assert_eq!(row_from_json(&named, &by_column).unwrap_err(), "a `Book` row has no `aboutThis`");
     }
 
     #[test]

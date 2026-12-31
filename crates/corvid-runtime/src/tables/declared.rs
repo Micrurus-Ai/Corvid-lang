@@ -39,6 +39,11 @@ pub struct DeclaredTable {
     /// stored with that model's identity and read back only for it.
     #[serde(default)]
     pub embedding_models: Vec<Option<String>>,
+    /// The name each column's field has in the record's public JSON, for
+    /// the fields `@json(key: ...)` gives another one
+    /// ([`Self::json_name`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub json_names: std::collections::BTreeMap<String, String>,
     pub database: DeclaredDatabase,
 }
 
@@ -71,6 +76,7 @@ impl DeclaredTable {
             unique: table.unique.clone(),
             grounded: table.grounded,
             embedding_models: record.fields.iter().map(|field| embedding_model(&field.ty)).collect(),
+            json_names: record.fields.iter().filter(|field| field.key() != field.name).map(|field| (field.name.clone(), field.key().to_string())).collect(),
             database: DeclaredDatabase {
                 name: table.database.name.clone(),
                 engine: table.database.engine.clone(),
@@ -81,6 +87,11 @@ impl DeclaredTable {
                 encryption_previous_secret: table.database.encryption_previous_secret.clone(),
             },
         }
+    }
+
+    /// The name `column`'s field has in the record's public JSON.
+    pub fn json_name<'n>(&'n self, column: &'n str) -> &'n str {
+        self.json_names.get(column).map_or(column, String::as_str)
     }
 
     /// The table as an operation sees it, on the engine its database
@@ -217,6 +228,7 @@ mod tests {
             unique: vec![vec!["copies".into()]],
             grounded: true,
             embedding_models: Vec::new(),
+            json_names: Default::default(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: engine.into(),
