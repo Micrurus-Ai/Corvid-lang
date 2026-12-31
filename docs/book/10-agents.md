@@ -250,9 +250,7 @@ queue beside a database that was kept starts fresh. The record table is made the
 first time a job writes to a database. If it cannot be made or written,
 the write is not kept and the job fails, naming the table.
 
-Three things are not covered yet. A write inside a function that a prompt
-calls is recorded with the function's result, in the queue, so a job
-stopped between the two repeats that write. A finished job's rows in
+Two things are not covered yet. A finished job's rows in
 `corvid_job_writes` are not removed. And a row that holds a fresh random
 token is a different row on each attempt, so it is written again.
 
