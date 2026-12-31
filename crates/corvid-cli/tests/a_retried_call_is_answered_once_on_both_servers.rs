@@ -130,6 +130,7 @@ fn the_calls(port: u16, ana: &[(String, String)], bo: &[(String, String)]) -> Ve
         call(port, "move_card", json!({"card": 4, "to": "Done"}), &keyed(ana, "move-3-done")),
         call(port, "move_card", move_3.clone(), &keyed(bo, "move-3-done")),
         call(port, "ping", json!({}), &[("Idempotency-Key".to_string(), "p1".to_string())]),
+        call(port, "ping", json!({}), &keyed(ana, "p-signed")),
         call(port, "move_card", move_3.clone(), &keyed(ana, "two words")),
         call(port, "move_card", move_3, ana),
     ]
@@ -183,6 +184,7 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
             (200, true, None),
             (422, false, Some("idempotency_key_reused")),
             (200, false, None),
+            (400, false, Some("retries_need_sign_in")),
             (400, false, Some("retries_need_sign_in")),
             (400, false, Some("invalid_idempotency_key")),
             (200, false, None),
