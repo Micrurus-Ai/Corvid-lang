@@ -1171,11 +1171,15 @@ pub(super) fn target_output_dir_for(source_path: &Path, target: BuildTarget) -> 
     }
 }
 
-/// The SHA-256 of `path`'s bytes.
+/// The SHA-256 of `path`'s bytes, read a piece at a time: a route runner is
+/// large, and is never held in memory whole.
 fn file_sha256(path: &Path) -> anyhow::Result<[u8; 32]> {
     use sha2::Digest;
-    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
-    Ok(sha2::Sha256::digest(&bytes).into())
+    let mut hasher = sha2::Sha256::new();
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::copy(&mut file, &mut hasher))
+        .map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
+    Ok(hasher.finalize().into())
 }
 
 /// The path from directory `from` to `to`, both as they are on disk, so a

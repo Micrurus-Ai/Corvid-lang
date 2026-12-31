@@ -11,7 +11,7 @@ use corvid_types::text_parameters::TextShape;
 use serde_json::{json, Value as J};
 
 use crate::decode::not_declared;
-use crate::refusal_words::{Kind, Why};
+use crate::refusal_words::{holds_nul, Kind, Why};
 use crate::refused_input::{Refused, Sent};
 use crate::UnknownFields;
 
@@ -39,6 +39,7 @@ pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, Why> {
             "false" => J::Bool(false),
             _ => return Err(Why::NotA(Kind::TrueOrFalse)),
         },
+        TextShape::String if holds_nul(raw) => return Err(Why::NotA(Kind::TextWithoutNul)),
         TextShape::String | TextShape::Exact => J::String(raw.to_string()),
         // The decoder checks the name against the type's variants.
         TextShape::PlainVariant => json!({ "variant": raw, "fields": [] }),
@@ -112,6 +113,12 @@ mod tests {
         assert_eq!(request_text_json("8.0", TextShape::Int), Err(Why::NotA(Kind::WholeNumberWithoutAPoint)));
         assert_eq!(request_text_json("two", TextShape::Float), Err(Why::NotA(Kind::Number)));
         assert_eq!(request_text_json("yes", TextShape::Bool), Err(Why::NotA(Kind::TrueOrFalse)));
+    }
+
+    #[test]
+    fn text_with_a_nul_character_is_refused() {
+        assert_eq!(request_text_json("ab\0cd", TextShape::String), Err(Why::NotA(Kind::TextWithoutNul)));
+        assert_eq!(request_text_json("ab\u{1}cd", TextShape::String), Ok(json!("ab\u{1}cd")));
     }
 
     #[test]
