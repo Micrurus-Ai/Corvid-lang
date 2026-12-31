@@ -129,6 +129,8 @@ model = "text-embedding-3-small"
 ```
 
 `embedder = "openai"` reads `OPENAI_API_KEY` from the environment.
+`embedder = "ollama"` calls `endpoint`, or without one the server
+`OLLAMA_BASE_URL` names, or this computer.
 With no `[rag]` table, `rag_search` returns `Err` and
 `rag_search_keywords` still works: a search by meaning is never
 silently answered by word matching.

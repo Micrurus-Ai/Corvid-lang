@@ -30,8 +30,10 @@
 //! type, calls the function value, and gives back the result as the text
 //! the model reads, encoded as a prompt's arguments are.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::state::BridgeState;
-use super::strings::{borrow_corvid_string, read_corvid_string};
+use super::strings::{borrow_corvid_string, release_string};
 use super::typed_json::{native_answer_from_model_reply, NativeAnswer};
 use crate::abi::CorvidString;
 use crate::llm::LlmResponse;
@@ -73,7 +75,10 @@ impl Drop for Argument {
     }
 }
 
-/// A native prompt's functions.
+/// A native prompt's functions. Made only by [`NativeFunctions::read`],
+/// whose caller keeps every plan, adapter and function value in the
+/// compiler's table alive for the prompt's call, which this lives within:
+/// what reading an argument and running a function rely on.
 pub(super) struct NativeFunctions<'a> {
     state: &'a BridgeState,
     model: &'a str,
@@ -110,8 +115,14 @@ impl<'a> NativeFunctions<'a> {
         let mut definitions = Vec::with_capacity(count);
         let mut functions = Vec::with_capacity(count);
         for index in 0..count {
+            // SAFETY: `table` holds `count` rows of `ROW_WORDS` words, as this
+            // function requires, and `index` is below `count`.
             let row = unsafe { std::slice::from_raw_parts(table.add(index * ROW_WORDS), ROW_WORDS) };
+            // SAFETY: word 0 is a live Corvid string's descriptor, as this module
+            // lays a row out; `CorvidString` is one pointer wide and has no
+            // destructor.
             let text: CorvidString = unsafe { std::mem::transmute::<i64, CorvidString>(row[0]) };
+            // SAFETY: `text` is the live string word 0 holds.
             let described: Value = serde_json::from_str(unsafe { borrow_corvid_string(&text) })
                 .unwrap_or_else(|err| panic!("internal compiler error: a prompt function's description is not JSON: {err}"));
             let name = described["name"].as_str().unwrap_or_default().to_owned();
@@ -119,6 +130,8 @@ impl<'a> NativeFunctions<'a> {
             let arity = usize::try_from(row[1]).unwrap_or(0);
             let plans = row[2] as *const i64;
             let parameters = (0..arity)
+                // SAFETY: word 2 points at `arity` plans of three words each, as this
+                // module lays a row out, and `p` is below `arity`.
                 .map(|p| unsafe {
                     Parameter {
                         plan: *plans.add(p * 3) as *const u8,
@@ -127,10 +140,16 @@ impl<'a> NativeFunctions<'a> {
                     }
                 })
                 .collect();
+            // SAFETY: word 3 is the adapter the compiler wrote for this function,
+            // with the `Adapter` signature.
             let adapter: Adapter = unsafe { std::mem::transmute::<i64, Adapter>(row[3]) };
             let value = row[4];
             // A function value's first word is its code.
+            // SAFETY: word 4 is a live function value, as this function requires,
+            // whose first word is its code.
             let code = unsafe { *(value as *const i64) };
+            // SAFETY: word 5 is the program's table of function value names, laid
+            // out as this module says.
             let known = unsafe { function_value(row[5] as *const i64, code) }
                 .filter(|known| known.names.len() == schemas.len())
                 .ok_or_else(|| format!("a function given for `{name}` has no parameter names to show the model"))?;
@@ -166,6 +185,8 @@ impl PromptFunctions for NativeFunctions<'_> {
 
     fn read_argument(&self, function: &str, index: usize, raw: &Value) -> Result<Argument, String> {
         let parameter = self.function(function)?.parameters.get(index).ok_or("no such argument")?;
+        // SAFETY: the parameter's plan and type table are the compiler's, alive
+        // for the call (the promise on `NativeFunctions`).
         unsafe { native_answer_from_model_reply(raw.clone(), parameter.plan, parameter.plan_len, parameter.typeinfos) }
             .map(|answer| Argument(Some(answer)))
     }
@@ -174,7 +195,7 @@ impl PromptFunctions for NativeFunctions<'_> {
         // The turn's price was recorded as it answered, in the runtime's
         // dispatch; a model whose price charges nothing is charged the
         // prompt's declared cost, as the interpreter charges each turn.
-        match self.declared {
+        match self.declared.filter(|_| !response.from_cache) {
             Some(declared) => super::prompt_exports::charge_declared_when_unpriced(self.state, response.charged_model(self.model), declared)
                 .map_err(NativeStop::Charge),
             None => Ok(()),
@@ -190,11 +211,21 @@ impl RunsBlocking for NativeFunctions<'_> {
             .into_iter()
             .map(|mut argument| argument.0.take().map_or(0, |answer| answer.bits))
             .collect();
+        // SAFETY: the adapter and the function value are alive for the call
+        // (the promise on `NativeFunctions`), and `slots` holds one argument of
+        // each parameter's type, which the function takes.
         let text = unsafe { (found.adapter)(found.value, slots.as_ptr()) };
         if super::outage::corvid_outage_pending() != 0 {
             return Err(ConversationStop::Engine(NativeStop::FunctionFailed));
         }
-        Ok(unsafe { read_corvid_string(text) })
+        // The adapter's answer is a string this call owns: its text is
+        // copied, then the string is let go.
+        // SAFETY: `text` is the adapter's answer, a live Corvid string.
+        let answer = unsafe { borrow_corvid_string(&text) }.to_owned();
+        // SAFETY: `text` holds the one reference the adapter handed over,
+        // and nothing reads it after this.
+        unsafe { release_string(text) };
+        Ok(answer)
     }
 }
 
@@ -204,7 +235,11 @@ impl RunsBlocking for NativeFunctions<'_> {
 /// # Safety
 /// `table` is a table of function value names as this module lays it out.
 unsafe fn function_value(table: *const i64, code: i64) -> Option<FunctionValue> {
+    // SAFETY: `table` is a table of names, as this function requires, whose
+    // first word is its count.
     let count = usize::try_from(unsafe { *table }).ok()?;
+    // SAFETY: the table holds `count` rows of three words after its count,
+    // each naming static JSON text and its length.
     (0..count).find_map(|index| unsafe {
         let row = table.add(1 + index * 3);
         if *row != code {

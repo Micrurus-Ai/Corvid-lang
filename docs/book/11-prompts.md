@@ -539,7 +539,7 @@ agent main() -> Bool:
     return decision.urgent
 ```
 
-For Ollama, set `CORVID_MODEL=ollama:local-model` and `OLLAMA_BASE_URL` to the running server. For an OpenAI-compatible server, set `CORVID_MODEL=openai-compat:http://127.0.0.1:8080/v1:local-model` and, if needed, `OPENAI_COMPAT_API_KEY`. Replace `local-model` with the model name served at that address. Run `corvid run --target interp src/main.cor` in either configuration. Both adapters send the system and user messages and the record schema. Corvid checks the returned fields before making the record available to the caller.
+For Ollama, set `CORVID_MODEL=ollama:local-model` and `OLLAMA_BASE_URL` to the running server. An Ollama embedding model is called there too. For an OpenAI-compatible server, set `CORVID_MODEL=openai-compat:http://127.0.0.1:8080/v1:local-model` and, if needed, `OPENAI_COMPAT_API_KEY`. Replace `local-model` with the model name served at that address. Run `corvid run --target interp src/main.cor` in either configuration. Both adapters send the system and user messages and the record schema. Corvid checks the returned fields before making the record available to the caller.
 
 ### Serving generated text as it arrives
 
@@ -615,11 +615,25 @@ agent caption_file(path: String) -> Result<String, String>:
 
 Configure the project's I/O root and select a model that accepts images. Paths passed to `io_read_image` resolve under that root. Corvid checks the file signature for PNG or JPEG and accepts up to 8 MiB per file. The provider receives the image as a media part in the user message.
 
+A picture may be left out, and a prompt can take several:
+
+```corvid
+import "std:io" use PromptImage
+
+prompt report(problem: String, photo: Option<PromptImage>) -> String:
+    "Write up {problem}. Photo, if there is one: {photo}."
+
+prompt compare(rooms: List<PromptImage> where len_between(2, 4)) -> String:
+    "Which of these rooms is the brightest? {rooms}"
+```
+
+`Some` sends its picture and `None` sends none. A list sends each of its pictures, in order. In the text around them, `[image]` stands where a picture is, `null` where one was left out, and `[image], [image]` for a list of two. An image inside a record of your own is not sent as a picture: the record goes in the text, with the whole file in it. Pass the image as a parameter of its own.
+
 #### What an image counts for in a budget
 
 A provider shrinks a large image to fit its limit, so one image on a given model can only take so many tokens. Corvid counts every image at that most, the model's ceiling, never at a typical size, so a budget that holds by the count holds for any image:
 
-- `@budget` adds each image's ceiling to the worst case it checks at compile time, at the model's input price. The text around it counts `[image]` where the template places the picture.
+- `@budget` adds each image's ceiling to the worst case it checks at compile time, at the model's input price. The text around it counts `[image]` where the template places the picture. An image that may be left out counts as one that is sent, and a list counts the most its `where len_between(...)` allows; a list with no such rule has no worst case, and the report says so.
 - The interpreter and a built program count an image at the same ceiling when they choose a model and estimate a call.
 - A model has a ceiling when it is declared with `provider: anthropic` or `provider: openai` and a `name:` that provider lists. A Claude model counts 1,568 tokens per image before Claude 4.7 and 4,784 from Claude 4.7 on. An OpenAI model counts by its family's rule at the detail Corvid sends (`auto`): from 1,190 for `gpt-5.1` to 73,800 for `gpt-4.1-nano`.
 - These numbers come from Anthropic's vision page and OpenAI's images and vision guide, read on 2026-12-28. Every family and its figure is in `crates/corvid-ast/src/image_ceiling.rs`, the one table all of the above reads. After each call the runtime checks the provider's own count against the ceilings, and says so on standard error if a provider counted more.

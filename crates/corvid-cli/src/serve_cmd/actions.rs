@@ -240,7 +240,11 @@ where
         return refused_call(state, &opened, refused(RetryRefusal::KeyOnAStream)).await;
     }
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let call = match calls.admit(actor, &endpoint.name, key.as_bytes(), content_type, body, corvid_runtime::tracing::now_ms()) {
+    // The run the answer names if the call stops part way: this call's,
+    // when the program records its requests, as its answer names it
+    // (`with_run_header`).
+    let named_run = state.request_traces.is_some().then(|| opened.tracer().run_id().to_string());
+    let call = match calls.admit(actor, &endpoint.name, key.as_bytes(), content_type, body, named_run.as_deref(), corvid_runtime::tracing::now_ms()) {
         Ok(corvid_runtime::answered_calls::Admitted::First(call)) => call,
         // A kept answer is given again, not refused, whatever it says.
         Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return with_run_header(state, &opened, replayed(kept)),
@@ -274,7 +278,13 @@ where
             }
         })
     });
+    // A call dropped before it answers was stopped because its caller
+    // left: the guard keeps the answer for a call that stopped part way,
+    // so a retry is told at once, as a built server keeps it when it stops
+    // the runner.
+    let stopping = KeepStoppedOnDrop(Some((calls.clone(), call.clone(), named_run)));
     let answer = run(opened).await;
+    stopping.answered();
     let (parts, response_body) = answer.into_parts();
     let bytes = match axum::body::to_bytes(response_body, usize::MAX).await {
         Ok(bytes) => bytes,
@@ -290,7 +300,7 @@ where
             .collect(),
         body: bytes.to_vec(),
     };
-    if let Err(problem) = calls.answer(&call.actor, &call.action, &call.key, &kept) {
+    if let Err(problem) = calls.answer(&call.actor, &call.action, &call.key, &kept, corvid_runtime::tracing::now_ms()) {
         say!("corvid serve: an answer could not be kept for retries: {problem}");
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))
@@ -686,6 +696,34 @@ fn unsupported(detail: &str) -> Response {
         Json(refusals::unsupported_media_type(detail)),
     )
         .into_response()
+}
+
+/// Keeps the answer for a call that stopped part way when dropped before
+/// [`Self::answered`]: the call's work was dropped because its caller left.
+struct KeepStoppedOnDrop(Option<(Arc<corvid_runtime::answered_calls::AnsweredCalls>, corvid_runtime::answered_calls::KeptCall, Option<String>)>);
+
+impl KeepStoppedOnDrop {
+    /// The call answered: its own answer is kept, not this one.
+    fn answered(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for KeepStoppedOnDrop {
+    fn drop(&mut self) {
+        let Some((calls, call, run)) = self.0.take() else { return };
+        // The store may wait for another writer: off the server's own
+        // workers. Dropped outside a runtime, it is written here.
+        let keep = move || {
+            if let Err(problem) = calls.stopped(&call, run.as_deref(), corvid_runtime::tracing::now_ms()) {
+                say!("corvid serve: the answer for a call stopped part way could not be kept for retries: {problem}");
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => drop(handle.spawn_blocking(keep)),
+            Err(_) => keep(),
+        }
+    }
 }
 
 /// A task that ends when this is dropped, however the future holding it

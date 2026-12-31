@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CorvidClient, CorvidError, fillPath } from "../target/index.js";
+import { LiveConnection } from "../browser/live-connection.js";
 
 // Drive the browser-facing WebSocket boundary without running an endpoint.
 function setup(t) {
@@ -64,6 +65,31 @@ test("reconnect reconciles by composite key and exact revision, then accepts ord
   next.deliver(id, { type: "change", kind: "removed", ...c });
   assert.deepEqual(updates.at(-1).map(row => row.title), ["keep", "later"]);
   assert.equal(updates[0][0], updates.at(-1)[0]);
+});
+
+// A form's own check counts a line end as the sender will: it asks
+// `takesActions`, which must say what `callIfOpen` is about to do.
+test("a connection takes actions exactly when it would send one", async t => {
+  const { sockets } = setup(t);
+  const connection = new LiveConnection("https://example.test");
+  const answers = () => {
+    const takes = connection.takesActions();
+    const call = connection.callIfOpen("order", { form: "" });
+    call?.catch(() => {});
+    assert.equal(takes, call !== undefined);
+    return takes;
+  };
+  assert.equal(answers(), false, "before it is opened");
+  t.after(connection.subscribe("/cards", ["card"], { rows() {}, error() {} }));
+  const [socket] = sockets;
+  assert.equal(answers(), false, "while it connects");
+  socket.protocol = "corvid.live.v1";
+  socket.open();
+  assert.equal(answers(), false, "with a server that takes no action over it");
+  socket.protocol = "corvid.live.v2";
+  assert.equal(answers(), true, "open");
+  socket.close(1006);
+  assert.equal(answers(), false, "closed");
 });
 
 test("forbidden retires one id and unsubscribe releases the last subscriber once", t => {

@@ -44,7 +44,8 @@ pub(super) fn stop_on_breach(sentence: &str, place: super::stop_place::StopPlace
         place.stop(sentence, sentence)
     }
     match breached {
-        Some(slot) => super::outage::stop_program(&format!("corvid: runtime error: {sentence}; {}", corvid_ast::ask_the_rule_first(&slot)), None),
+        // The log's hint is the server's, not the run's words.
+        Some(slot) => super::outage::stop_program_saying(&format!("corvid: runtime error: {sentence}; {}", corvid_ast::ask_the_rule_first(&slot)), sentence, None),
         None => super::outage::stop_program(&format!("corvid: runtime error: {sentence}"), None),
     }
 }

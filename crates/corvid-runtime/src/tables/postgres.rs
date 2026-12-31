@@ -123,9 +123,27 @@ pub fn connect_failure(error: &tokio_postgres::Error, tls: bool) -> String {
     format!("cannot connect to the Postgres database: {cause}{hint}")
 }
 
+/// What is said of text with a NUL character in it.
+pub(super) const NUL_IN_TEXT: &str =
+    r#"a NUL character (the character with the number 0), which PostgreSQL does not take; take it out first, with `text.replace("\0", "")`"#;
+
+/// Whether PostgreSQL's failure is of a NUL character. It gives both codes
+/// for other characters too, such as an emoji for a database that is not
+/// kept in UTF-8, so the character is looked for as well.
+fn is_of_a_nul(code: &tokio_postgres::error::SqlState, message: &str, detail: Option<&str>) -> bool {
+    use tokio_postgres::error::SqlState;
+    (code == &SqlState::CHARACTER_NOT_IN_REPERTOIRE && message.ends_with(": 0x00"))
+        || (code == &SqlState::UNTRANSLATABLE_CHARACTER && detail.is_some_and(|detail| detail.contains(r"\u0000")))
+}
+
 /// A failed statement. The SQL is Corvid's own and every value is a
 /// bound parameter, so the message names the cause, never the values.
 fn statement_error(error: tokio_postgres::Error) -> RuntimeError {
+    // Text a query compares with, or text inside a value stored as JSON:
+    // a write to a text column is refused before it is sent, by its name.
+    if error.as_db_error().is_some_and(|db| is_of_a_nul(db.code(), db.message(), db.detail())) {
+        return RuntimeError::Other(format!("a text given to the database holds {NUL_IN_TEXT}"));
+    }
     let detail = crate::library_error::message(&error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string()));
     let missing = error.as_db_error().is_some_and(|db| db.code() == &tokio_postgres::error::SqlState::UNDEFINED_TABLE);
     if missing {
@@ -257,5 +275,36 @@ mod tls_tests {
         config.dbname("corvid_no_such_database");
         let Err(error) = config.connect(tokio_postgres::NoTls).await else { panic!("there is no such database") };
         assert_eq!(connect_failure(&error, true), "cannot connect to the Postgres database: the server refused: database \"corvid_no_such_database\" does not exist");
+    }
+}
+
+#[cfg(test)]
+mod nul_tests {
+    use super::*;
+    use tokio_postgres::error::SqlState;
+
+    #[test]
+    fn only_a_nul_is_told_as_one() {
+        assert!(is_of_a_nul(&SqlState::CHARACTER_NOT_IN_REPERTOIRE, "invalid byte sequence for encoding \"UTF8\": 0x00", None));
+        assert!(is_of_a_nul(&SqlState::UNTRANSLATABLE_CHARACTER, "unsupported Unicode escape sequence", Some(r"\u0000 cannot be converted to text.")));
+        // Text a database kept in LATIN1 has no character for.
+        let emoji = "character with byte sequence 0xf0 0x9f 0x98 0x80 in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"";
+        assert!(!is_of_a_nul(&SqlState::UNTRANSLATABLE_CHARACTER, emoji, None));
+        assert!(!is_of_a_nul(&SqlState::CHARACTER_NOT_IN_REPERTOIRE, "invalid byte sequence for encoding \"UTF8\": 0xc3 0x28", None));
+    }
+
+    /// A query that compares with such text, and a value stored as JSON that
+    /// holds it, fail in words, on a real server.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn text_with_a_nul_is_told_in_words() {
+        let Some(url) = std::env::var("CORVID_TEST_POSTGRES_URL").ok().filter(|url| !url.is_empty()) else {
+            eprintln!("skipping: set CORVID_TEST_POSTGRES_URL to ask a PostgreSQL server");
+            return;
+        };
+        let server = PostgresTables::connect(&url, false).await.expect("connect");
+        for (sql, value) in [("SELECT 1 AS one WHERE $1::text = 'a'", "a\0b"), ("SELECT 1 AS one WHERE ($1::text)::jsonb::text = 'a'", r#"["a\u0000b"]"#)] {
+            let refused = server.select(sql, &[DbValue::Text(value.into())], &["one".to_string()]).await.expect_err(sql).to_string();
+            assert!(refused.contains("a text given to the database holds a NUL character"), "{sql}: {refused}");
+        }
     }
 }

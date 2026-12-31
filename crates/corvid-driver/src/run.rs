@@ -57,7 +57,7 @@ impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, error } => write!(f, "cannot read `{}`: {}", path.display(), error),
-            Self::Compile(d) => write!(f, "{} compile error(s)", d.len()),
+            Self::Compile(d) => f.write_str(&corvid_ast::counted(d.len(), "compile error")),
             Self::NoAgents => write!(f, "no agents declared in this file"),
             Self::AmbiguousAgent { said } => write!(f, "{said}"),
             Self::UnknownAgent { name, available } => write!(

@@ -4,7 +4,7 @@ use futures::future::BoxFuture;
 use std::time::Duration;
 
 pub const OPENAI_EMBEDDING_BASE: &str = "https://api.openai.com";
-pub const OLLAMA_EMBEDDING_BASE: &str = "http://localhost:11434";
+pub const OLLAMA_EMBEDDING_BASE: &str = crate::llm::ollama::OLLAMA_DEFAULT_BASE;
 
 pub struct OpenAiEmbedder {
     api_key: String,
@@ -108,9 +108,13 @@ pub struct OllamaEmbedder {
 }
 
 impl OllamaEmbedder {
+    /// `model` on the Ollama a prompt is sent to: `OLLAMA_BASE_URL`, or this
+    /// computer. [`Self::with_endpoint`] names another.
     pub fn new(model: impl Into<String>) -> Self {
+        let base = crate::llm::ollama::base_url();
+        crate::known_secrets::note_address(&base);
         Self {
-            config: EmbedderConfig::ollama(model, OLLAMA_EMBEDDING_BASE),
+            config: EmbedderConfig::ollama(model, base),
             client: build_embed_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
@@ -123,7 +127,9 @@ impl OllamaEmbedder {
     }
 
     pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
-        self.config.endpoint = Some(endpoint.into());
+        let endpoint = endpoint.into();
+        crate::known_secrets::note_address(&endpoint);
+        self.config.endpoint = Some(endpoint);
         self
     }
 

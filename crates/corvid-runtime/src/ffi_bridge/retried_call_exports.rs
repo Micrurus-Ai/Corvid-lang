@@ -13,7 +13,10 @@
 //! - A first call runs, and the runner names it to the server on a line of
 //!   its own ([`KEEP_LINE`]). The server composes the answer, then hands it
 //!   back to a short run of the runner ([`keep_when_asked`]) that keeps it,
-//!   since only the server sees the answer's final headers.
+//!   since only the server sees the answer's final headers. When the
+//!   server stops a first call because its caller left, it hands back the
+//!   call stopped instead, and the same short run keeps the answer for a
+//!   call that stopped part way.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -57,6 +60,9 @@ pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw
         Ok(calls) => std::sync::Arc::new(calls),
         Err(problem) => refuse(action, problem.into()),
     };
+    // The run the answer names if the call stops part way: this request's,
+    // when the server records it, as its answer names it (`RUN_LINE`).
+    let run = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()).filter(|runtime| runtime.tracer().is_enabled()).map(|runtime| runtime.tracer().run_id().to_string());
     let now = now_ms();
     // Answers past their declared time are forgotten first. The store is a
     // file that outlives the server, so nothing else would: it would grow
@@ -64,7 +70,7 @@ pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw
     // A sweep that finds the store busy is left to the next call; the call
     // itself is not held to it.
     let _ = calls.sweep(now);
-    match calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now) {
+    match calls.admit(actor, action, raw_key.as_bytes(), content_type, body, run.as_deref(), now) {
         Ok(Admitted::First(call)) => {
             eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default());
             say_still_running(calls, call);
@@ -88,9 +94,10 @@ fn refuse(action: &str, refusal: crate::answered_calls::RetryRefusal) -> ! {
 /// store as often as it asks ([`AnsweredCalls::still_running_every`]),
 /// so however long the call runs, a retry is told it still runs and the
 /// action is not started again beside it. The saying ends with the runner:
-/// a runner stopped part way is heard from no more, and its key is free
-/// once the store's wait for an unfinished call has passed. A store busy
-/// at one saying is told at the next.
+/// a runner stopped part way is heard from no more, and a retry is told it
+/// stopped part way once the store's silent wait has passed, or at once
+/// when the server that stopped it said so. A store busy at one saying is
+/// told at the next.
 fn say_still_running(calls: std::sync::Arc<AnsweredCalls>, call: KeptCall) {
     std::thread::spawn(move || loop {
         std::thread::sleep(calls.still_running_every());
@@ -116,6 +123,15 @@ fn replay(kept: KeptAnswer) -> ! {
     super::process_end::end_process(super::route_runner_exports::ANSWER_EXIT)
 }
 
+/// What the server hands back to keep for a first call: the answer it gave,
+/// or that it stopped the call because its caller left.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ToKeep {
+    Answer(AnswerToKeep),
+    Stopped(StoppedToKeep),
+}
+
 /// The answer the server gave a first call, handed back to keep.
 #[derive(Deserialize)]
 struct AnswerToKeep {
@@ -124,6 +140,16 @@ struct AnswerToKeep {
     headers: Vec<(String, String)>,
     /// The body, base64url.
     body: String,
+}
+
+/// A first call the server stopped before it answered, because its caller
+/// left, and the run it ran as when the server records it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoppedToKeep {
+    call: KeptCall,
+    stopped: bool,
+    run: Option<String>,
 }
 
 /// Keep the answer the server gave a first call, when the server asks
@@ -139,16 +165,25 @@ pub(super) fn keep_when_asked(kept_ms: Option<u64>) {
         use std::io::Read;
         std::io::stdin().read_to_string(&mut line).unwrap_or_else(|error| stop(format!("the answer to keep could not be read: {error}")));
     }
-    let given: AnswerToKeep = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the answer to keep does not read: {error}")));
-    let body = corvid_crypto::Bytes::from_base64_url(&given.body).unwrap_or_else(|error| stop(format!("the answer to keep does not read: {error}")));
-    let kept = KeptAnswer {
-        status: given.status,
-        headers: given
-            .headers
-            .into_iter()
-            .filter(|(name, _)| crate::answered_calls::keeps_header(name) && !DELIVERY_HEADERS.iter().any(|own| name.eq_ignore_ascii_case(own)))
-            .collect(),
-        body: body.as_slice().to_vec(),
+    let given: ToKeep = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the answer to keep does not read: {error}")));
+    let keeping = match given {
+        ToKeep::Answer(given) => {
+            let body = corvid_crypto::Bytes::from_base64_url(&given.body).unwrap_or_else(|error| stop(format!("the answer to keep does not read: {error}")));
+            Keeping::Answer(
+                given.call,
+                KeptAnswer {
+                    status: given.status,
+                    headers: given
+                        .headers
+                        .into_iter()
+                        .filter(|(name, _)| crate::answered_calls::keeps_header(name) && !DELIVERY_HEADERS.iter().any(|own| name.eq_ignore_ascii_case(own)))
+                        .collect(),
+                    body: body.as_slice().to_vec(),
+                },
+            )
+        }
+        ToKeep::Stopped(StoppedToKeep { call, stopped: true, run }) => Keeping::Stopped(call, run),
+        ToKeep::Stopped(_) => stop("the answer to keep does not read: a stopped call says `stopped: true`".into()),
     };
     let kept_ms = kept_ms.unwrap_or_else(|| stop("internal compiler error: an answer was kept by a program that keeps none".into()));
     // The call has run, so opening the store is offered the patience that
@@ -163,11 +198,21 @@ pub(super) fn keep_when_asked(kept_ms: Option<u64>) {
             opened => break opened,
         }
     };
-    match opened.and_then(|calls| calls.answer(&given.call.actor, &given.call.action, &given.call.key, &kept)) {
+    let kept = opened.and_then(|calls| match &keeping {
+        Keeping::Answer(call, answer) => calls.answer(&call.actor, &call.action, &call.key, answer, now_ms()),
+        Keeping::Stopped(call, run) => calls.stopped(call, run.as_deref(), now_ms()),
+    });
+    match kept {
         Ok(()) => super::process_end::end_process(0),
         Err(problem) => {
             say!("corvid: an answer could not be kept for retries: {problem}");
             super::process_end::end_process(1)
         }
     }
+}
+
+/// What a short run keeps for a first call.
+enum Keeping {
+    Answer(KeptCall, KeptAnswer),
+    Stopped(KeptCall, Option<String>),
 }

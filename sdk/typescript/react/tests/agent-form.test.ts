@@ -39,6 +39,20 @@ test("text that is not JSON is said beside its box and never sent", async () => 
   assert.deepEqual([form.sent, form.alerts()], [[{ tags: '["red"]' }], 0]);
 });
 
+test("a refused box says its field's sentence, until it is edited", async () => {
+  const form = await mount([{ name: "seats", type: "number", min: 1, max: 9, refused: "Write a number between 1 and 9.", unreadable: "Write a whole number." }]);
+  const { min, max, onInvalid, onInput } = form.control("seats").props;
+  assert.deepEqual({ min, max }, { min: 1, max: 9 });
+  const said: string[] = [];
+  const box = (validity: object) => ({ currentTarget: { validity, setCustomValidity: (words: string) => said.push(words) } });
+  onInvalid(box({ rangeOverflow: true }));
+  onInvalid(box({ badInput: true }));
+  // An empty box is told what the browser says for one.
+  onInvalid(box({ valueMissing: true }));
+  onInput(box({}));
+  assert.deepEqual(said, ["Write a number between 1 and 9.", "Write a whole number.", ""]);
+});
+
 test("a field that must be filled in and a fraction are the browser's to hold", async () => {
   const form = await mount([{ name: "price", type: "number", required: true, step: "any" }]);
   const { type, required, step } = form.control("price").props;

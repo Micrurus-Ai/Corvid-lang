@@ -13,15 +13,18 @@ on:
   # they reach main.
   merge_group:
 
-# A push to main runs once per commit: grouped by its commit, a run
-# waiting for a runner is never replaced by the next push's, so every
-# commit pushed straight to main has its own result. A pull request keeps
-# one run, the newest: a new push cancels the stale one. Until 2026-12-19
-# main kept only the newest push waiting, after every push running in full
-# put a busy day's queue hours behind (2026-11-30); with two sessions
-# pushing to main, the time each run waits is measured on #931.
+# What the merge queue puts on main it has tested in full, so of those
+# runs one is kept waiting, the newest: it covers every merge before it. A
+# run that has started is left to finish. GitHub is the committer of such a
+# commit. A commit pushed straight to main was tested by nobody, so it is
+# grouped by itself and always has its own result. A pull request keeps one
+# run, the newest: a new push cancels the stale one.
+#
+# Until 2026-12-31 every commit on main had its own run, for two sessions
+# that were to push to main and did not. 39 runs then stood on main, the
+# oldest for nearly eight hours, while pull requests waited behind them.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.event.head_commit.committer.name == 'GitHub' && 'merged' || github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -46,15 +49,15 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.dependencies != 'false' }}
     uses: ./.github/workflows/dependency-advisories.yml
 
-  # The workspace's tests, split across four runners. Run as one job they
-  # took about 39 minutes, 28 of them running test binaries one after
-  # another, and every job below waits for them. What each shard runs is
-  # written once, in .github/scripts/workspace-test-shard.sh; `rest` takes
-  # every package the others do not name, so a new crate is tested
-  # without touching the list. The shards were balanced from measured
-  # runs: on 2026-12-17 `cli` took 30 to 46 minutes against about 20 for
-  # the others, 13.5 of them in one test file, so the corvid-cli tests
-  # that build and run a program moved to `built-programs`.
+  # The workspace's tests, split across five runners. A runner runs its
+  # test binaries one after another, and every job below waits for the
+  # slowest. What each shard runs is written once, in
+  # .github/scripts/workspace-test-shard.sh; `rest` takes every package the
+  # others do not name, so a new crate is tested without touching the list.
+  # corvid-cli's test files are dealt to `cli-1` to `cli-3` by
+  # scripts/test_shard.py, so a new file has a shard with no list to edit.
+  # As one shard they ran 93 minutes on 2026-12-31, against 13 to 45 for
+  # the others.
   #
   # The `native` shard reads no documentation, so for a change to
   # documentation alone its steps are skipped and it passes at once. A
@@ -77,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [cli, built-programs, native, rest]
+        shard: [cli-1, cli-2, cli-3, native, rest]
     steps:
       - name: Nothing to test for a change to documentation alone, or in a pull request's short check
         if: env.SKIPPED_FOR_DOCUMENTATION == 'true'
@@ -148,14 +151,14 @@ jobs:
           echo "CORVID_SERVER_BUILD_CACHE=$RUNNER_TEMP/generated-servers" >> "$GITHUB_ENV"
           echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
 
-      # The libraries compiled there, kept from run to run for the two
-      # shards that build servers. Saved by the `cli` shard on `main` only,
+      # The libraries compiled there, kept from run to run for the three
+      # shards that build servers. Saved by the `cli-1` shard on `main` only,
       # after anything a stopped build left of a server is removed (the
       # step after the tests), so the cache holds the libraries and nothing
       # else.
       - name: Restore the libraries built servers share
         id: server-libraries
-        if: env.SKIPPED_FOR_DOCUMENTATION != 'true' && (matrix.shard == 'cli' || matrix.shard == 'built-programs')
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true' && startsWith(matrix.shard, 'cli-')
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/generated-servers
@@ -173,7 +176,7 @@ jobs:
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: workspace-${{ matrix.shard }}
+          shared-key: workspace-${{ startsWith(matrix.shard, 'cli-') && 'cli' || matrix.shard }}
           cache-workspace-crates: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -289,7 +292,7 @@ jobs:
       # something only when a build was stopped part-way.
       - name: Remove anything a stopped build left of a server, keeping the libraries
         id: server-libraries-kept
-        if: matrix.shard == 'cli' && github.ref == 'refs/heads/main' && steps.server-libraries.outputs.cache-hit != 'true' && env.SKIPPED_FOR_DOCUMENTATION != 'true'
+        if: matrix.shard == 'cli-1' && github.ref == 'refs/heads/main' && steps.server-libraries.outputs.cache-hit != 'true' && env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |
           set -euo pipefail
           find "$CORVID_SERVER_BUILD_CACHE" -name 'corvid_generated_*' -prune -exec rm -rf {} +
@@ -502,8 +505,8 @@ jobs:
         # model, and say alike that undo cannot put the row back yet.
         run: cargo test --locked -p corvid-cli --features local-models --test a_reversible_action_with_an_embedding_row_runs
 
-      - name: cargo test -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers --test undoing_a_delete_on_a_numbered_table (migrations, the start check, a numbered key and undoing a delete on one, on PostgreSQL)
-        run: cargo test --locked -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers --test undoing_a_delete_on_a_numbered_table
+      - name: cargo test -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers --test undoing_a_delete_on_a_numbered_table --test a_migration_is_planned_in_a_schema_of_its_own (migrations, the start check, a numbered key and undoing a delete on one, and planning in a schema of its own, on PostgreSQL)
+        run: cargo test --locked -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers --test undoing_a_delete_on_a_numbered_table --test a_migration_is_planned_in_a_schema_of_its_own
 
       - name: cargo test -p corvid-runtime --lib tables (the connection pool on PostgreSQL)
         run: cargo test --locked -p corvid-runtime --lib tables
@@ -644,6 +647,14 @@ jobs:
       # Windows writes `\` in a path, so only Windows shows a difference.
       - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
         run: cargo test -p corvid-driver --lib in_a_program_of_several_files
+
+      # A built program waits for calls at once, not one after another.
+      # These three tests measure that waiting, and once failed only on
+      # Windows, where a program takes longer to start and the tests counted
+      # its start as waiting. They now measure from the first call, and run
+      # here so the waiting is held on Windows as on the other systems.
+      - name: cargo test -p corvid-codegen-cl --test parity (waiting at once)
+        run: cargo test -p corvid-codegen-cl --test parity -- fan_out::compiled_runs_wait_at_once_up_to_the_limit outages::a_call_past_the_timeout_takes_the_fallback_and_one_in_time_answers parallel::compiled_arms_wait_at_once
 
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine
@@ -1466,10 +1477,22 @@ jobs:
           CORVID_REQUIRE_WATCHLIST_TOOLS: '1'
         run: cargo test -p corvid-cli --test market_watchlist -- --nocapture
 
-      # Packs `sdk/typescript/client` as npm would publish it, and installs
-      # the packed file into a new project. It publishes nothing.
+      # Holds the scripts a page loads to the client they are compiled from.
+      # Then packs `sdk/typescript/client` as npm would publish it, and
+      # installs the packed file into a new project. It publishes nothing.
       - name: The TypeScript client installs from its package
         run: python scripts/verify_client_package.py --cli target/debug/corvid
+
+      # The client's own tests of live subscriptions, which drive its
+      # WebSocket boundary without a server, and the client generated for
+      # a table with a composite key, checked against them
+      # (docs/proposals/real-time.md).
+      - name: The TypeScript client's live subscriptions
+        run: |
+          tsc -p sdk/typescript/client --noEmit false --rootDir sdk/typescript/client/src --outDir sdk/typescript/client/target
+          node --test --test-isolation=none sdk/typescript/client/test/live.mjs
+          target/debug/corvid contract ts-client sdk/typescript/client/test/boards.cor --out sdk/typescript/client/target/boards
+          tsc -p sdk/typescript/client/test/tsconfig.live.json
 
       # Calls a running `corvid serve` with the client it generates.
       - name: The generated TypeScript client against a running server
@@ -1490,6 +1513,12 @@ jobs:
           python -m pip install --quiet playwright
           python -m playwright install --with-deps chromium
           python scripts/verify_the_starter_in_a_browser.py --cli target/debug/corvid --channel chromium
+
+      # A page and a generated client on one live connection: edits, a lost
+      # connection, approvals and a lost reply, with two people signed in.
+      - name: The live connection in a browser
+        timeout-minutes: 10
+        run: python scripts/verify_generated_live_client.py --cli target/debug/corvid --channel chromium
 
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static

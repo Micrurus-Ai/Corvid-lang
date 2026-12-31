@@ -29,7 +29,7 @@ Configure each live route you want to exercise:
 ```text
 OPENAI_API_KEY=replace-with-secret-from-operator-store
 ANTHROPIC_API_KEY=replace-with-secret-from-operator-store
-OLLAMA_HOST=http://localhost:11434
+OLLAMA_BASE_URL=http://localhost:11434
 CORVID_MODEL=ollama:llama3.2
 ```
 

@@ -62,7 +62,7 @@ impl<'ir> Interpreter<'ir> {
     ) -> Result<Option<String>, InterpError> {
         // Each candidate counts the prompt's images at its own ceiling, as
         // native code counts them.
-        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(rendered), super::images_sent(arg_values));
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(rendered), super::images_sent(prompt, arg_values, &self.types_by_id));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -108,8 +108,14 @@ impl<'ir> Interpreter<'ir> {
         rendered: &str,
         usage: TokenUsage,
         reply_bytes: u64,
+        from_cache: bool,
         span: Span,
     ) -> Result<super::super::Decimal, InterpError> {
+        // No model was asked, so neither the model's price nor the cost the
+        // prompt declares is spent, as in native code.
+        if from_cache {
+            return Ok(super::super::Decimal::ZERO);
+        }
         // Tokens a provider did not report are bounded by bytes, as the
         // contract's cost bound counts them, by the runtime's one rule
         // (`bounded_usage`), which a stream's record uses too: a budget is
@@ -177,6 +183,7 @@ impl<'ir> Interpreter<'ir> {
         charged_model: &str,
         response_value: serde_json::Value,
         usage: TokenUsage,
+        from_cache: bool,
         response_confidence: Option<f64>,
         calibration_actual: Option<bool>,
         span: Span,
@@ -283,7 +290,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             super::super::effect_compose::estimate_tokens(&self.model_json(&value, &answer_ty, span)?.to_string())
         };
-        let cost = self.prompt_call_cost(prompt, charged_model, rendered, usage, reply_bytes, span)?;
+        let cost = self.prompt_call_cost(prompt, charged_model, rendered, usage, reply_bytes, from_cache, span)?;
 
         Ok(PromptCallResult {
             value,
@@ -345,6 +352,7 @@ impl<'ir> Interpreter<'ir> {
                         cache_write_tokens: 0,
                     },
                     0,
+                    false,
                     span,
                 )?;
                 return Ok(PromptCallResult {
@@ -466,6 +474,7 @@ impl<'ir> Interpreter<'ir> {
                         cache_write_tokens: 0,
                     },
                     0,
+                    false,
                     span,
                 )?;
                 return Ok(PromptCallResult {
@@ -487,6 +496,7 @@ impl<'ir> Interpreter<'ir> {
             resp.charged_model(&actual_model),
             resp.value.clone(),
             resp.usage,
+            resp.from_cache,
             resp.confidence,
             resp.calibration.map(|c| c.actual_correct),
             span,
@@ -507,7 +517,7 @@ impl<'ir> Interpreter<'ir> {
         let (mut last_err, mut refused_by, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
             Err((e, refused_by)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                let wasted = self.prompt_call_cost(prompt, resp.charged_model(&actual_model), rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
+                let wasted = self.prompt_call_cost(prompt, resp.charged_model(&actual_model), rendered, resp.usage, reply_text_bytes(&resp.value), resp.from_cache, span)?;
                 (e, refused_by, wasted)
             }
             Err((e, _)) => return Err(e),
@@ -562,6 +572,7 @@ impl<'ir> Interpreter<'ir> {
                 retry_resp.charged_model(&actual_model),
                 retry_resp.value.clone(),
                 retry_resp.usage,
+                retry_resp.from_cache,
                 retry_resp.confidence,
                 retry_resp.calibration.map(|c| c.actual_correct),
                 span,
@@ -577,7 +588,7 @@ impl<'ir> Interpreter<'ir> {
                     return Ok(result);
                 }
                 Err((e, kind)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                    let wasted = self.prompt_call_cost(prompt, retry_resp.charged_model(&actual_model), &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
+                    let wasted = self.prompt_call_cost(prompt, retry_resp.charged_model(&actual_model), &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), retry_resp.from_cache, span)?;
                     wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
                     recorded_from = retry_resp.recorded_from;

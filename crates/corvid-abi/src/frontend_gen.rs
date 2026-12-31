@@ -91,8 +91,8 @@ fn action_section(action: &ContractAction, contract: &ApplicationContract) -> St
         .as_ref()
         .and_then(|ty| contract.types.iter().find(|t| &t.name == ty));
     let inputs: Option<Vec<(String, FormInput)>> = match record {
-        Some(record) => record.fields.iter().map(|f| Some((f.key().to_string(), form_input(f.key(), &f.type_name, f.label.as_deref(), contract)?))).collect(),
-        None => c.inputs.iter().map(|p| Some((p.name.clone(), form_input(&p.name, &p.type_name, None, contract)?))).collect(),
+        Some(record) => record.fields.iter().map(|f| Some((f.key().to_string(), form_input(f.key(), &f.type_name, f.label.as_deref(), &f.bounds, contract)?))).collect(),
+        None => c.inputs.iter().map(|p| Some((p.name.clone(), form_input(&p.name, &p.type_name, None, &p.bounds, contract)?))).collect(),
     };
     let Some(inputs) = inputs else {
         return format!(
@@ -162,8 +162,14 @@ const TSCONFIG: &str = r#"{
 const VITE_CONFIG: &str = r#"import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-// What the Corvid server answers. Add a new route's first part here.
+// What the Corvid server answers: each of these and what lies under it, so
+// `/stock` and `/stock/7` but not a page of your own at `/stockroom`. Add a
+// new route's first part here.
 const corvid = [PATHS];
+
+// The paths as Vite reads them: `^` begins a pattern, and `/__` begins every
+// path of Corvid's own, such as `/__approvals`.
+const passedOn = ["^/__", ...corvid.map((path) => `^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:[/?]|$)`)];
 
 // `npm run dev` passes these on to your running `corvid serve`, so that the
 // browser sees one address. Set VITE_CORVID_BACKEND to name another server.
@@ -171,14 +177,13 @@ export default defineConfig(({ mode }) => {
   const backend = loadEnv(mode, ".").VITE_CORVID_BACKEND ?? "http://localhost:8080";
   return {
     plugins: [react()],
-    server: { proxy: Object.fromEntries(corvid.map((path) => [path, backend])) },
+    server: { proxy: Object.fromEntries(passedOn.map((path) => [path, backend])) },
   };
 });
 "#;
 
 fn vite_config(contract: &ApplicationContract) -> String {
-    // `/__` begins every path of Corvid's own, such as `/__approvals`.
-    let mut paths = vec!["/actions".to_string(), "/auth".to_string(), "/__".to_string()];
+    let mut paths = vec!["/actions".to_string(), "/auth".to_string()];
     for route in &contract.routes {
         let first = route.path.trim_start_matches('/').split('/').next().unwrap_or_default();
         let path = format!("/{first}");
@@ -356,7 +361,7 @@ public agent helper(x: Int) -> Int:
             "public type Signup:\n    @json(key: \"first-visit\")\n    visits: Int\n\naction client(new: Signup) -> Int requires anyone:\n    return new.visits\n",
         );
         let app = app_tsx(&contract);
-        assert!(app.contains(r#"fields={[{ name: "first-visit", type: "number", required: true }]} call={(v) => api.client_({ "first-visit": Number(v["first-visit"]) })}"#), "{app}");
+        assert!(app.contains(r#"required: true }]} call={(v) => api.client_({ "first-visit": Number(v["first-visit"]) })}"#), "{app}");
     }
 
     /// A browser lets no page call a server at another address, so the
@@ -368,8 +373,19 @@ public agent helper(x: Int) -> Int:
         );
         let files = emit_react_frontend(&contract).unwrap();
         let file = |name: &str| &files.iter().find(|file| file.filename == name).unwrap().contents;
-        assert!(file("vite.config.ts").contains(r#"const corvid = ["/actions", "/auth", "/__", "/stock"];"#), "{}", file("vite.config.ts"));
+        assert!(file("vite.config.ts").contains(r#"const corvid = ["/actions", "/auth", "/stock"];"#), "{}", file("vite.config.ts"));
         assert!(file("src/client.ts").contains(r#"new CorvidClient({ baseUrl: "" })"#), "{}", file("src/client.ts"));
+    }
+
+    /// A rule reaches its box from a record's field and from a parameter.
+    #[test]
+    fn a_box_holds_the_rule_its_field_or_parameter_declares() {
+        let contract = contract_for(
+            "public type Booking:\n    seats: Int where between(1, 9)\n\naction book(new: Booking) -> Int requires anyone:\n    return new.seats\n\naction find(near: String where len_between(2, 5)) -> String requires anyone:\n    return near\n",
+        );
+        let app = app_tsx(&contract);
+        assert!(app.contains(r#"name: "seats", type: "number", min: 1, max: 9, refused: "Write a number between 1 and 9.""#), "{app}");
+        assert!(app.contains(r#"name: "near", pattern: "[\\s\\S]{2,5}", refused: "Write text of 2 to 5 characters.", required: true"#), "{app}");
     }
 
     #[test]

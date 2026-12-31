@@ -252,7 +252,7 @@ fn a_per_site_argument_of_the_wrong_type_or_count_is_an_error() {
     let err = simulate_approver_source(&path, "IssueRefund", r#"[500, "o-1"]"#, 1.0).expect_err("a number is not a Decimal");
     assert!(err.message.contains("`amount`") && err.message.contains("Decimal"), "{}", err.message);
     let err = simulate_approver_source(&path, "IssueRefund", r#"["5.00"]"#, 1.0).expect_err("one argument short");
-    assert!(err.message.contains("takes 2 argument(s)"), "{}", err.message);
+    assert!(err.message.contains("takes 2 arguments, but"), "{}", err.message);
 }
 
 /// With no `approve_site`, an approval with no agent of its own is an

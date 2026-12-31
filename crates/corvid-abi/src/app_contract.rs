@@ -556,6 +556,23 @@ impl ContractBounds {
         Self { rule_message, ..bounds }
     }
 
+    /// The rule these bounds state, with its author's words, for a reader
+    /// that has the contract and not the program: the starter's form says
+    /// and holds it as Corvid's own forms do. `None` for a slot with no
+    /// rule, or with one of the program's own, which has no bounds.
+    ///
+    /// `len_between(0, n) and not_blank` comes back as `len_between(1, n)
+    /// and not_blank`, which admits the same text.
+    pub fn rule(&self) -> Option<Refinement> {
+        let length = self.min_length.zip(self.max_length);
+        let rule = match (self.minimum, self.maximum) {
+            (Some(min), Some(max)) => Some(Refinement::Between { min, max, message: None }),
+            _ if self.pattern.as_deref() == Some(corvid_ast::NOT_BLANK_PATTERN) => Some(Refinement::NotBlank { length, message: None }),
+            _ => length.map(|(min, max)| Refinement::LenBetween { min, max, message: None }).or_else(|| self.decimal_rule()),
+        };
+        rule.map(|rule| rule.with_message(self.rule_message.clone()))
+    }
+
     /// The rule these bounds state on a `Decimal`, when they state one: a
     /// range, a number of places, or both. Read back from the bounds so a
     /// schema says them in the words the server refuses with
@@ -2534,6 +2551,25 @@ action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), we
         assert!(weight.get("x-corvid-minimum").is_none() && weight.get("minimum").is_none(), "{weight}");
     }
 
+    /// What the starter reads: the rule a slot was declared with.
+    #[test]
+    fn a_rule_is_read_back_from_its_bounds() {
+        let decimal = |text| corvid_decimal::Decimal::parse(text).unwrap();
+        let words = || Some("As we ask".to_string());
+        for (ty, rule) in [
+            ("Int", Refinement::Between { min: 1, max: 9, message: words() }),
+            ("Option<Int>", Refinement::Between { min: 1, max: 9, message: None }),
+            ("String", Refinement::LenBetween { min: 0, max: 5, message: None }),
+            ("String", Refinement::NotBlank { length: None, message: words() }),
+            ("String", Refinement::NotBlank { length: Some((2, 5)), message: None }),
+            ("Decimal", Refinement::DecimalBetween { min: decimal("0.01"), max: decimal("5"), message: words() }),
+            ("Decimal", Refinement::AtMostPlaces { places: 2, range: None, message: None }),
+        ] {
+            assert_eq!(ContractBounds::of(Some(&rule), ty).rule(), Some(rule), "{ty}");
+        }
+        assert_eq!(ContractBounds::default().rule(), None);
+    }
+
     /// A built-in rule's own words are published where the rule is said
     /// in words: as `rule_message` in the contract and as the description
     /// in the schema, on a field of any type. The keys a validator reads
@@ -2567,6 +2603,26 @@ action order(quantity: Int where between(1, 99) else \"Order between 1 and 99\",
         let total = &schema["properties"]["total"];
         assert_eq!(total["x-corvid-max-decimal-places"], 2);
         assert_eq!(total["description"], "an exact decimal number written as a string, such as \"19.99\"; Write a total to the cent");
+    }
+
+    /// The example a `Decimal`'s schema shows is one its rule takes: an
+    /// assistant copies it. `19.99` was shown whatever the rule.
+    #[test]
+    fn a_decimals_example_is_an_amount_its_rule_takes() {
+        let contract = contract_for(
+            "action pay(large: Decimal where between(100, 500), whole: Decimal where at_most_places(0), small: Option<Decimal> where between(0.01, 1), usual: Decimal where between(1, 100)) -> Int requires anyone:
+    return 1
+",
+        );
+        let schema = crate::openapi::action_input_schema(&contract.actions[0], &crate::openapi::request_forms(&contract.types));
+        let example = |name: &str| {
+            let said = schema["properties"][name]["description"].as_str().unwrap_or_else(|| panic!("{schema}")).to_string();
+            said.split("such as \"").nth(1).map(|rest| rest.split('"').next().unwrap().to_string())
+        };
+        assert_eq!(example("large").as_deref(), Some("100"));
+        assert_eq!(example("whole").as_deref(), Some("12"));
+        assert_eq!(example("small").as_deref(), Some("0.50"));
+        assert_eq!(example("usual").as_deref(), Some("19.99"), "the usual one stays where it is taken");
     }
 
     /// A field's label is its schema's `title`, which is what JSON Schema

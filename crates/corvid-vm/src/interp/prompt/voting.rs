@@ -57,7 +57,7 @@ impl<'ir> Interpreter<'ir> {
             }
         }
 
-        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(&rendered), super::images_sent(arg_values));
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(&rendered), super::images_sent(prompt, arg_values, &self.types_by_id));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -132,6 +132,7 @@ impl<'ir> Interpreter<'ir> {
                     &charged_model,
                     response.value,
                     response.usage,
+                    response.from_cache,
                     response.confidence,
                     response.calibration.map(|c| c.actual_correct),
                     span,
@@ -216,6 +217,7 @@ impl<'ir> Interpreter<'ir> {
                         &charged_model,
                         response.value,
                         response.usage,
+                        response.from_cache,
                         response.confidence,
                         response.calibration.map(|c| c.actual_correct),
                         span,

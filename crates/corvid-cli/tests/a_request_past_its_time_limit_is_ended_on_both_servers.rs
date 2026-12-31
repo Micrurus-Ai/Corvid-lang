@@ -11,8 +11,9 @@
 //!
 //! A slow step is a prompt whose test answer waits
 //! (`CORVID_TEST_MOCK_LLM_LATENCY_MS`): `never` waits ten minutes, `soon`
-//! three seconds, longer than the limit, and `item` a second and a half,
-//! inside it.
+//! three seconds, longer than the limit, `item` a second and a half,
+//! inside it, and `outlasting` a little over a minute, longer than the
+//! least time an answer may be kept for retries.
 
 mod serve_support;
 
@@ -48,6 +49,9 @@ prompt soon(question: String) -> String:
     "Answer {question}."
 
 prompt item(question: String) -> String:
+    "Answer {question}."
+
+prompt outlasting(question: String) -> String:
     "Answer {question}."
 
 type Ask:
@@ -88,6 +92,10 @@ action summarize(card: Int) -> String requires authenticated:
 action patient(card: Int) -> String requires authenticated:
     timeout: 60s
     return soon(card.to_string())
+
+action outlast(card: Int) -> String requires authenticated:
+    timeout: 120s
+    return outlasting(card.to_string())
 
 action follow(card: Int) -> String requires authenticated:
     return soon(card.to_string())
@@ -212,8 +220,13 @@ impl Desk {
     /// The program with its database made, a helper who asks and a manager
     /// who decides, on `server`.
     fn open(server: Server) -> Self {
+        Self::open_with(server, PROGRAM)
+    }
+
+    /// [`Self::open`], with `program` in place of the program.
+    fn open_with(server: Server, program: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+        std::fs::write(dir.path().join("main.cor"), program).unwrap();
         corvid(dir.path(), &["migrate", "plan", "main.cor"]);
         corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
         Self::start(server, dir)
@@ -224,6 +237,12 @@ impl Desk {
         std::fs::create_dir_all(&data).unwrap();
         let helper = serve_support::seed_actor(&data, "hana", "helper");
         let manager = serve_support::seed_actor(&data, "mo", "manager");
+        Self::start_signed_in(server, dir, helper, manager)
+    }
+
+    /// [`Self::start`], with its helper and manager already signed in.
+    fn start_signed_in(server: Server, dir: tempfile::TempDir, helper: Vec<(String, String)>, manager: Vec<(String, String)>) -> Self {
+        let data = dir.path().join("state");
         let mut command = match server {
             Server::Serve => {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
@@ -234,7 +253,7 @@ impl Desk {
         };
         // Each call takes the next wait of its prompt's list.
         let every_call = |milliseconds: u64| vec![milliseconds; 20];
-        let waits = json!({ "never": every_call(600_000), "soon": every_call(3_000), "item": every_call(1_500) });
+        let waits = json!({ "never": every_call(600_000), "soon": every_call(3_000), "item": every_call(1_500), "outlasting": every_call(62_000) });
         command
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_TEST_TRACE_DIR", dir.path().join("traces"))
@@ -265,6 +284,17 @@ impl Desk {
             });
         }
         Desk { child, port, dir, helper, manager, log }
+    }
+
+    /// This server killed, as a crash ends it, and `server` started again on
+    /// what it kept.
+    fn killed_and_started_again(mut self, server: Server) -> Self {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let dir = std::mem::replace(&mut self.dir, tempfile::tempdir().unwrap());
+        let (helper, manager) = (self.helper.clone(), self.manager.clone());
+        drop(self);
+        Self::start_signed_in(server, dir, helper, manager)
     }
 
     /// No runner of this server ended by aborting: a runner stopped at its
@@ -613,16 +643,29 @@ fn freeze_held_runs(server: u32, deciding: &std::sync::atomic::AtomicBool, froze
     }
 }
 
+/// Whether the store of kept answers holds `key`, which a call keeps before
+/// it does anything else.
+fn key_is_held(store: &std::path::Path, key: &str) -> bool {
+    rusqlite::Connection::open(store)
+        .ok()
+        .and_then(|store| store.query_row("select seen_ms from answered_calls where key = ?1", [key], |row| row.get::<_, Option<i64>>(0)).ok().flatten())
+        .is_some()
+}
+
 #[cfg(unix)]
-/// While `calling`, freeze each process the server starts after `before`
-/// that has lived half a second, with the processes it starts: the runner
-/// of a slow call, which then cannot stop itself at its limit.
-fn freeze_new_runners(server: u32, before: &[u32], calling: &std::sync::atomic::AtomicBool, frozen: &std::sync::Mutex<Vec<u32>>) {
-    let mut first_seen = std::collections::HashMap::<u32, Instant>::new();
+/// While `calling`, freeze each process the server starts after `before`,
+/// with the processes it starts, once `started` says the call has begun:
+/// the runner of a slow call, which then cannot stop itself at its limit.
+/// A runner frozen before it kept the call's key has run nothing under it,
+/// and a retry is then right to run. A time to live was no sign of that: on
+/// a busy machine half a second was too short.
+fn freeze_new_runners(server: u32, before: &[u32], started: impl Fn() -> bool, calling: &std::sync::atomic::AtomicBool, frozen: &std::sync::Mutex<Vec<u32>>) {
+    while calling.load(std::sync::atomic::Ordering::Acquire) && !started() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     while calling.load(std::sync::atomic::Ordering::Acquire) {
         for runner in children_of(server).into_iter().filter(|pid| !before.contains(pid)) {
-            let seen = *first_seen.entry(runner).or_insert_with(Instant::now);
-            if seen.elapsed() >= Duration::from_millis(500) && !frozen.lock().unwrap().contains(&runner) {
+            if !frozen.lock().unwrap().contains(&runner) {
                 let family: Vec<u32> = std::iter::once(runner).chain(children_of(runner)).collect();
                 for pid in family {
                     let _ = Command::new("kill").args(["-STOP", &pid.to_string()]).status();
@@ -684,13 +727,16 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
 }
 
 /// A keyed call that still runs says so to the store while it runs, on
-/// both servers, so a retry is told it still runs however long it takes;
-/// and once its caller has left, it says so no more, so its key is freed
-/// in time. Read from the store's `seen_ms`, which only that saying
-/// writes.
+/// both servers, so a retry is told it still runs however long it takes.
+/// Once its caller has left, it says so no more, and the server that
+/// stopped it keeps the answer for a call that stopped part way at once,
+/// so its retry is told so and nothing runs again under the key. Read from
+/// the store, where only that saying writes `seen_ms`, and where nothing
+/// but the server writes an answer before a retry arrives.
 #[test]
 fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
     use std::io::Write;
+    let mut names_a_run = Vec::new();
     for server in servers() {
         let desk = Desk::open(server);
         let store = desk.dir.path().join("state").join("answered_calls.sqlite");
@@ -726,7 +772,21 @@ fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
         let after = seen("left-1");
         std::thread::sleep(Duration::from_millis(1_000));
         assert_eq!(seen("left-1"), after, "{server:?}: a call whose caller left says no more that it runs");
+        let kept: Option<i64> = rusqlite::Connection::open(&store).unwrap().query_row("select status from answered_calls where key = 'left-1'", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, Some(409), "{server:?}: the server that stopped the call kept its answer before any retry came");
+
+        // Its retry is told the first call stopped part way, and nothing runs.
+        let retry = desk.send("POST", "/actions/patient", body, &serve_support::with(&desk.helper, ("Idempotency-Key", "left-1")));
+        assert_eq!((retry.status, &retry.body["error"], retry.header("idempotent-replayed")), (409, &json!("call_stopped_part_way"), Some("true")), "{server:?}: {retry:?}");
+        assert_eq!(
+            retry.body["detail"],
+            "the first call with this key stopped before it answered, and may have done part of its work; look at what it did before you send it again with a new key",
+            "{server:?}"
+        );
+        names_a_run.push((server, retry.body.get("run").map(|run| run.is_string())));
     }
+    let named: Vec<Option<bool>> = names_a_run.iter().map(|(_, named)| *named).collect();
+    assert!(named.windows(2).all(|pair| pair[0] == pair[1]), "both servers name the first call's run alike: {names_a_run:?}");
 }
 
 /// A built server that stops a runner itself, because the runner did not
@@ -744,7 +804,8 @@ fn a_runner_the_built_server_stops_leaves_its_late_answer_for_a_retry() {
     let freezer = {
         let (frozen, calling, server_pid) = (frozen.clone(), calling.clone(), desk.child.id());
         let before = children_of(server_pid);
-        std::thread::spawn(move || freeze_new_runners(server_pid, &before, &calling, &frozen))
+        let store = desk.dir.path().join("state").join("answered_calls.sqlite");
+        std::thread::spawn(move || freeze_new_runners(server_pid, &before, || key_is_held(&store, "frozen-1"), &calling, &frozen))
     };
     let answered = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
     calling.store(false, std::sync::atomic::Ordering::Release);
@@ -757,6 +818,92 @@ fn a_runner_the_built_server_stops_leaves_its_late_answer_for_a_retry() {
     answered.is_late("a frozen action");
     let again = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
     assert_eq!((again.status, &again.body, again.header("idempotent-replayed")), (504, &failed(), Some("true")), "{again:?}");
+}
+
+/// A keyed call whose server is killed mid-call, as a crash ends it, is
+/// told to its retry once the server runs again: while the call may still
+/// be running the retry is told so, and once it has been silent for the
+/// store's wait (three sayings) it is told the call stopped part way.
+/// Nothing runs a second time under the key. Before, the key was held for
+/// ten minutes and then given to a second run.
+#[test]
+fn a_keyed_call_whose_server_crashed_tells_its_retry_it_stopped_part_way() {
+    use std::io::Write;
+    for server in servers() {
+        let desk = Desk::open(server);
+        let store = desk.dir.path().join("state").join("answered_calls.sqlite");
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", desk.port)).unwrap();
+        let body = r#"{"card":4}"#;
+        let mut head = format!("POST /actions/patient HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nIdempotency-Key: crash-1\r\n", body.len());
+        for (name, value) in &desk.helper {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        write!(stream, "{head}\r\n{body}").unwrap();
+        let heard = Instant::now() + Duration::from_secs(10);
+        while !key_is_held(&store, "crash-1") {
+            assert!(Instant::now() < heard, "{server:?}: the call was never heard running");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let desk = desk.killed_and_started_again(server);
+        drop(stream);
+        let keyed = serve_support::with(&desk.helper, ("Idempotency-Key", "crash-1"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let told = loop {
+            let retry = desk.send("POST", "/actions/patient", body, &keyed);
+            if retry.status == 409 && retry.body["error"] == "retry_in_progress" && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            break retry;
+        };
+        assert_eq!((told.status, &told.body["error"], told.header("idempotent-replayed")), (409, &json!("call_stopped_part_way"), Some("true")), "{server:?}: {told:?}");
+        let again = desk.send("POST", "/actions/patient", body, &keyed);
+        assert_eq!((again.status, &again.body), (409, &told.body), "{server:?}: the answer is kept for later retries");
+    }
+}
+
+/// A call's own answer is kept for the declared time from when it
+/// answered, not from when it arrived: a call that takes longer than the
+/// declared time still answers a retry sent just after it, and nothing
+/// runs again. (That the key is free once the declared time has passed
+/// since the answer is held by the store's own test, which needs no
+/// minute's wait.)
+#[test]
+fn an_answer_is_kept_for_the_declared_time_from_when_it_answered() {
+    use std::io::{Read, Write};
+    let program = PROGRAM.replace("retries answered for: 1 hours", "retries answered for: 1 minute");
+    for server in servers() {
+        let desk = Desk::open_with(server, &program);
+        let store = desk.dir.path().join("state").join("answered_calls.sqlite");
+        let kept = || -> Option<i64> {
+            let store = rusqlite::Connection::open(&store).ok()?;
+            store.query_row("select status from answered_calls where key = 'outlast-1'", [], |row| row.get(0)).ok().flatten()
+        };
+        // `outlast` takes a little over a minute, longer than the minute
+        // declared. Its caller stays to the end, on a connection of its own,
+        // as the test's client waits twenty seconds at most.
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", desk.port)).unwrap();
+        let body = r#"{"card":1}"#;
+        let mut head = format!("POST /actions/outlast HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nIdempotency-Key: outlast-1\r\n", body.len());
+        for (name, value) in &desk.helper {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        write!(stream, "{head}\r\n{body}").unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+        let mut first = String::new();
+        let _ = stream.read_to_string(&mut first);
+        assert!(first.starts_with("HTTP/1.1 200"), "{server:?}: the first call answered: {first}");
+        assert_eq!(kept(), Some(200), "{server:?}: its answer is kept");
+        let keyed = serve_support::with(&desk.helper, ("Idempotency-Key", "outlast-1"));
+        let retry = desk.send("POST", "/actions/outlast", body, &keyed);
+        assert_eq!(
+            (retry.status, retry.header("idempotent-replayed")),
+            (200, Some("true")),
+            "{server:?}: a retry just after the answer gets it, and nothing runs again: {retry:?}"
+        );
+        assert!(retry.took < Duration::from_secs(10), "{server:?}: the retry was answered from what was kept, not run: {retry:?}");
+    }
 }
 
 #[test]

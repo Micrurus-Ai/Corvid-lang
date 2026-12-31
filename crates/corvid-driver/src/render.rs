@@ -118,13 +118,13 @@ pub fn render_all_pretty(
     for d in diags {
         out.push_str(&render_pretty(d, source_path, source));
     }
-    out.push_str(&format!("\n{} error(s) found.\n", diags.len()));
+    out.push_str(&format!("\n{} found.\n", corvid_ast::counted(diags.len(), "error")));
     out
 }
 
 /// Self-trial round 4 Gap A — same as `render_all_pretty` but with
-/// a warning-shaped header + "N warning(s)" summary instead of
-/// "N error(s) found." Used by `corvid check` to surface
+/// a warning-shaped header + "N warnings" summary instead of
+/// "N errors found." Used by `corvid check` to surface
 /// non-blocking warnings (e.g. `ScheduleNotExecutable`).
 pub fn render_all_pretty_warnings(
     diags: &[Diagnostic],
@@ -135,7 +135,7 @@ pub fn render_all_pretty_warnings(
     for d in diags {
         out.push_str(&render_pretty_with_severity(d, source_path, source, Severity::Warning));
     }
-    out.push_str(&format!("\n{} warning(s).\n", diags.len()));
+    out.push_str(&format!("\n{}.\n", corvid_ast::counted(diags.len(), "warning")));
     out
 }
 

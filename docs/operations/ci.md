@@ -23,22 +23,21 @@ cargo test --workspace
 
 This is the broad compile/test gate for the language platform.
 
-The tests run on four runners at once, as the jobs `workspace tests (cli)`, `workspace tests (built-programs)`, `workspace tests (native)` and `workspace tests (rest)`. What each runs is written once, in `.github/scripts/workspace-test-shard.sh`:
+The tests run on five runners at once, as the jobs `workspace tests (cli-1)`, `(cli-2)`, `(cli-3)`, `(native)` and `(rest)`. What each runs is written once, in `.github/scripts/workspace-test-shard.sh`:
 
 | Shard | What it tests |
 | --- | --- |
-| `cli` | `corvid-abi`, `corvid-differential-verify`, and every `corvid-cli` test file but the two below; also `cargo check --workspace` |
-| `built-programs` | the `corvid-cli` test files that build and run a program for most of their tests: `native_routes` and `build_server` |
+| `cli-1`, `cli-2`, `cli-3` | `corvid-cli`'s test files, dealt evenly by `scripts/test_shard.py`; `cli-1` also its unit tests, `corvid-abi` and `corvid-differential-verify` |
 | `native` | `corvid-host-compliance-tests`, `corvid-codegen-cl` |
 | `rest` | every other package |
 
-`rest` names its packages by excluding the other shards', and a new `corvid-cli` test file lands in `cli`, so neither needs the script edited. The script refuses to run if a file it lists as a built-program test is renamed or removed. `cargo test --workspace` is the one result of the four: it passes only when every shard passed, and it is the check the branch protection rule requires and the later jobs wait on.
+`rest` names its packages by excluding the other shards', and a new `corvid-cli` test file is dealt to one of the three, so neither needs the script edited. `scripts/test_merge_queue_checks.py` holds the names in `ci.yml` to those the script knows. `cargo test --workspace` is the one result of them all: it passes only when every shard passed, and it is the check the branch protection rule requires and the later jobs wait on.
 
 For a change to documentation alone, the `native` shard skips its steps and passes at once, since it reads no documentation. The others still run, because they compile the examples in every page and hold the generated references.
 
-Run as one job the tests took about 39 minutes, 28 of them running test binaries one after another. Split, the slowest shard decides the wait. The first split measured 12, 17 and 26 minutes and was rebalanced. By 2026-12-17 `cli` had grown to 30 to 46 minutes against about 20, 13.5 of them in `native_routes`, so the built-program tests got a shard of their own. If one shard grows much slower than the others, move a package or a test file between them in the script. The timings are in each job's log (`test result: ... finished in`).
+Run as one job the tests took about 39 minutes, 28 of them running test binaries one after another. Split, the slowest shard decides the wait. The first split measured 12, 17 and 26 minutes and was rebalanced. By 2026-12-17 `cli` had grown to 30 to 46 minutes against about 20, 13.5 of them in `native_routes`, so the built-program tests got a shard of their own. By 2026-12-31 `cli` ran 93 minutes of tests, so its files are dealt to three shards: those that build a program first, one to each in turn, and then the rest. By that run's timings the three take 30 to 33 minutes. If they grow slow again, raise `cli_parts` in the script and add the name to the matrix; if another shard does, move a package. The timings are in each job's log (`test result: ... finished in`).
 
-To run one shard locally: `bash .github/scripts/workspace-test-shard.sh cli`.
+To run one shard locally: `bash .github/scripts/workspace-test-shard.sh cli-1`.
 
 ## `python-features`
 

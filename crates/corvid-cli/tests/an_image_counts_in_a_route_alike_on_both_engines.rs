@@ -36,6 +36,16 @@ prompt describe(photo: PromptImage) -> String:
     with max_tokens 50
     "Say what is in {photo}."
 
+prompt describe_if_sent(photo: Option<PromptImage>) -> String:
+    requires: vision
+    with max_tokens 50
+    "Say what is in {photo}."
+
+prompt describe_all(photos: List<PromptImage>) -> String:
+    requires: vision
+    with max_tokens 50
+    "Say what is in {photos}."
+
 prompt summarize(text: String) -> String:
     requires: vision
     with max_tokens 50
@@ -44,7 +54,7 @@ prompt summarize(text: String) -> String:
 agent main() -> String:
     words = summarize("a cat")
     return match io_read_image("photo.png"):
-        Ok(photo) -> words + " / " + describe(photo)
+        Ok(photo) -> words + " / " + describe(photo) + describe_if_sent(Some(photo)) + describe_if_sent(None) + describe_all([photo, photo]) + describe_all([])
         Err(message) -> message
 "#;
 
@@ -101,6 +111,12 @@ fn an_image_counts_in_a_route_alike_on_both_engines() {
     let model_of = |prompt: &str| interpreted.iter().find(|(name, _, _)| name == prompt).map(|(_, model, _)| model.as_str());
     assert_eq!(model_of("summarize"), Some("small"), "text alone goes to the model cheaper per token: {interpreted:?}");
     assert_eq!(model_of("describe"), Some("large"), "a picture goes to the model cheaper for the picture: {interpreted:?}");
+
+    // A picture that may be left out counts when it is sent, and a list
+    // counts each of its own.
+    let models_of = |prompt: &str| interpreted.iter().filter(|(name, _, _)| name == prompt).map(|(_, model, _)| model.as_str()).collect::<Vec<_>>();
+    assert_eq!(models_of("describe_if_sent"), ["large", "small"], "sent, then left out: {interpreted:?}");
+    assert_eq!(models_of("describe_all"), ["large", "small"], "two pictures, then none: {interpreted:?}");
 
     // `describe` is estimated with its picture at `gpt-4o`'s ceiling.
     let (_, _, estimate) = interpreted.iter().find(|(name, _, _)| name == "describe").unwrap();

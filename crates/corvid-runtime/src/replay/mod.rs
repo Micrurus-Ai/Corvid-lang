@@ -2,6 +2,7 @@ mod approval_outcome;
 mod cursor;
 mod differential;
 mod event_classify;
+mod image_arguments;
 mod model_calls;
 pub use model_calls::ReplayedModelCall;
 mod mutation;
@@ -505,7 +506,7 @@ impl ReplaySource {
                                     ..
                                 } if *expected_ok == ok
                                     && expected_result.as_ref() == result
-                                    && expected_error.as_deref() == error
+                                    && same_error(expected_error.as_deref(), error)
                             )
                         },
                         "run_completed",
@@ -528,7 +529,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_run_completion_divergence(RunCompletionDivergence {
                                 step,
@@ -566,7 +567,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_mutation_run_completion_divergence(
                                 RunCompletionDivergence {
@@ -818,7 +819,8 @@ impl ReplaySource {
             } if expected_prompt == prompt
                 && expected_model.as_deref() == recorded_model
                 && expected_model_version.as_deref() == recorded_model_version
-                && Self::rendered_matches(expected_rendered.as_deref(), rendered)
+                && (Self::rendered_matches(expected_rendered.as_deref(), rendered)
+                    || expected_rendered.as_deref().is_some_and(|text| image_arguments::as_sent_today(text, expected_args).iter().any(|text| Self::rendered_matches(Some(text), rendered))))
                 && Self::llm_args_match(expected_args, args)
                 && reply_type::matches(expected_output_schema.as_ref(), output_schema)
         )
@@ -969,6 +971,7 @@ impl ReplaySource {
         let rendered = self.redaction.recorded_text(rendered);
         let rendered: &str = &rendered;
         let mut replayed_chunk_boundaries: Option<Vec<u64>> = None;
+        let mut from_cache = false;
         // A streamed prompt's result is recorded when its stream ends,
         // after the events of the loop that read it, so it is read from
         // wherever it lies ahead; any other call's result comes next.
@@ -1017,6 +1020,7 @@ impl ReplaySource {
                             ),
                         )
                         .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema, live_req.output_type))?;
+                    from_cache = cursor.answered_from_cache(&self.events);
                     let result_step = display_step(cursor.next_event_step(&self.events));
                     let recorded_result = match next_result(&mut cursor) {
                         TraceEvent::LlmResult {
@@ -1115,6 +1119,9 @@ impl ReplaySource {
                 self.scrubbed_results.warn_if_redacted("prompt", prompt, &recorded_result);
                 let mut resp = LlmResponse::new(recorded_result, TokenUsage::default());
                 resp.chunk_boundaries = replayed_chunk_boundaries;
+                // It cost the recorded run nothing, so a budget that run
+                // stayed within is not passed by its replay.
+                resp.from_cache = from_cache;
                 Ok(resp)
             }
             ReplayMode::Differential { .. } => {
@@ -1547,6 +1554,36 @@ mod tests {
         assert!(matches_recorded("Who is \"the oldest\"", "Who is \"the oldest\""));
     }
 
+    /// A call recorded when an image that may be left out, or a list of
+    /// images, was written into the text matches the call that sends it as
+    /// pictures. Another image, or other words around it, is another call.
+    #[test]
+    fn a_call_recorded_with_its_images_as_text_matches_one_that_sends_them() {
+        let image = |data: &str| serde_json::json!({ "media_type": "image/png", "data_base64": data });
+        let matches = |recorded_arg: serde_json::Value, live_arg: serde_json::Value, live: &str| {
+            let recorded = TraceEvent::LlmCall {
+                output_type: None,
+                ts_ms: 1,
+                run_id: "run".into(),
+                prompt: "look".into(),
+                model: None,
+                model_version: None,
+                rendered: Some(format!("Look at {recorded_arg}.")),
+                args: vec![recorded_arg],
+                sampling: None,
+                output_schema: None,
+            };
+            ReplaySource::llm_call_matches(&recorded, "look", None, None, live, &[live_arg], None)
+        };
+        let two = serde_json::json!([image("AAAA"), image("BBBB")]);
+        assert!(matches(image("AAAA"), image("AAAA"), "[user] Look at [image]."), "the first request is a user's message");
+        assert!(matches(image("AAAA"), image("AAAA"), "Look at [image]."), "a repair's retry is its bare text");
+        assert!(matches(two.clone(), two.clone(), "Look at [image], [image]."));
+        assert!(!matches(image("AAAA"), image("BBBB"), "Look at [image]."), "another picture");
+        assert!(!matches(image("AAAA"), image("AAAA"), "Study [image]."), "other words");
+        assert!(!matches(serde_json::json!("AAAA"), serde_json::json!("AAAA"), "Look at [image]."), "text is not an image");
+    }
+
     /// A made-up secret, set in the environment by the tests that use it.
     /// Its name and value are this module's own, so no other test that
     /// reads the environment meets it.
@@ -1718,6 +1755,15 @@ mod tests {
         assert!(message.contains("Basic <redacted>"), "the live call is shown redacted");
         assert!(!message.contains(OLD_TRACE_SECRET), "a divergence message printed the secret");
     }
+}
+
+/// Whether a run ended with the same failure it was recorded with. A
+/// record written by an earlier release carries the failure's place as
+/// `[141..149] ` before its words; that place moves whenever the source is
+/// edited, and the words are what the run said, so the place is left out
+/// on both sides.
+fn same_error(recorded: Option<&str>, live: Option<&str>) -> bool {
+    recorded.map(crate::source_position::without_position) == live.map(crate::source_position::without_position)
 }
 
 /// A tool call's recorded result: the next event, or for a streamed call

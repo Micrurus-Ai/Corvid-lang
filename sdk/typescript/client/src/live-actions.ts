@@ -14,15 +14,25 @@ export class ActionOutcomeUnknown extends Error {
 
 interface ActionChannel {
   callIfOpen(action: string, input: LiveInput): Promise<Response> | undefined;
+  takesActions(): boolean;
+}
+
+/** The page's live connection, for calls to the page's own server. */
+function pageChannel(baseUrl: string): Partial<ActionChannel> | undefined {
+  if (typeof window === "undefined") return;
+  const base = new URL(baseUrl || "/", location.href);
+  if (base.origin !== location.origin || base.pathname !== "/" || base.username || base.password || base.search || base.hash) return;
+  return (window as Window & { [pageLive]?: Partial<ActionChannel> })[pageLive];
+}
+
+/** Whether `callOnLivePage` would send an action now: the connection opens and closes, so ask each time. */
+export function livePageTakesActions(baseUrl: string): boolean {
+  return pageChannel(baseUrl)?.takesActions?.() ?? false;
 }
 
 /** Fall back only before sending. A rejected promise must never trigger another mutation. */
 export function callOnLivePage(baseUrl: string, action: string, input: LiveInput): Promise<Response> | undefined {
-  if (typeof window === "undefined") return;
-  const base = new URL(baseUrl || "/", location.href);
-  if (base.origin !== location.origin || base.pathname !== "/" || base.username || base.password || base.search || base.hash) return;
-  const page = window as Window & { [pageLive]?: Partial<ActionChannel> };
-  return page[pageLive]?.callIfOpen?.(action, input);
+  return pageChannel(baseUrl)?.callIfOpen?.(action, input);
 }
 
 interface Pending {

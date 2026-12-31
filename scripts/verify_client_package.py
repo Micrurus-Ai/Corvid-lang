@@ -2,8 +2,9 @@
 
     python scripts/verify_client_package.py --cli target/debug/corvid
 
-It builds the package, checks which files are in it, installs the packed file
-into a new project, writes the market watchlist's client there, type-checks
+It builds the package, checks that the copies of its modules a Corvid page
+loads are what it builds, checks which files are in the package, installs the
+packed file into a new project, writes the market watchlist's client there, type-checks
 that project and runs it. Nothing is published. It needs Node and npm.
 """
 import argparse
@@ -73,6 +74,18 @@ for (const body of [{ error: "invalid_input", refused: [entry] }, { error: "not_
   globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 400 })) as typeof fetch;
   console.log(await new CorvidClient({ baseUrl: "http://127.0.0.1:9" }).action("rename", {}).then(() => "ok", beside));
 }
+
+// An action that returns a `Conflict` answers it with 409, and the server
+// answers its own refusals of a retry with 409 too. The first is the
+// action's answer. The others are thrown, and say their name.
+const conflict = { tag: "err", err: { tag: "variant", variant: "Changed", fields: [{ card: 3 }] } };
+const stopped = { error: "call_stopped_part_way", detail: "the first call with this key stopped", run: "run-7" };
+const named = (error: unknown) => (error instanceof CorvidError ? `${error.code} ${error.message}` : `other ${error}`);
+for (const body of [conflict, stopped, { error: "retry_in_progress" }, "a proxy's words"]) {
+  globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 409 })) as typeof fetch;
+  const call = new CorvidClient({ baseUrl: "http://127.0.0.1:9" }).action("claim", {}, 409);
+  console.log(await call.then((answer) => `answered ${JSON.stringify(answer)}`, named));
+}
 """
 
 
@@ -126,6 +139,19 @@ def packed(npm: str, package: Path, source: Path, work: Path) -> Path:
     return file
 
 
+# Written by hand and not compiled: `page_forms.rs` holds it to the client's own rule.
+BY_HAND = {"returned-error.js"}
+
+
+def stale_page_modules(source: Path) -> list[str]:
+    """The modules in `browser/`, which Corvid's pages load, that are not what `src/` compiles to."""
+    def text(file: Path) -> str:
+        return file.read_text(encoding="utf-8") if file.exists() else ""
+
+    copies = [file for file in sorted((source / "browser").glob("*.js")) if file.name not in BY_HAND]
+    return [file.name for file in copies if text(file) != text(source / "dist" / file.name)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", type=Path, required=True, help="the corvid to write the client with")
@@ -141,7 +167,12 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        client = packed(npm, CLIENT, built(npm, CLIENT, work), work)
+        source = built(npm, CLIENT, work)
+        if stale := stale_page_modules(source):
+            sys.exit(f"The page's copy in {CLIENT.name}/browser is not what src/ compiles to: {', '.join(stale)}. "
+                     "Run `npm ci` and `npm run build` there, and copy each from dist/.")
+        print("The modules a page loads are what the client compiles to")
+        client = packed(npm, CLIENT, source, work)
 
         project = work / "project"
         project.mkdir()
@@ -172,7 +203,11 @@ def main() -> None:
         api.write_text(api.read_text(encoding="utf-8").replace('"./types"', '"./types.js"'), encoding="utf-8")
         text = run([node, "main.js"], project)
         by_hand = ["returned Not a list.", "refused 422", "returned No prices.", "refused 409", "returned No prices.",
-                   "400 [name: Write a name.]", "400 []"]
+                   "400 [name: Write a name.]", "400 []",
+                   'answered {"tag":"err","err":{"tag":"variant","variant":"Changed","fields":[{"card":3}]}}',
+                   "call_stopped_part_way Corvid request failed with status 409: call_stopped_part_way: the first call with this key stopped",
+                   "retry_in_progress Corvid request failed with status 409: retry_in_progress",
+                   "undefined Corvid request failed with status 409"]
         if text.splitlines() != ["returned No prices.", "refused 403", *by_hand]:
             sys.exit(f"The installed client did not run as expected:\n{text}")
         print("The installed package runs in Node")

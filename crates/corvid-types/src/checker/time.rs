@@ -28,7 +28,7 @@ use crate::errors::{TypeError, TypeErrorKind};
 use crate::types::Type;
 use corvid_ast::{BinaryOp, Expr, Ident, Span};
 
-fn is_time(t: &Type) -> bool {
+pub(super) fn is_time(t: &Type) -> bool {
     matches!(t, Type::Duration | Type::Instant | Type::ZonedTime | Type::TimeZone)
 }
 

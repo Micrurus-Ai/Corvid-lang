@@ -26,6 +26,16 @@ export interface RefusedEntry {
   readonly value?: unknown;
 }
 
+function serverWord(body: unknown, key: "error" | "detail"): string | undefined {
+  const said = body && typeof body === "object" ? (body as Record<string, unknown>)[key] : undefined;
+  return typeof said === "string" && said ? said : undefined;
+}
+
+/** The server's own words, so an error nobody caught says why. */
+function serverWords(body: unknown): string[] {
+  return [serverWord(body, "error"), serverWord(body, "detail")].filter((said) => said !== undefined);
+}
+
 export class CorvidError extends Error {
   /**
    * @param status HTTP status code.
@@ -36,8 +46,24 @@ export class CorvidError extends Error {
     readonly body: unknown,
     message?: string,
   ) {
-    super(message ?? `Corvid request failed with status ${status}`);
+    super([message ?? `Corvid request failed with status ${status}`, ...serverWords(body)].join(": "));
     this.name = "CorvidError";
+  }
+
+  /**
+   * The server's own name for the refusal, such as `not_granted`, or
+   * `undefined` when it gave none. Two names answer a call sent again with
+   * the same `Idempotency-Key`, both with status `409`:
+   *
+   * - `retry_in_progress`: the first call still runs. Wait, then send it
+   *   again with the same key.
+   * - `call_stopped_part_way`: the first call stopped before it answered
+   *   and may have done part of its work. Tell the person so and look at
+   *   what it did (`body.run` names its run when the server knows it).
+   *   Only then send it again, with a new key.
+   */
+  get code(): string | undefined {
+    return serverWord(this.body, "error");
   }
 
   /**

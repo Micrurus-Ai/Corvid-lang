@@ -12,6 +12,6 @@ The record of a write is kept in the same database as the table, in a table name
 
 This runs on the interpreter and in a built program, and each finishes a job the other began. A job that began on an earlier release resumes: what its journal holds is answered, and each table operation is made once from then on.
 
-Not built yet: a write inside a function that a prompt calls can still repeat if the job stops straight after it; a finished job's rows in `corvid_job_writes` are not removed; `corvid migrate plan` does not write the table.
+Not built yet: a finished job's rows in `corvid_job_writes` are not removed; `corvid migrate plan` does not write the table.
 
 The reference is [tables, "In a durable job"](../docs/reference/tables.md#in-a-durable-job), and [durability](../docs/book/10-agents.md#durability).

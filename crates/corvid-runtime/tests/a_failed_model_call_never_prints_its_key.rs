@@ -18,6 +18,10 @@ use std::net::TcpListener;
 use corvid_runtime::rag::{OllamaEmbedder, RagEmbedder};
 use corvid_runtime::{GeminiAdapter, LlmAdapter, LlmRequest, OllamaAdapter, OpenAiCompatibleAdapter};
 
+#[path = "support/closed_port.rs"]
+mod closed_port;
+use closed_port::closed_port;
+
 const KEY: &str = "fake-key-for-a-test";
 const PASSWORD: &str = "fake-password-for-a-test";
 
@@ -38,10 +42,7 @@ fn request(model: &str) -> LlmRequest {
 
 /// An address on a port nothing listens on, carrying a password and a key.
 fn closed_address() -> String {
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = closed.local_addr().unwrap().port();
-    drop(closed);
-    format!("http://someone:{PASSWORD}@127.0.0.1:{port}")
+    format!("http://someone:{PASSWORD}@127.0.0.1:{}", closed_port())
 }
 
 /// A server that answers every connection with `reply` and then closes.
@@ -69,6 +70,17 @@ const SERVER_ERROR: &str = "HTTP/1.1 500 Internal Server Error\r\ncontent-length
 fn assert_no_secret(what: &str, message: &str) {
     assert!(!message.contains(KEY), "{what} printed the key");
     assert!(!message.contains(PASSWORD), "{what} printed the password");
+}
+
+/// The port stays refused while other servers of these tests are given
+/// theirs: one of them once got the port this file had given back.
+#[test]
+fn a_closed_port_is_given_to_no_server() {
+    let closed = closed_port();
+    let others: Vec<TcpListener> = (0..200).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+    assert!(others.iter().all(|other| other.local_addr().unwrap().port() != closed));
+    assert!(TcpListener::bind(("127.0.0.1", closed)).is_err(), "the port is taken");
+    assert!(std::net::TcpStream::connect(("127.0.0.1", closed)).is_err(), "and nothing answers on it");
 }
 
 #[tokio::test]

@@ -51,7 +51,7 @@ If you remove the `approve` line, the compiler fails:
 [E0101] error: dangerous tool `refund` called without a prior `approve`
     │ Help: add `approve Refund(arg1, arg2)` on the line before this call
 
-1 error(s) found.
+1 error found.
 ```
 
 The derived form fails the same way, naming the declaration that
@@ -304,7 +304,7 @@ Four things make the wait possible, and the compiler asks for each one by name i
 | `expires_ms:` | How long a request waits before it expires unapproved. `900000` is fifteen minutes. |
 | `risk:` | A label of your own for what kind of action this is, recorded with each request. |
 | `data:` | A label of your own for the kind of data it touches, recorded with each request. |
-| `max_cost_usd:` | The cost limit recorded with each request. `$0.0` for an action that spends nothing. |
+| `max_cost_usd:` | The cost limit recorded with each request and shown to the reviewer. `$0.0` for an action that spends nothing; the reviewer is then shown no limit. |
 | `irreversible:` | Whether the action can be undone, recorded with each request. |
 
 ### Try it on your own computer

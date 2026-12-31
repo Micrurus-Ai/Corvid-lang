@@ -129,6 +129,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_job_argument_without_form`: refuses the selected agent's
     /// argument whose type has no JSON form, as the interpreter does.
     pub job_argument_without_form: FuncId,
+    /// `corvid_job_argument_by_written_type`: [`Self::job_argument`] for
+    /// an argument read first by a plan of its type as the program writes
+    /// it, which refuses an item with no JSON form as the interpreter does.
+    pub job_argument_by_written_type: FuncId,
     /// `corvid_stream_generate`: opens a streaming agent's stream (NS-6b).
     pub stream_generate: FuncId,
     /// `corvid_stream_split_by`: `stream.split_by(field)`.
@@ -421,6 +425,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_prompt_select_by_requirements`: the model for a prompt with
     /// a `requires:` or an `output_format:`.
     pub prompt_select_by_requirements: FuncId,
+    /// `corvid_prompt_images_in_text` and `corvid_prompt_images_count`: an
+    /// argument whose images are known only as the program runs.
+    pub prompt_images_in_text: FuncId,
+    pub prompt_images_count: FuncId,
     pub citation_check: FuncId,
     pub trace_run_started: FuncId,
     /// `corvid_trace_run_completed_json`: a run's result as public JSON text.
@@ -447,10 +455,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// for`'s body for each item and answers the list of results (native
     /// parallel arms NP-4).
     pub parallel_for: FuncId,
-    /// Each `parallel:` block's plan text, keyed by the agent its first
-    /// arm calls, and each `parallel for`'s, keyed by the agent its body
-    /// calls (`lowering::parallel::group_plans`).
-    pub parallel_plans: HashMap<DefId, String>,
+    /// Each `parallel:` block's and `parallel for`'s plan text, keyed by
+    /// the group's form, arm names and callees
+    /// (`lowering::parallel::group_plans`).
+    pub parallel_plans: HashMap<crate::lowering::parallel::GroupKey, String>,
     /// `corvid_deadline_begin(ms)` and `corvid_deadline_end()`: a
     /// `try ... timeout` attempt's deadline (TE-3e).
     pub deadline_begin: FuncId,

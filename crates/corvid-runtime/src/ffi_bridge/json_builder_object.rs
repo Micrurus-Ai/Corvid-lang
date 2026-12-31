@@ -11,6 +11,8 @@
 //! only as the object itself ([`super::json_builder_exports`]).
 //! (`docs/proposals/a-built-program-builds-json.md`)
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +29,11 @@ extern "C" {
 /// A new native `JsonBuilder` object holding `builder`, with one reference.
 pub(crate) fn new_json_builder_object(builder: Builder) -> *mut c_void {
     let boxed = Box::into_raw(Box::new(builder));
+    // SAFETY: the typeinfo is the C allocator's static for this type, and
+    // `corvid_alloc_typed` stops the program sooner than answer null.
     let payload = unsafe { corvid_alloc_typed(8, std::ptr::addr_of!(corvid_typeinfo_JsonBuilder).cast()) };
+    // SAFETY: `payload` is the fresh 8-byte, 8-aligned payload just
+    // allocated, which no one else holds yet.
     unsafe { payload.cast::<*mut Builder>().write(boxed) };
     payload.cast()
 }
@@ -37,7 +43,11 @@ pub(crate) fn new_json_builder_object(builder: Builder) -> *mut c_void {
 /// # Safety
 /// `object` must be a live native `JsonBuilder` object.
 pub(crate) unsafe fn json_builder_of<'a>(object: *const c_void) -> &'a Builder {
+    // SAFETY: the caller promises `object` is a live object of this type,
+    // whose payload holds the box's pointer.
     let boxed = unsafe { object.cast::<*const Builder>().read() };
+    // SAFETY: the box lives until the allocator frees the object, which
+    // the caller's live reference keeps from happening.
     unsafe { &*boxed }
 }
 
@@ -51,9 +61,14 @@ pub unsafe extern "C" fn corvid_json_builder_drop_payload(payload: *mut c_void) 
         return;
     }
     let slot = payload.cast::<*mut Builder>();
+    // SAFETY: `payload` is non-null and is the payload of the object being
+    // freed, whose first 8 bytes hold the box's pointer.
     let boxed = unsafe { slot.read() };
     if !boxed.is_null() {
+        // SAFETY: the same slot, cleared so a second call drops nothing.
         unsafe { slot.write(std::ptr::null_mut()) };
+        // SAFETY: `boxed` came from `Box::into_raw` when the object was made,
+        // and the slot no longer holds it, so it is dropped once.
         drop(unsafe { Box::from_raw(boxed) });
     }
 }
@@ -65,6 +80,7 @@ pub unsafe extern "C" fn corvid_json_builder_drop_payload(payload: *mut c_void) 
 /// # Safety
 /// Both slots must hold live native `JsonBuilder` objects.
 pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
+    // SAFETY: the caller promises both slots hold live objects of this type.
     unsafe { corvid_json_builder_eq(left as *const c_void, right as *const c_void) == 1 }
 }
 
@@ -75,7 +91,9 @@ pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
 /// Both must be live native `JsonBuilder` objects.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_json_builder_eq(a: *const c_void, b: *const c_void) -> i64 {
-    i64::from(Arc::ptr_eq(unsafe { json_builder_of(a) }, unsafe { json_builder_of(b) }))
+    // SAFETY: the caller promises both are live `JsonBuilder` objects.
+    let (a, b) = unsafe { (json_builder_of(a), json_builder_of(b)) };
+    i64::from(Arc::ptr_eq(a, b))
 }
 
 /// A `JsonBuilder` as a program's printed result shows it on its own
@@ -85,5 +103,7 @@ pub unsafe extern "C" fn corvid_json_builder_eq(a: *const c_void, b: *const c_vo
 /// `builder` must be a live native `JsonBuilder` object.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_json_builder_display(builder: *const c_void) -> crate::abi::CorvidString {
-    super::strings::string_from_rust(crate::json::shown_builder(unsafe { json_builder_of(builder) }))
+    // SAFETY: the caller promises `builder` is a live `JsonBuilder` object.
+    let builder = unsafe { json_builder_of(builder) };
+    super::strings::string_from_rust(crate::json::shown_builder(builder))
 }

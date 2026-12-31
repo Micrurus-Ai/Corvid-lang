@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use crate::approval_authorization::ApprovalActorContext;
 use crate::approval_decider::ApprovalDecider;
-use crate::approval_queue::{ApprovalQueueRuntime, DecisionBegin};
+use crate::approval_queue::{ApprovalQueueRuntime, DecisionBegin, WhetherItRan};
 use crate::approval_reviewer::ReviewerRefusal;
 use crate::errors::RuntimeError;
 use crate::tracing::now_ms;
@@ -30,8 +30,9 @@ pub enum CannotBegin {
     InProgress,
     /// A decision was begun by `begun_by`, which is gone.
     Interrupted { begun_by: String, since_ms: u64 },
-    /// The approval was decided meanwhile; this is its status.
-    AlreadyDecided(String),
+    /// The approval was decided meanwhile; this is its status, and whether
+    /// its request ran.
+    AlreadyDecided(String, WhetherItRan),
     /// The store could not be read or written.
     Store(String),
 }
@@ -43,7 +44,7 @@ impl CannotBegin {
         match self {
             Self::InProgress => ReviewerRefusal::DecisionInProgress { id },
             Self::Interrupted { since_ms, .. } => ReviewerRefusal::DecisionInterrupted { id, since_ms },
-            Self::AlreadyDecided(status) => ReviewerRefusal::AlreadyDecided { id, status },
+            Self::AlreadyDecided(status, ran) => ReviewerRefusal::AlreadyDecided { id, status, ran },
             Self::Store(detail) => ReviewerRefusal::QueueFailed { detail },
         }
     }
@@ -85,7 +86,11 @@ pub fn begin(
             tenant_id: tenant_id.to_string(),
             give_back: true,
         }),
-        Ok(DecisionBegin::NotPending(status)) => Err(CannotBegin::AlreadyDecided(status)),
+        Ok(DecisionBegin::NotPending(status)) => {
+            let record = queue.get(id).ok().flatten();
+            let ran = record.and_then(|record| queue.whether_it_ran(&record).ok()).unwrap_or(WhetherItRan::MayHaveRun);
+            Err(CannotBegin::AlreadyDecided(status, ran))
+        }
         Ok(DecisionBegin::InProgress(begun)) => {
             let alive = begun.decider != decider.name() && data_dir.is_some_and(|dir| ApprovalDecider::is_alive(dir, &begun.decider));
             if alive {
@@ -232,7 +237,7 @@ mod tests {
         begun.approve_after_running(&reviewer(), "approved").unwrap();
         drop(begun);
         assert_eq!(status(&queue), "approved");
-        assert!(matches!(begin(&queue, &decider, None, "a", "org-1"), Err(CannotBegin::AlreadyDecided(status)) if status == "approved"));
+        assert!(matches!(begin(&queue, &decider, None, "a", "org-1"), Err(CannotBegin::AlreadyDecided(status, WhetherItRan::Ran)) if status == "approved"));
     }
 
     /// A decision found under the caller's own name is one it began and

@@ -177,6 +177,7 @@ impl PromptFunctions for InterpreterFunctions<'_, '_> {
             &self.req.rendered,
             response.usage,
             super::cost::reply_text_bytes(&response.value),
+            response.from_cache,
             self.span,
         )?;
         interp.charge_cost(cost, self.span)

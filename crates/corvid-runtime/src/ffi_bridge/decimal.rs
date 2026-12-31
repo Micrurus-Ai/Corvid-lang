@@ -1,4 +1,4 @@
-//! Native entry points for `Decimal` (B06).
+//! Native entry points for `Decimal`.
 //!
 //! Native code holds a `Decimal` as a Corvid String containing its
 //! exact canonical text, the text `Decimal::to_string` writes and the
@@ -11,6 +11,8 @@
 //! Operands are borrowed; a returned String is a fresh +1 the caller
 //! owns. A `DecimalError` stops the program the way the interpreter's
 //! arithmetic error does, with the same message.
+
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use super::native_scalar::{canonical, slot_string};
 use super::strings::{borrow_corvid_string, string_from_rust, string_from_str};
@@ -33,6 +35,7 @@ impl super::outage::Placeholder for Decimal {
 /// `value` must be a live Corvid string written by this module or by a
 /// compiler-emitted Decimal literal.
 pub(crate) unsafe fn decimal_of(value: &CorvidString) -> Decimal {
+    // SAFETY: the caller gives a live Decimal string.
     unsafe { canonical(value, "Decimal", Decimal::parse) }
 }
 
@@ -48,6 +51,7 @@ macro_rules! decimal_binary {
         /// Both operands must be live native Decimal strings.
         #[no_mangle]
         pub unsafe extern "C" fn $symbol(left: CorvidString, right: CorvidString) -> CorvidString {
+            // SAFETY: the operands are live Decimal strings, as the caller promises.
             let (a, b) = unsafe { (decimal_of(&left), decimal_of(&right)) };
             text_of(checked(a.$method(&b)))
         }
@@ -65,6 +69,7 @@ decimal_binary!(corvid_decimal_rem, checked_rem);
 /// The operand must be a live native Decimal string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_negate(value: CorvidString) -> CorvidString {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     text_of(unsafe { decimal_of(&value) }.negate())
 }
 
@@ -74,6 +79,7 @@ pub unsafe extern "C" fn corvid_decimal_negate(value: CorvidString) -> CorvidStr
 /// The operand must be a live native Decimal string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_abs(value: CorvidString) -> CorvidString {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     text_of(unsafe { decimal_of(&value) }.abs())
 }
 
@@ -84,6 +90,7 @@ pub unsafe extern "C" fn corvid_decimal_abs(value: CorvidString) -> CorvidString
 /// Both operands must be live native Decimal strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_compare(left: CorvidString, right: CorvidString) -> i64 {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     let (a, b) = unsafe { (decimal_of(&left), decimal_of(&right)) };
     a.cmp(&b) as i64
 }
@@ -96,6 +103,7 @@ pub unsafe extern "C" fn corvid_decimal_compare(left: CorvidString, right: Corvi
 /// All three must be live native Decimal strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_outside(value: CorvidString, min: CorvidString, max: CorvidString) -> i64 {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     let (value, min, max) = unsafe { (decimal_of(&value), decimal_of(&min), decimal_of(&max)) };
     i64::from(!corvid_ast::Refinement::DecimalBetween { min, max, message: None }.admits_decimal(&value))
 }
@@ -110,7 +118,9 @@ pub unsafe extern "C" fn corvid_decimal_outside(value: CorvidString, min: Corvid
 /// when `ranged` is 1.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_breaks_places(value: CorvidString, places: i64, ranged: i64, min: CorvidString, max: CorvidString) -> i64 {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     let value = unsafe { decimal_of(&value) };
+    // SAFETY: when `ranged` is 1 the bounds are live Decimal strings, as the caller promises.
     let range = (ranged != 0).then(|| unsafe { corvid_ast::DecimalRange { min: decimal_of(&min), max: decimal_of(&max) } });
     let places = u8::try_from(places).expect("the checker holds places to 0 through 28");
     i64::from(!corvid_ast::Refinement::AtMostPlaces { places, range, message: None }.admits_decimal(&value))
@@ -134,6 +144,7 @@ pub extern "C" fn corvid_decimal_from_float(value: f64) -> CorvidString {
 /// The operand must be a live native Decimal string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_to_float(value: CorvidString) -> f64 {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     unsafe { decimal_of(&value) }.to_float()
 }
 
@@ -143,6 +154,7 @@ pub unsafe extern "C" fn corvid_decimal_to_float(value: CorvidString) -> f64 {
 /// The operand must be a live native Decimal string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_to_int_truncated(value: CorvidString) -> i64 {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     checked(unsafe { decimal_of(&value) }.to_int_truncated())
 }
 
@@ -152,6 +164,7 @@ pub unsafe extern "C" fn corvid_decimal_to_int_truncated(value: CorvidString) ->
 /// The operand must be a live native Decimal string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_decimal_scale(value: CorvidString) -> i64 {
+    // SAFETY: the operands are live Decimal strings, as the caller promises.
     i64::from(unsafe { decimal_of(&value) }.scale())
 }
 
@@ -163,6 +176,7 @@ macro_rules! decimal_rounding {
         /// The operand must be a live native Decimal string.
         #[no_mangle]
         pub unsafe extern "C" fn $round(value: CorvidString, places: i64) -> CorvidString {
+            // SAFETY: the operands are live Decimal strings, as the caller promises.
             text_of(checked(unsafe { decimal_of(&value) }.round(places, $mode)))
         }
 
@@ -172,6 +186,7 @@ macro_rules! decimal_rounding {
         /// Both operands must be live native Decimal strings.
         #[no_mangle]
         pub unsafe extern "C" fn $divide(left: CorvidString, right: CorvidString, places: i64) -> CorvidString {
+            // SAFETY: the operands are live Decimal strings, as the caller promises.
             let (a, b) = unsafe { (decimal_of(&left), decimal_of(&right)) };
             text_of(checked(a.divide(&b, places, $mode)))
         }
@@ -200,6 +215,7 @@ decimal_rounding!(corvid_decimal_round_ceiling, corvid_decimal_divide_round_ceil
 /// written String is owned by the Result.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_string_parse_decimal(value: CorvidString, payload: *mut CorvidString) -> i64 {
+    // SAFETY: the receiver is live for this call.
     let text = unsafe { borrow_corvid_string(&value) };
     let (tag, written) = match Decimal::parse_user_text(text) {
         Ok(decimal) => (0, decimal.to_string()),
@@ -217,6 +233,7 @@ pub unsafe extern "C" fn corvid_string_parse_decimal(value: CorvidString, payloa
 /// # Safety
 /// Both slots must hold live native Decimal strings.
 pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
+    // SAFETY: both slots hold live Decimal strings, as the caller promises.
     unsafe { decimal_of(&slot_string(left)) == decimal_of(&slot_string(right)) }
 }
 
@@ -226,5 +243,6 @@ pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
 /// # Safety
 /// The slot must hold a live native Decimal string.
 pub(crate) unsafe fn slot_hash(slot: u64, mut state: &mut dyn std::hash::Hasher) {
+    // SAFETY: the slot holds a live Decimal string, as the caller promises.
     std::hash::Hash::hash(&unsafe { decimal_of(&slot_string(slot)) }, &mut state);
 }

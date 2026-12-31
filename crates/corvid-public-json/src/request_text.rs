@@ -197,6 +197,14 @@ pub fn field_texts<'a>(given: &'a [String], shape: corvid_types::text_parameters
     })
 }
 
+/// The text a refusal of a field's texts is about: for a repeated field
+/// the first one that does not `read` as an item, which reading the list
+/// stopped at, and for any other field the first one sent.
+pub fn refused_text<'a>(given: &'a [String], repeated: bool, reads: impl Fn(&str) -> bool) -> Option<&'a str> {
+    let refused = if repeated { given.iter().find(|text| !reads(text)) } else { None };
+    refused.or(given.first()).map(String::as_str)
+}
+
 /// The refusal of each field of a posted form that nobody declared, by
 /// name, up to [`crate::MOST_REFUSED`]: what a JSON body's undeclared key
 /// is refused with, so a mistake is told however it was sent

@@ -150,3 +150,22 @@ fn a_built_program_with_no_table_runs_with_nothing_beside_it() {
     assert_eq!(start_built(dir.path()), (Some(0), "42".to_string(), String::new()));
     assert!(!dir.path().join("migrations").exists());
 }
+
+/// A table in memory can be made by no migration. Both say so and ask for a
+/// file; they used to ask for a migration, which was planned, applied, and
+/// changed nothing.
+#[test]
+fn a_table_in_memory_is_refused_with_what_would_help_on_both() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), NEVER_TOUCHED.replace("books.sqlite", ":memory:")).unwrap();
+    let refused = what_run_refuses_with(dir.path());
+    assert!(refused.starts_with("database `library` is kept in memory") && refused.contains("location: \"library.sqlite\""), "{refused}");
+    build(dir.path());
+    let (status, out, err) = start_built(dir.path());
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{err}");
+    assert!(err.ends_with(&format!(" did not start: {refused}")), "{err}");
+    // What the refusal says to do works.
+    std::fs::write(dir.path().join("main.cor"), NEVER_TOUCHED.replace("books.sqlite", "library.sqlite")).unwrap();
+    migrate(dir.path());
+    assert_eq!(run(dir.path()), (Some(0), "no table was read".to_string(), String::new()));
+}

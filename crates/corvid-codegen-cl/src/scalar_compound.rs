@@ -1,6 +1,6 @@
 //! Compound assignment on a local of a text-held scalar type (`Decimal`,
 //! `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale`),
-//! or on a grounded number (grounded methods GM-4a), whose `+` makes a new
+//! on text itself (`said += line`), or on a grounded number (grounded methods GM-4a), whose `+` makes a new
 //! grounded number carrying both operands' sources.
 //!
 //! `total += line.price` on a `Decimal` local means exactly
@@ -27,23 +27,30 @@ use corvid_resolve::LocalId;
 use corvid_types::Type;
 
 /// Whether `stmt` is a compound assignment this module rewrites: a local
-/// of a text-held scalar type or a grounded number, with no field or index
-/// path.
+/// of a text-held scalar type, of text or a grounded number, with no field
+/// or index path.
 pub fn native_scalar_compound(stmt: &IrStmt) -> bool {
     matches!(stmt, IrStmt::Assign { root_ty, path, op: Some(_), .. }
         if path.is_empty()
-            && (crate::grounded_scalar(root_ty) || crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(root_ty))))
+            && (crate::grounded_scalar(root_ty) || rebinds(root_ty)))
+}
+
+/// Whether an operator on `ty` makes a new counted value, so that
+/// `x += y` is the rebinding `x = x + y`: a text-held scalar, or text.
+fn rebinds(ty: &Type) -> bool {
+    let held = crate::text_scalar::scalar_of(ty);
+    matches!(held, Type::String) || crate::text_scalar::is_text_scalar(held)
 }
 
 /// Whether `stmt` is a compound assignment to a record's field (or a
-/// field of a field) whose operand is a text-held scalar, which this
+/// field of a field) whose operand is a text-held scalar or text, which this
 /// module rewrites as the field assignment it means. The checker has
 /// already made the field's type and the operand's agree.
 pub fn native_field_compound(stmt: &IrStmt) -> bool {
     matches!(stmt, IrStmt::Assign { root_ty: Type::Struct(_), path, op: Some(_), value, .. }
         if !path.is_empty()
             && path.iter().all(|part| matches!(part, IrPathSeg::Field(_)))
-            && crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(&value.ty)))
+            && rebinds(&value.ty))
 }
 
 /// Rewrite every scalar compound assignment in `ir` as its rebinding.

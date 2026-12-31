@@ -138,6 +138,7 @@ pub mod work_stack;
 pub mod parallel_run;
 mod waiting;
 pub use waiting::{before_model_call, before_tool_call, wait};
+pub(crate) use waiting::on_an_arm;
 mod secret_object;
 mod db_handle_object;
 mod json_value_object;
@@ -187,6 +188,7 @@ mod tool_iter;
 mod text_reads_as_its_type;
 mod typed_json;
 pub use approval_exports::{corvid_approve_sync, corvid_citation_check};
+pub use prompt_conversation::{corvid_prompt_images_count, corvid_prompt_images_in_text};
 pub use prompt_exports::{corvid_prompt_call_typed, corvid_prompt_rollout_variant, corvid_prompt_select_by_requirements};
 pub(crate) use state::bridge;
 pub use state::{
@@ -195,7 +197,7 @@ pub use state::{
     corvid_library_declared, corvid_runtime_embed_init_default, corvid_runtime_init,
     corvid_runtime_probe, corvid_runtime_shutdown, runtime,
 };
-pub(crate) use state::embedded_start;
+pub(crate) use state::{bridge_if_initialized, embedded_start};
 use state::{record_json_bridge_ns, BridgeState};
 pub(crate) use strings::{borrow_corvid_string, read_corvid_string};
 pub use strings::{
