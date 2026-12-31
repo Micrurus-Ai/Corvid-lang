@@ -267,7 +267,7 @@ impl Lifter<'_> {
         match &mut expr.kind {
             Match { scrutinee, arms } => {
                 self.expr(scrutinee, owner);
-                if !matches!(scrutinee.kind, Local { .. }) && arms.iter().any(|arm| arm.guard.as_ref().is_some_and(passes_failure_to_its_agent)) {
+                if !matches!(scrutinee.kind, Local { .. }) && (1..=MOST_GUARDS_PASSING_A_FAILURE_ON).contains(&guards_passing_a_failure_on(arms)) {
                     // A guard that passes a failure on needs the value by
                     // name, to try the later arms on it again: `match e:
                     // arms` becomes `match e: matched -> match matched:
@@ -623,8 +623,13 @@ fn wrap_as_passed_on(body: &mut IrExpr, returned: &corvid_types::Type) {
 /// A `match` on anything but a name has been made one first
 /// ([`Lifter::expr`]), since trying the later arms again needs the value
 /// without working it out a second time.
+///
+/// Each guard moved copies the arms after it, those already moved
+/// included, so `n` such guards make `2^n - 1` copies. A `match` with more
+/// than [`MOST_GUARDS_PASSING_A_FAILURE_ON`] is left as it is, and native
+/// code refuses it by name (`result_match::why_not_native`).
 fn move_failing_guards_into_their_arms(scrutinee: &IrExpr, arms: &mut [corvid_ir::IrMatchArm]) {
-    if !matches!(scrutinee.kind, IrExprKind::Local { .. }) {
+    if !matches!(scrutinee.kind, IrExprKind::Local { .. }) || guards_passing_a_failure_on(arms) > MOST_GUARDS_PASSING_A_FAILURE_ON {
         return;
     }
     for at in (0..arms.len()).rev() {
@@ -650,6 +655,17 @@ fn move_failing_guards_into_their_arms(scrutinee: &IrExpr, arms: &mut [corvid_ir
             span,
         };
     }
+}
+
+/// How many guards of one `match` native code passes a failure on from
+/// with `?`. Moving each into its arm copies the arms after it, so the
+/// copies double with each one: four make fifteen. Past this, the `match`
+/// is refused by name until the later arms are shared, not copied.
+pub(crate) const MOST_GUARDS_PASSING_A_FAILURE_ON: usize = 4;
+
+/// How many of `arms` have a guard that passes a failure on with `?`.
+pub(crate) fn guards_passing_a_failure_on(arms: &[corvid_ir::IrMatchArm]) -> usize {
+    arms.iter().filter(|arm| arm.guard.as_ref().is_some_and(passes_failure_to_its_agent)).count()
 }
 
 /// Whether `expr` passes a failure on to its agent with `?`, outside any

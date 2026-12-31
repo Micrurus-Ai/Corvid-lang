@@ -2087,6 +2087,44 @@ agent main() -> String:
         native_ability(&ir).expect("list methods with a function are native on a list of text");
     }
 
+    /// Each guard that passes a failure on copies the arms after it when
+    /// it moves into its arm, so the copies double with each one. Four are
+    /// run; five are refused by name, not built into thirty-one copies.
+    #[test]
+    fn a_match_with_too_many_guards_passing_a_failure_on_is_refused_by_name() {
+        let four = crate::compile_to_ir(r#"
+agent parsed(text: String) -> Result<Int, String>:
+    return Ok(text.length())
+
+agent picked(found: Option<String>) -> Result<Int, String>:
+    return match found:
+        Some(t) if parsed(t)? > 0 -> Ok(0)
+        Some(t) if parsed(t)? > 1 -> Ok(1)
+        Some(t) if parsed(t)? > 2 -> Ok(2)
+        Some(t) if parsed(t)? > 3 -> Ok(3)
+        _ -> Ok(-1)
+"#).expect("a valid program");
+        assert!(native_ability(&four).is_ok(), "{:?}", native_ability(&four).err().map(|e| e.to_string()));
+        let five = crate::compile_to_ir(r#"
+agent parsed(text: String) -> Result<Int, String>:
+    return Ok(text.length())
+
+agent picked(found: Option<String>) -> Result<Int, String>:
+    return match found:
+        Some(t) if parsed(t)? > 0 -> Ok(0)
+        Some(t) if parsed(t)? > 1 -> Ok(1)
+        Some(t) if parsed(t)? > 2 -> Ok(2)
+        Some(t) if parsed(t)? > 3 -> Ok(3)
+        Some(t) if parsed(t)? > 4 -> Ok(4)
+        _ -> Ok(-1)
+"#).expect("a valid program");
+        let refused = native_ability(&five).expect_err("five guards pass a failure on").to_string();
+        assert_eq!(
+            refused,
+            "program has a `match` on `Option<String>` with 5 arms whose guards pass a failure on with `?`, where native code runs at most 4; pass some of them on before the `match`; it runs on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
     #[test]
     fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
         let ir = crate::compile_to_ir(r#"

@@ -19,6 +19,8 @@ Both tests now assert exactly one entry changed, so a second copy is never renam
 
 On macOS: the test file's 3 tests pass. The macOS path is unchanged in substance.
 
+Measured on Windows 11 by pc, at 178d3a608: `cargo test --locked -p corvid-driver --test a_library_without_its_declarations_is_refused`, 3 passed, one run, including the test that failed there before.
+
 ## Not tested
 
-- The Windows and ELF paths were not run here. Linux runs them in CI. No CI job runs this file on Windows; that leg is part of 794. I asked pc, who found the cause, to run it on a Windows machine.
+- The ELF path was not run here; Linux runs it in CI. No CI job runs this file on Windows; that leg is part of 794.
