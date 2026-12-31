@@ -10,6 +10,8 @@
 //! fn` `#[tool]` wrappers and the Cranelift codegen call to
 //! reach into the active tokio runtime.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -197,14 +199,14 @@ fn refuse_unread_catalog(runtime: Runtime) -> Result<Runtime, String> {
 /// built.
 static REGISTERED_CONNECTORS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Install the connector specs a native program embeds (native dispatch
-/// N1). Called by the generated `main` before `corvid_runtime_init`.
+/// Install the connector specs a native program embeds. Called by the generated `main` before `corvid_runtime_init`.
 ///
 /// # Safety
 /// `specs` must be a live Corvid string holding the JSON the compiler
 /// wrote with `connectors::connector_calls_json`.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_register_connectors(specs: crate::abi::CorvidString) {
+    // SAFETY: the caller promises `specs` is a live Corvid string.
     let text = unsafe { specs.as_str() }.to_string();
     let _ = REGISTERED_CONNECTORS.set(text);
 }
@@ -240,7 +242,9 @@ enum PythonCheck {
 /// compiler wrote with `python_calls::python_calls_json`.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_register_python_calls(specs: crate::abi::CorvidString, program: crate::abi::CorvidString, check_at_start: i64) {
+    // SAFETY: the caller promises `specs` is a live Corvid string.
     let text = unsafe { specs.as_str() }.to_string();
+    // SAFETY: the caller promises `program` is a live Corvid string.
     let program = unsafe { program.as_str() }.to_string();
     let check = match check_at_start {
         0 => PythonCheck::WhenAsked,
@@ -345,6 +349,7 @@ pub unsafe extern "C" fn corvid_register_models(declarations: crate::abi::Corvid
     if REGISTERED_MODELS.get().is_some() {
         return;
     }
+    // SAFETY: the caller promises `declarations` is a live Corvid string.
     let text = unsafe { declarations.as_str() }.to_string();
     let _ = REGISTERED_MODELS.set(text);
 }
@@ -551,6 +556,7 @@ pub unsafe extern "C" fn corvid_register_traces(declaration: crate::abi::CorvidS
     if REGISTERED_TRACES.get().is_some() {
         return;
     }
+    // SAFETY: the caller promises `declaration` is a live Corvid string.
     let text = unsafe { declaration.as_str() }.to_string();
     let _ = REGISTERED_TRACES.set(text);
 }
