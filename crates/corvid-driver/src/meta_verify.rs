@@ -310,8 +310,9 @@ pub fn render_meta_report(verdicts: &[MetaVerdict]) -> String {
         }
     }
     out.push_str(&format!(
-        "\n{distinguishes} pass, {degenerate} degenerate, {errors} error(s) out of {} counter-example(s).\n",
-        verdicts.len()
+        "\n{distinguishes} pass, {degenerate} degenerate, {} out of {}.\n",
+        corvid_ast::counted(errors, "error"),
+        corvid_ast::counted(verdicts.len(), "counter-example")
     ));
     out
 }

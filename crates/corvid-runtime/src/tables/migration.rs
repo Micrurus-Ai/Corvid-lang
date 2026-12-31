@@ -158,7 +158,7 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                 } else if !nullable {
                     refusals.push(
                         PlanRefusal::new(
-                            format!("table `{}` gains the required column `{name}`, and existing rows have no value for it", table.name),
+                            format!("table `{}` gains the required column `{name}`, and a row stored before it would have no value for it", table.name),
                             "declare it as an `Option` first, fill it, then make it required",
                         )
                         .stored_as(format!("table `{}`: column `{name}` is declared but not stored", table.name)),
