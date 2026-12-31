@@ -44,13 +44,24 @@ pub(super) async fn take_before_refusing(request: Request, next: Next) -> Respon
     let (parts, body) = request.into_parts();
     let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, axum::Error>>(4);
     // Hands each piece to the route while it reads; once the route stops
-    // reading, takes and drops the rest, up to the bound.
+    // reading, takes and drops the rest, up to the bound. A body that ends
+    // before all of it arrived ends for the route in the same error, as a
+    // body it reads itself does: ended as if it were whole, a `Bytes` body
+    // ran its handler on the part that came.
     let reading = tokio::spawn(async move {
         let mut stream = body.into_data_stream();
         let mut route = Some(sender);
         let mut taken = 0usize;
         while let Some(piece) = stream.next().await {
-            let Ok(piece) = piece else { break };
+            let piece = match piece {
+                Ok(piece) => piece,
+                Err(error) => {
+                    if let Some(to_route) = &route {
+                        let _ = to_route.send(Err(error)).await;
+                    }
+                    break;
+                }
+            };
             taken += piece.len();
             if let Some(to_route) = &route {
                 if to_route.send(Ok(piece)).await.is_err() {
