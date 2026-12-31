@@ -275,6 +275,7 @@ impl Recording {
             model: self.label.clone(),
             outputs,
             latency_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            unusable: None,
         });
     }
 }

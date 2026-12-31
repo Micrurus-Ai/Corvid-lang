@@ -309,6 +309,10 @@ impl<R: ValueReader> Encoder<'_, R> {
     }
 }
 
+/// Why a value of `ty` cannot be written. Not [`crate::has_json_form`],
+/// which is about reading one: some types are written and never read (a
+/// `Secret`, written redacted; a grounded value, written as what it holds;
+/// a search result, written as its record), so the two lists differ.
 fn no_json_form(ty: &Type) -> String {
     match ty {
         Type::Weak(_, _) => "a weak reference has no JSON form".into(),

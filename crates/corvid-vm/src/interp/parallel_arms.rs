@@ -105,6 +105,7 @@ impl<'ir> Interpreter<'ir> {
                 sub.env = arm.env.clone();
                 sub.call_depth = self.call_depth;
                 sub.mock_tools = mocks.clone();
+                sub.test_caller = self.test_caller;
                 sub.waiting_on = std::sync::Arc::clone(&self.waiting_on);
                 sub.enclosing_budgets = budgets.clone();
                 sub.arm_gate = Some(group.gate(i));
@@ -126,6 +127,7 @@ impl<'ir> Interpreter<'ir> {
                 let mocks = self.mock_tools.clone();
                 let waiting_on = std::sync::Arc::clone(&self.waiting_on);
                 let budgets = self.budgets_for_callee();
+                let test_caller = self.test_caller;
                 let gate = group.gate(i);
                 let expr = arm.expr;
                 let call_depth = self.call_depth;
@@ -135,6 +137,7 @@ impl<'ir> Interpreter<'ir> {
                     sub.env = env;
                     sub.call_depth = call_depth;
                     sub.mock_tools = mocks;
+                    sub.test_caller = test_caller;
                     sub.waiting_on = waiting_on;
                     sub.enclosing_budgets = budgets.clone();
                     sub.arm_gate = Some(gate);
