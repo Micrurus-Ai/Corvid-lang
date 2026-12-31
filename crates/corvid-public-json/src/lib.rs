@@ -50,6 +50,7 @@ pub mod request_names;
 mod rule_breach;
 pub mod schema;
 pub mod sent_json;
+pub mod text_pattern;
 pub mod text_scalar;
 
 pub use calc_rules::{calc_rule_expected, calc_rule_unchecked, caller_checks_calc_rules, leaving_calc_rules_and_listing_them, leaving_calc_rules_to_the_caller, note_refused_so_far, passing_over_under, refused_so_far, PassedOver};

@@ -413,7 +413,7 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// "Due date"). A rule declared on the field reaches the control where
 /// the browser's check is exactly the server's: text that must not be
 /// empty is `required` with its least length, text held to a length or
-/// to not being blank carries the pattern that says so ([`text_pattern`]),
+/// to not being blank carries the pattern that says so ([`corvid_public_json::text_pattern`]),
 /// a rule of the program's own that refuses empty text is `required`,
 /// and an `Int`'s range is its `min` and `max`. A `Decimal`'s range is not drawn: its control is
 /// exact text, which HTML's `min` and `max` do not apply to, so the
@@ -454,11 +454,11 @@ fn control(
     };
     // The rule's lengths, and that the text is not blank, are held by the
     // browser too, by the pattern the whole of the text must match
-    // ([`text_pattern`]). A one-line field carries it as its `pattern`. A
+    // ([`corvid_public_json::text_pattern`]). A one-line field carries it as its `pattern`. A
     // box of several lines has no `pattern` in HTML, so it carries it for
     // the page script to check (`form-checks.js`); with no script the
     // server's check, which decides either way, is the one there is.
-    let whole_text = rule.and_then(text_pattern);
+    let whole_text = rule.and_then(corvid_public_json::text_pattern::text_pattern);
     // An `Int`'s range, for the number control an `Int` is drawn as. A
     // range of decimals is another form of rule and is never read here.
     let number_rule = match rule {
@@ -526,33 +526,8 @@ fn control(
     Ok(())
 }
 
-/// The pattern the whole of a text field's value matches exactly when the
-/// built-in `rule` on the field accepts it: its length, from the rule's
-/// own bounds, and that it is not blank. `None` for a rule that says
-/// neither (a rule of the program's own).
-///
-/// A browser reads a `pattern` one character at a time as the server
-/// counts them (`Refinement::admits_text` counts `char`s; a pattern is
-/// read with the `v` or `u` flag, under which `[\s\S]` is one code point),
-/// so an emoji is one character to both. HTML's `maxlength` is not
-/// written: it counts UTF-16 units, two for an emoji, so set to the
-/// rule's longest length it would refuse text the server accepts, and it
-/// cuts a paste short without a word. The pattern refuses the whole text
-/// and says the rule's sentence.
-fn text_pattern(rule: &corvid_ast::Refinement) -> Option<String> {
-    const ANY: &str = "[\\s\\S]";
-    let not_blank = format!("{ANY}*{}{ANY}*", corvid_ast::NOT_BLANK_PATTERN);
-    match (rule.length_bounds(), rule.refuses_blank()) {
-        (Some((min, max)), false) => Some(format!("{ANY}{{{min},{max}}}")),
-        // Both hold: the length is looked ahead for, over the whole text.
-        (Some((min, max)), true) => Some(format!("(?={ANY}{{{min},{max}}}$){not_blank}")),
-        (None, true) => Some(not_blank),
-        (None, false) => None,
-    }
-}
-
 /// The mark on a box of several lines holding the pattern the whole of
-/// its text must match ([`text_pattern`]), which a one-line field carries
+/// its text must match ([`corvid_public_json::text_pattern`]), which a one-line field carries
 /// as its `pattern`. The page script checks it as a browser checks a
 /// `pattern`.
 pub const WHOLE_TEXT: &str = "data-corvid-pattern";
@@ -818,7 +793,7 @@ mod tests {
         let worded = drawn(text(), Refinement::LenBetween { min: 1, max: 8, message: Some("Write a code of up to 8 letters.".into()) });
         assert!(worded.contains(" pattern=\"[\\s\\S]{1,8}\" data-corvid-refused=\"Write a code of up to 8 letters.\""), "{worded}");
         // A rule of the program's own says no length.
-        assert_eq!(text_pattern(&own_rule(None)), None);
+        assert_eq!(corvid_public_json::text_pattern::text_pattern(&own_rule(None)), None);
     }
 
     /// Each control carries the sentences the server's refusal says for
