@@ -144,6 +144,31 @@ fn an_arm_whose_agent_ignores_its_argument_leaves_the_parents_value_whole() {
     );
 }
 
+/// A stream whose items each wait (`slow_answer` is a linked `#[tool]`),
+/// and an agent that drains one, for the tests below that read one stream
+/// from several arms at once.
+const WAITING_STREAM: &str = "\
+tool slow_answer(ms: Int) -> Int
+
+agent numbers() -> Stream<Int>:
+    yield slow_answer(31)
+    yield slow_answer(32)
+    yield slow_answer(33)
+    yield slow_answer(34)
+
+agent drain(s: Stream<Int>) -> Int:
+    count = 0
+    total = 0
+    for n in s:
+        count = count + 1
+        total = total + n
+    return count * 1000 + total
+";
+
+/// Four items, 31 to 34, each counted once by exactly one reader, however
+/// the readers split them.
+const EVERY_ITEM_ONCE: i64 = 4 * 1000 + 31 + 32 + 33 + 34;
+
 /// Runs `src` on the interpreter and as a built binary under the leak
 /// detector, and holds that both answer `expected`.
 fn both_engines_answer(src: &str, expected: i64) {
@@ -157,6 +182,69 @@ fn both_engines_answer(src: &str, expected: i64) {
     assert!(status.success(), "compiled binary failed: {status:?} stderr={stderr}");
     assert_eq!(stdout.trim(), expected.to_string(), "stderr={stderr}");
     assert_no_leaks(&stderr, src);
+}
+
+/// One stream read by two arms gives each item to exactly one of them, on
+/// both engines. An arm suspends mid-read while its item waits, and the
+/// other asks the same stream for its next item. On the interpreter the
+/// second reader waits its turn; in native code it now waits for the
+/// stream's turn too, where before it borrowed the stream the first still
+/// held and the binary aborted in the arm scheduler.
+#[test]
+fn one_stream_read_by_two_arms_gives_each_item_once() {
+    let src = format!(
+        "{WAITING_STREAM}
+agent main() -> Int:
+    s = numbers()
+    parallel:
+        a = drain(s)
+        b = drain(s)
+    return a + b
+"
+    );
+    both_engines_answer(&src, EVERY_ITEM_ONCE);
+}
+
+/// Two arms that each take the first item of one stream whose items never
+/// wait take its first and second items, on both engines: 1 + 2.
+#[test]
+fn two_arms_taking_one_item_each_take_the_first_two() {
+    let src = "\
+tool slow_answer(ms: Int) -> Int
+
+agent count(n: Int) -> Stream<Int>:
+    yield n
+    yield n + 1
+    yield n + 2
+
+agent first_of(s: Stream<Int>) -> Int:
+    for item in s:
+        return item
+    return 0
+
+agent main() -> Int:
+    s = count(1)
+    parallel:
+        a = first_of(s)
+        b = first_of(s)
+    return a + b
+";
+    both_engines_answer(src, 3);
+}
+
+/// The same, with the readers the runs of a `parallel for`.
+#[test]
+fn one_stream_read_by_a_parallel_for_gives_each_item_once() {
+    let src = format!(
+        "{WAITING_STREAM}
+agent main() -> Int:
+    s = numbers()
+    drained = parallel for worker in [1, 2, 3], at most 3:
+        drain(s)
+    return drained[0] + drained[1] + drained[2]
+"
+    );
+    both_engines_answer(&src, EVERY_ITEM_ONCE);
 }
 
 /// The interpreter with `slow_answer` answering after the time it is given,

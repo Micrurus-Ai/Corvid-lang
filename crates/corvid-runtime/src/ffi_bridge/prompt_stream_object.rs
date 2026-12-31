@@ -3,7 +3,8 @@
 //!
 //! A native stream is a reference-counted heap object of the C
 //! allocator's `corvid_typeinfo_Stream`. Its 8-byte payload holds a
-//! pointer to a boxed [`NativeStream`]: the provider's stream, as the
+//! pointer to a boxed [`StreamObject`]: its turn, and a [`NativeStream`],
+//! the provider's stream, as the
 //! runtime's `call_llm_stream` returns it to the interpreter too, and the
 //! meter that holds the answer to its prompt's limits and, for a stream
 //! of typed items, reads each item out of it (`prompt_stream`). Compiled
@@ -18,8 +19,10 @@
 //! between the provider and the loop, so the loop is never more than one
 //! chunk behind. (`docs/proposals/native-streamed-prompts.md`)
 
+use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::ffi::c_void;
+use std::sync::Arc;
 
 use futures::StreamExt;
 
@@ -87,6 +90,24 @@ impl Drop for NativeStream {
     }
 }
 
+/// What a native stream object's payload points to: the stream, and whose
+/// turn it is to read it.
+///
+/// Reading an item can wait (for a chunk, or for a streaming agent's body),
+/// and a parallel arm that waits lets the other arms run. Two arms can hold
+/// one stream: a `parallel:` block's arms, or a `parallel for`'s items, are
+/// given the same object. So a read takes the stream's turn before it
+/// touches the stream, and an arm that finds the turn taken waits for it,
+/// as a second reader waits on the interpreter (`StreamValue::next_chunk`'s
+/// lock). Each reader gets the next item, and no item is given twice.
+struct StreamObject {
+    /// Held by the read under way, from before the stream is touched until
+    /// the read returns, on every way out.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    /// Touched only by the read that holds `turn`.
+    stream: UnsafeCell<NativeStream>,
+}
+
 /// What a native stream object holds.
 struct NativeStream {
     /// The prompt whose answer this is, for its failures' messages.
@@ -120,9 +141,9 @@ pub(super) fn stream_of_list(list: i64, counted: bool) -> *mut c_void {
 
 /// A new native stream object holding `stream`, with one reference.
 fn new_stream_object(stream: NativeStream) -> *mut c_void {
-    let boxed = Box::into_raw(Box::new(stream));
+    let boxed = Box::into_raw(Box::new(StreamObject { turn: Arc::new(tokio::sync::Mutex::new(())), stream: UnsafeCell::new(stream) }));
     let payload = unsafe { corvid_alloc_typed(8, std::ptr::addr_of!(corvid_typeinfo_Stream).cast()) };
-    unsafe { payload.cast::<*mut NativeStream>().write(boxed) };
+    unsafe { payload.cast::<*mut StreamObject>().write(boxed) };
     payload.cast()
 }
 
@@ -135,7 +156,7 @@ pub unsafe extern "C" fn corvid_stream_drop_payload(payload: *mut c_void) {
     if payload.is_null() {
         return;
     }
-    let slot = payload.cast::<*mut NativeStream>();
+    let slot = payload.cast::<*mut StreamObject>();
     let boxed = unsafe { slot.read() };
     if !boxed.is_null() {
         unsafe { slot.write(std::ptr::null_mut()) };
@@ -570,19 +591,98 @@ pub(super) unsafe fn stream_next_checked(stream: *mut c_void, item: *mut i64) ->
     if stream.is_null() {
         return Ok(false);
     }
-    let boxed = unsafe { stream.cast::<*mut NativeStream>().read() };
+    let boxed = unsafe { stream.cast::<*mut StreamObject>().read() };
     if boxed.is_null() {
         return Ok(false);
     }
-    // SAFETY: native code runs one thread of control at a time, and the
-    // object stays alive while its loop holds a reference.
-    let native = unsafe { &mut *boxed };
+    // SAFETY: the object stays alive while its reader holds a reference,
+    // and only `stream`, behind its `UnsafeCell`, is ever borrowed mutably.
+    let object = unsafe { &*boxed };
+    let _turn = take_turn(object)?;
+    // SAFETY: this read holds the stream's turn until it returns, so no
+    // other reference to the stream exists meanwhile.
+    let native = unsafe { &mut *object.stream.get() };
     match native.next_item(bridge())? {
         Some(bits) => {
             unsafe { item.write(bits) };
             Ok(true)
         }
         None => Ok(false),
+    }
+}
+
+/// What a reader of a stream may do now.
+enum Turn {
+    /// The turn was free and is this reader's until the guard drops.
+    Ours(tokio::sync::OwnedMutexGuard<()>),
+    /// Another parallel arm holds it while it waits for an item: this arm
+    /// waits its turn, and the others run meanwhile.
+    WaitOnThisArm,
+    /// It is held and this reader is not on an arm, so nothing can run to
+    /// give it back.
+    NothingCanGiveItBack,
+}
+
+/// What `turn` lets a reader do now, `on_an_arm` or not.
+fn turn_now(turn: &Arc<tokio::sync::Mutex<()>>, on_an_arm: bool) -> Turn {
+    match turn.clone().try_lock_owned() {
+        Ok(ours) => Turn::Ours(ours),
+        Err(_) if on_an_arm => Turn::WaitOnThisArm,
+        Err(_) => Turn::NothingCanGiveItBack,
+    }
+}
+
+/// What a program is told when it reads a stream while that stream is
+/// already being read and nothing can finish the first read.
+const READ_IN_TWO_PLACES: &str =
+    "corvid: a stream was read while it was already being read, and nothing could finish that read first; read a stream in one place at a time";
+
+/// The stream's turn to be read, held until the guard is dropped. A read
+/// on another parallel arm that holds it is waited for, as an arm waits
+/// for anything else. Held where no arm can give it back, the program
+/// stops saying so, never waiting for ever; inside a library's call the
+/// stop is held and handed back as the call's failure.
+fn take_turn(object: &StreamObject) -> Result<tokio::sync::OwnedMutexGuard<()>, Failed> {
+    match turn_now(&object.turn, super::arm_scheduler::on_an_arm()) {
+        Turn::Ours(ours) => Ok(ours),
+        Turn::WaitOnThisArm => Ok(super::arm_scheduler::wait(&bridge().tokio_handle(), object.turn.clone().lock_owned())),
+        Turn::NothingCanGiveItBack => {
+            super::outage::fail_stop(READ_IN_TWO_PLACES.to_string(), super::outage::LibraryStop::Error);
+            Err(Failed)
+        }
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::*;
+
+    #[test]
+    fn a_free_turn_is_taken_at_once_on_an_arm_or_not() {
+        let turn = Arc::new(tokio::sync::Mutex::new(()));
+        assert!(matches!(turn_now(&turn, false), Turn::Ours(_)));
+        assert!(matches!(turn_now(&turn, true), Turn::Ours(_)));
+    }
+
+    #[test]
+    fn a_held_turn_is_waited_for_only_on_an_arm() {
+        let turn = Arc::new(tokio::sync::Mutex::new(()));
+        let _first = turn.clone().try_lock_owned().expect("free");
+        assert!(matches!(turn_now(&turn, true), Turn::WaitOnThisArm));
+        assert!(matches!(turn_now(&turn, false), Turn::NothingCanGiveItBack));
+    }
+
+    #[test]
+    fn a_turn_is_free_again_when_its_read_ends() {
+        let turn = Arc::new(tokio::sync::Mutex::new(()));
+        drop(turn.clone().try_lock_owned().expect("free"));
+        assert!(matches!(turn_now(&turn, false), Turn::Ours(_)));
+    }
+
+    #[test]
+    fn reading_in_two_places_is_told_in_plain_words() {
+        assert!(READ_IN_TWO_PLACES.starts_with("corvid: a stream was read while it was already being read"));
+        assert!(READ_IN_TWO_PLACES.ends_with("read a stream in one place at a time"));
     }
 }
 
