@@ -247,6 +247,46 @@ agent main() -> Int:
     both_engines_answer(&src, EVERY_ITEM_ONCE);
 }
 
+/// A reader waiting for a stream's turn inside `try ... timeout` gives up
+/// at its deadline, as on the interpreter: the arm reading first holds the
+/// turn across each 300 ms item, the other's 50 ms runs out while it
+/// waits, and it takes its `else`, so the first arm reads every item.
+#[test]
+fn a_reader_waiting_its_turn_gives_up_at_its_deadline() {
+    let src = "\
+tool slow_answer(ms: Int) -> Int
+
+agent slow_numbers() -> Stream<Int>:
+    yield slow_answer(301)
+    yield slow_answer(302)
+    yield slow_answer(303)
+
+agent drain(s: Stream<Int>) -> Int:
+    count = 0
+    total = 0
+    for n in s:
+        count = count + 1
+        total = total + n
+    return count * 1000 + total
+
+agent first_of(s: Stream<Int>) -> Int:
+    for item in s:
+        return item
+    return 0
+
+agent first_in_time(s: Stream<Int>) -> Int:
+    return try first_of(s) timeout 50 else -1
+
+agent main() -> Int:
+    s = slow_numbers()
+    parallel:
+        a = drain(s)
+        b = first_in_time(s)
+    return a * 10 + b
+";
+    both_engines_answer(src, (3 * 1000 + 301 + 302 + 303) * 10 - 1);
+}
+
 /// The interpreter with `slow_answer` answering after the time it is given,
 /// as the test tools library's does natively.
 fn interpret_with_slow_tool(ir: &corvid_ir::IrFile) -> Result<corvid_vm::Value, corvid_vm::InterpError> {

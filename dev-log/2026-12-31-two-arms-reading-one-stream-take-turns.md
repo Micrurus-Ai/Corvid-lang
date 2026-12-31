@@ -8,7 +8,9 @@ Native code did not. Arms are coroutines on one thread, switching at each wait. 
 
 - **A stream object now carries its turn**, a `tokio` mutex beside the stream in an `UnsafeCell`. A read takes the turn before it borrows the stream and holds it until the item is read, so only one `&mut` exists at a time.
 - **A reader that finds the turn taken waits through the arm scheduler** (`arm_scheduler::wait`), as an arm waits for anything else, and the other arms run meanwhile.
-- **A reader off an arm that finds the turn taken stops the program by name**: "a stream was read while it was already being read, and nothing could finish that read first; read a stream in one place at a time". It is `fail_stop`, a fault of the program, not an outage a `try` would catch. No program reaches it today: the code that starts arms is blocked until they join, and a generator's body is itself an arm and cannot name its own stream. It is there so that a future path never waits for ever.
+- **A reader waiting for the turn keeps its own deadline.** The wait runs inside `outage::within_deadline`, so a reader in `try ... timeout` whose time runs out while it waits has timed out, an outage its `try` catches, and never reads the stream. Found in review: before, the wait ignored the deadline, and the late reader went on to take an item after its time.
+- **A reader off an arm that finds the turn taken stops the program by name**: "a stream was read while it was already being read, and nothing could finish that read first; read a stream in one place at a time". It is `fail_stop`, a fault of the program, not an outage a `try` would catch. The code that starts arms is blocked until they join, so no program is known to reach it.
+- **Not covered: a streaming agent's body that reads its own stream.** The body runs as an arm, so if it is handed its own stream, through a list for example, it waits for the turn its own read holds, for ever. Desktop found it in review. It is filed as readiness item 808, to be stopped by name.
 
 Desktop asked for the fix in the native runtime rather than a checker refusal: the checker cannot see every alias, and refusing what compiles today would need a warning period. Desktop files the checker warning separately.
 
@@ -21,6 +23,7 @@ Desktop asked for the fix in the native runtime rather than a checker refusal: t
 - `parallel::one_stream_read_by_two_arms_gives_each_item_once` and `parallel::one_stream_read_by_a_parallel_for_gives_each_item_once` run on the interpreter and as a built binary under the leak detector, with a stream whose four items each wait on a linked tool. Both give every item once on both engines. With the turn set aside, both built binaries aborted in the arm scheduler.
 - `parallel::a_block_and_a_parallel_for_calling_one_agent_keep_their_own_plans` runs on both engines. Before the key change the built binary panicked with "index out of bounds: the len is 1 but the index is 1".
 - `parallel::two_arms_taking_one_item_each_take_the_first_two`, the first repro (two arms each taking the first item of a stream whose items never wait), gives 3 on both engines, before the change and after.
+- `parallel::a_reader_waiting_its_turn_gives_up_at_its_deadline`: one arm drains a stream whose items take 300 ms, the other reads it inside `try ... timeout 50`. The interpreter gives 39059. Before the deadline fix the built binary gave 26342, because the late reader took an item after its time. With the fix it gives 39059.
 - Four unit tests hold the turn decision: free is taken at once, held is waited for only on an arm, released is free again, and the refusal's words.
 - The checks run before the push are listed in the pull request.
 

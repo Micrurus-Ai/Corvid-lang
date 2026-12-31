@@ -639,13 +639,24 @@ const READ_IN_TWO_PLACES: &str =
 
 /// The stream's turn to be read, held until the guard is dropped. A read
 /// on another parallel arm that holds it is waited for, as an arm waits
-/// for anything else. Held where no arm can give it back, the program
-/// stops saying so, never waiting for ever; inside a library's call the
-/// stop is held and handed back as the call's failure.
+/// for anything else, within the reader's own `try ... timeout`: a reader
+/// whose deadline passes while it waits has timed out, an outage its `try`
+/// catches, and never reads the stream. Held where no arm can give it
+/// back, the program stops saying so; inside a library's call the stop is
+/// held and handed back as the call's failure.
 fn take_turn(object: &StreamObject) -> Result<tokio::sync::OwnedMutexGuard<()>, Failed> {
     match turn_now(&object.turn, super::arm_scheduler::on_an_arm()) {
         Turn::Ours(ours) => Ok(ours),
-        Turn::WaitOnThisArm => Ok(super::arm_scheduler::wait(&bridge().tokio_handle(), object.turn.clone().lock_owned())),
+        Turn::WaitOnThisArm => {
+            let turn = object.turn.clone();
+            match super::outage::within_deadline(&bridge().tokio_handle(), async move { Ok(turn.lock_owned().await) }) {
+                Ok(ours) => Ok(ours),
+                Err(error) => {
+                    super::outage::fail_error(format!("corvid: {error}"), &error, "stream");
+                    Err(Failed)
+                }
+            }
+        }
         Turn::NothingCanGiveItBack => {
             super::outage::fail_stop(READ_IN_TWO_PLACES.to_string(), super::outage::LibraryStop::Error);
             Err(Failed)
