@@ -363,6 +363,8 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache compiled Cargo dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -373,6 +375,13 @@ jobs:
 
       - name: cargo check --workspace
         run: cargo check --locked --workspace --all-targets
+
+      # A file of the runtime that denies a lint in its own source (such as
+      # `#![deny(clippy::undocumented_unsafe_blocks)]`, every `unsafe`
+      # block saying why it is sound) is held to it here. Every other lint
+      # is allowed, so this fails only where a file asked to be held.
+      - name: The runtime's files are held to the lints they deny
+        run: cargo clippy --locked -p corvid-runtime --lib --tests -- -A clippy::all
 
   # The one result of the shards and the check above, under the name the
   # branch protection rule requires and the jobs below wait on. It passes
