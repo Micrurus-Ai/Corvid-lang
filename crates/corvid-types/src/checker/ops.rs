@@ -126,7 +126,15 @@ impl<'a> Checker<'a> {
             }
             return Type::Bool;
         }
+        self.operator_on(op, l, r, lt, rt, span)
+    }
 
+    /// What `op`, an operator that is not `and` or `or`, gives on `l` of
+    /// type `lt` and `r` of type `rt`: grounded, uncertain or untrusted as
+    /// its operands make it. A map's item is changed in place through this
+    /// too, by the type the map holds and not the `Option` a read gives.
+    pub(super) fn operator_on(&mut self, op: BinaryOp, l: &Expr, r: &Expr, lt: Type, rt: Type, span: Span) -> Type {
+        use BinaryOp::*;
         // D1 part B — the contagion law. `Grounded<T>` is an applicative
         // functor: strip the `Grounded<>` wrapper(s) from the operands,
         // run the operator's normal type rule on the inner types, then

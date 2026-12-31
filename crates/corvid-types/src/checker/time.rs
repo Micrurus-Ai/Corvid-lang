@@ -98,21 +98,6 @@ impl<'a> Checker<'a> {
         Some(if is_comparison(op) { Type::Bool } else { Unknown })
     }
 
-    /// `spent["ana"] += lap`, where the map holds times: by the rule the
-    /// operator has everywhere, which decides what may stand on the right
-    /// (an `Instant` moves by a `Duration`). What it gives must be what the
-    /// map holds, so `seen["ana"] -= other` on two instants is refused.
-    pub(super) fn check_time_in_a_map(&mut self, op: BinaryOp, target: &Expr, held: &Type, value: &Expr) {
-        let value_ty = self.check_expr(value);
-        let given = value_ty.bare().clone();
-        let Some(result) = self.check_time_binop(op, target, value, held.bare(), &given) else { return };
-        if !matches!(result, Type::Unknown) && !result.is_assignable_to(held.bare()) {
-            let mismatch = self.mismatch(held, &result, "assignment target".into());
-            self.errors.push(TypeError::new(mismatch, target.span().merge(value.span())));
-        }
-        self.record_if_grounded_coercion(&value_ty, &given, value.span());
-    }
-
     /// Types a string literal that sits in a `TimeZone` slot, checking
     /// its name against the IANA database the runtime uses.
     pub(super) fn check_time_zone_literal(&mut self, name: &str, span: Span) -> Type {

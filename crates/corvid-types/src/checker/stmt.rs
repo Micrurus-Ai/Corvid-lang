@@ -537,11 +537,12 @@ impl<'a> Checker<'a> {
                 // against the slot and apply the operator rule at the
                 // type level: numeric slots take all five ops;
                 // String/List take only `+`.
-                if map_slot {
-                    if let Some(op) = op.filter(|_| super::time::is_time(target_ty.bare())) {
-                        self.check_time_in_a_map(op, target, &target_ty, value);
-                        return;
-                    }
+                //
+                // A map of times takes the rule every operator has, which
+                // knows what may stand beside each (an `Instant` moves by a
+                // `Duration`).
+                let times_in_a_map = map_slot && super::time::is_time(target_ty.bare());
+                if map_slot && !times_in_a_map {
                     if let Some(op) = op {
                         let value_ty = self.check_expr_as(value, Some(&target_ty));
                         use corvid_ast::BinaryOp::{Add, Div, Mod, Mul, Sub};
@@ -590,6 +591,10 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let result_ty = match op {
+                    Some(op) if times_in_a_map => {
+                        let value_ty = self.check_expr(value);
+                        self.operator_on(*op, target, value, target_ty.clone(), value_ty, s.span())
+                    }
                     // Compound: the operator's normal type rule runs on
                     // (target, value); `check_binop` re-checks both
                     // operands, which can duplicate a diagnostic on an

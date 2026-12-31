@@ -53,6 +53,16 @@ fn a_maps_time_takes_the_operators_a_time_has() {
     for body in ["spent[\"a\"] += 30", "seen[\"a\"] += at", "spent[\"a\"] /= lap"] {
         assert!(matches!(changed(body).as_slice(), [TypeErrorKind::TimeOperatorMismatch { .. }]), "{body}: {:?}", changed(body));
     }
+    // A time from outside stays untrusted, as beside a plain `Duration`.
+    let untrusted = "effect web:
+    data: untrusted
+
+tool measured() -> Duration uses web
+
+agent main(spent: Map<String, Duration>) -> Nothing uses web:
+    spent[\"a\"] += measured()
+";
+    assert!(matches!(kinds(untrusted).as_slice(), [TypeErrorKind::TypeMismatch { expected, got, .. }] if expected == "Duration" && got == "Tainted<Duration>"), "{:?}", kinds(untrusted));
     // Two instants give the `Duration` between them, which this map does
     // not hold.
     assert!(matches!(changed("seen[\"a\"] -= at").as_slice(), [TypeErrorKind::TypeMismatch { expected, got, .. }] if expected == "Instant" && got == "Duration"));
