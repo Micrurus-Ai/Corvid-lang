@@ -229,6 +229,7 @@ fn says_what_happened(answers: &[(String, u16, Value, Value)]) {
     for again in ["sam's request cannot be approved again", "sam's request cannot be denied either"] {
         let (status, refused) = answer(again);
         assert_eq!((status, &refused["error"], &refused["status"]), (409, &json!("approval_already_decided"), &json!("not_needed")), "{refused}");
+        assert_eq!(refused["ran"], "yes", "{refused}");
         assert_eq!(refused["detail"], "This request already ran without needing approval, so there is nothing to decide.", "{refused}");
     }
     let (status, page) = answer("tom is shown that as a page");
