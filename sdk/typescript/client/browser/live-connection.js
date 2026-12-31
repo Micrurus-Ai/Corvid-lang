@@ -15,10 +15,16 @@ export class LiveConnection {
     subscriptions = new Map();
     actions = new LiveActionCalls();
     callIfOpen(action, input) {
+        const socket = this.actionSocket();
+        return socket && this.actions.send(socket, action, input);
+    }
+    /** Whether `callIfOpen` would send now. */
+    takesActions() {
+        return this.actionSocket() !== undefined;
+    }
+    actionSocket() {
         const socket = this.socket;
-        if (socket?.readyState === WebSocket.OPEN && socket.protocol === liveActionsProtocol) {
-            return this.actions.send(socket, action, input);
-        }
+        return socket?.readyState === WebSocket.OPEN && socket.protocol === liveActionsProtocol ? socket : undefined;
     }
     url;
     socket;
