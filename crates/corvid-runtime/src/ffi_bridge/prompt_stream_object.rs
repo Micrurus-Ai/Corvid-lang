@@ -1,5 +1,4 @@
-//! A streamed prompt's answer in native code (native streamed prompts
-//! NS-2, NS-4).
+//! A streamed prompt's answer in native code.
 //!
 //! A native stream is a reference-counted heap object of the C
 //! allocator's `corvid_typeinfo_Stream`. Its 8-byte payload holds a
@@ -17,6 +16,8 @@
 //! on the runtime's handle. There is no producer task and no buffer
 //! between the provider and the loop, so the loop is never more than one
 //! chunk behind. (`docs/proposals/native-streamed-prompts.md`)
+
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -52,7 +53,7 @@ enum Reading {
         plan_len: i64,
         typeinfos: *const *const c_void,
     },
-    /// An answer the prompt call already has whole (NS-5): a streamed
+    /// An answer the prompt call already has whole: a streamed
     /// prompt with a clause that needs its whole answer is delivered as a
     /// stream of one item, or of the limit that answer broke.
     Whole {
@@ -60,7 +61,7 @@ enum Reading {
         item: Option<i64>,
         stop: Option<StreamStop>,
     },
-    /// The items of a typed stream answered whole (NS-5c): the list the
+    /// The items of a typed stream answered whole: the list the
     /// prompt call decoded, read one item at a time.
     WholeItems {
         /// The list, owned by the stream.
@@ -72,7 +73,7 @@ enum Reading {
         counted: bool,
         stop: Option<StreamStop>,
     },
-    /// A streaming agent's stream (NS-6b): its body, run as the loop asks
+    /// A streaming agent's stream: its body, run as the loop asks
     /// for items.
     Generator(super::generator_stream::GeneratorStream),
 }
@@ -81,6 +82,12 @@ impl Drop for NativeStream {
     fn drop(&mut self) {
         // An answer no loop read is the stream's to release.
         match self.reading {
+            // SAFETY: a `Whole` item still held, or a `WholeItems` list, is a
+            // counted heap value the stream took ownership of when it was made
+            // (`corvid_stream_of_answer`, `corvid_stream_of_items`,
+            // `stream_of_list`); a `Whole` item a loop read was taken out, so
+            // this releases only the stream's own reference, once, as the
+            // stream is dropped.
             Reading::Whole { item: Some(bits), .. } | Reading::WholeItems { list: bits, .. } if bits != 0 => unsafe { corvid_release(bits as *const u8) },
             _ => {}
         }
@@ -103,12 +110,20 @@ struct NativeStream {
 /// # Safety
 /// `item` must be a counted heap value the caller owns.
 pub(super) unsafe fn release_item(item: i64) {
+    // SAFETY: `item` is a counted heap value the caller owns, as this
+    // function's `# Safety` requires, so giving up that one reference is the
+    // caller's to do.
     unsafe { corvid_release(item as *const u8) };
 }
 
 /// A new stream of the items of `list`, a native list it takes, read one
 /// at a time as a typed stream answered whole is. `counted` says an item
 /// is a counted heap value.
+///
+/// Although this function is safe to call, the stream it makes reads and
+/// finally releases `list`, so `list` must be a live native list whose
+/// reference the caller hands over; both callers in `stream_fan_out` pass a
+/// list `list_of` has just built.
 pub(super) fn stream_of_list(list: i64, counted: bool) -> *mut c_void {
     new_stream_object(NativeStream {
         prompt: String::new(),
@@ -121,7 +136,13 @@ pub(super) fn stream_of_list(list: i64, counted: bool) -> *mut c_void {
 /// A new native stream object holding `stream`, with one reference.
 fn new_stream_object(stream: NativeStream) -> *mut c_void {
     let boxed = Box::into_raw(Box::new(stream));
+    // SAFETY: `corvid_typeinfo_Stream` is the C allocator's static type info
+    // for a stream, alive for the whole program, and 8 is the payload size it
+    // declares; the allocator ends the program rather than return null.
     let payload = unsafe { corvid_alloc_typed(8, std::ptr::addr_of!(corvid_typeinfo_Stream).cast()) };
+    // SAFETY: `payload` is a fresh, non-null, 8-byte allocation, aligned for a
+    // pointer like every payload the allocator hands out, and nothing else
+    // refers to it yet.
     unsafe { payload.cast::<*mut NativeStream>().write(boxed) };
     payload.cast()
 }
@@ -136,9 +157,16 @@ pub unsafe extern "C" fn corvid_stream_drop_payload(payload: *mut c_void) {
         return;
     }
     let slot = payload.cast::<*mut NativeStream>();
+    // SAFETY: `payload` is a non-null stream object's payload, as this
+    // function's `# Safety` requires; its 8 bytes hold the box pointer
+    // `new_stream_object` wrote, or null after an earlier drop.
     let boxed = unsafe { slot.read() };
     if !boxed.is_null() {
+        // SAFETY: the same live payload slot; nulling it first makes a second
+        // call for the same object a no-op instead of a double free.
         unsafe { slot.write(std::ptr::null_mut()) };
+        // SAFETY: `boxed` came from `Box::into_raw` in `new_stream_object`
+        // and, its slot now null, is reclaimed here exactly once.
         drop(unsafe { Box::from_raw(boxed) });
     }
 }
@@ -207,12 +235,14 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     image_params: CorvidString,
 ) -> *mut c_void {
     // A failure already held in this statement (an argument outside its
-    // refinement, in a library) means the model is never asked (LF-3c).
+    // refinement, in a library) means the model is never asked.
     if super::outage::library_stop_held() {
         return std::ptr::null_mut();
     }
     // A run its person cancelled, or an arm its group cancelled, asks the
     // model nothing more, as on the interpreter.
+    // SAFETY: `prompt_name` is a live Corvid string, as this function's
+    // `# Safety` requires, and is borrowed only for this call.
     if !super::before_model_call(unsafe { borrow_corvid_string(&prompt_name) }) {
         return std::ptr::null_mut();
     }
@@ -221,19 +251,38 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
         top_p: (!top_p.is_nan()).then_some(top_p),
         max_tokens: u64::try_from(max_tokens).ok(),
     };
+    // SAFETY: `prompt_name` is a live Corvid string, as this function's
+    // `# Safety` requires; the borrow is copied before it ends.
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
+    // SAFETY: `rendered` is a live Corvid string, as this function's
+    // `# Safety` requires; `read_corvid_string` copies its bytes and leaves
+    // the caller's reference alone.
     let rendered = unsafe { read_corvid_string(rendered) };
+    // SAFETY: `model` is a live Corvid string, as this function's `# Safety`
+    // requires; it is copied, and the caller's reference left alone.
     let model = unsafe { read_corvid_string(model) };
+    // SAFETY: `arg_types` is a live Corvid string, as this function's
+    // `# Safety` requires, and the caller keeps it alive for this call.
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };
+    // SAFETY: `args_ptr` holds `argc` trace slots tagged by `arg_tags`, as
+    // this function's `# Safety` requires; they are only read.
     let llm_args = unsafe { crate::native_trace::decode_trace_values(arg_tags, argc, args_ptr) };
+    // SAFETY: `schema_json` is a live Corvid string, as this function's
+    // `# Safety` requires; it is copied, and the caller's reference left
+    // alone.
     let schema_text = unsafe { read_corvid_string(schema_json) };
     let schema: Option<serde_json::Value> = (!schema_text.is_empty()).then(|| {
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
+    // SAFETY: `reply_type` is a live Corvid string, as this function's
+    // `# Safety` requires; it is copied, and the caller's reference left
+    // alone.
     let reply_type = unsafe { read_corvid_string(reply_type) };
     // The images go on the conversation's last user message, read and
     // checked as the whole-answer call reads them.
+    // SAFETY: `image_params` is a live Corvid string, as this function's
+    // `# Safety` requires, which is all `images_of` asks.
     let images = match unsafe { super::prompt_conversation::images_of(&prompt_name, &image_params, &llm_args) } {
         Ok(images) => images,
         Err(message) => {
@@ -241,9 +290,14 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
             return std::ptr::null_mut();
         }
     };
+    // SAFETY: `message_roles` is a live Corvid string holding the roles, and
+    // `messages_ptr` holds `message_count` Corvid strings, one per role, as
+    // this function's `# Safety` requires and `conversation_of` asks.
     let conversation = unsafe {
         super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered, images)
     };
+    // SAFETY: `context_windows` is a live Corvid string, as this function's
+    // `# Safety` requires, which is all `context_windows_of` asks.
     let windows = unsafe { super::prompt_conversation::context_windows_of(&prompt_name, &context_windows) };
     let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
     let (rendered, messages) = match super::prompt_conversation::as_sent_to_model(&conversation, &prompt_name, &rendered, windows.get(bridge().corvid_runtime().answering_model(&model)).copied(), reserve) {
@@ -303,7 +357,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     new_stream_object(NativeStream { prompt: prompt_name, chunks: Some(chunks), reading, over: false })
 }
 
-/// A stream of an answer the prompt call already has whole (NS-5): a
+/// A stream of an answer the prompt call already has whole: a
 /// streamed prompt with a `route`, a `rollout` or `progressive` stages is
 /// answered by `corvid_prompt_call_typed`, with every clause applied, and
 /// delivered as a stream of one item, as on the interpreter. The answer
@@ -335,6 +389,8 @@ pub unsafe extern "C" fn corvid_stream_of_answer(
         _ => None,
     };
     new_stream_object(NativeStream {
+        // SAFETY: `prompt_name` is a live Corvid string, as this function's
+        // `# Safety` requires; the borrow is copied before it ends.
         prompt: unsafe { borrow_corvid_string(&prompt_name) }.to_owned(),
         chunks: None,
         reading: Reading::Whole { item: Some(answer), stop },
@@ -342,7 +398,7 @@ pub unsafe extern "C" fn corvid_stream_of_answer(
     })
 }
 
-/// A stream of the items of a typed stream answered whole (NS-5c): the
+/// A stream of the items of a typed stream answered whole: the
 /// list `corvid_prompt_call_typed` decoded from `{"items": [...]}`, held
 /// to the prompt's limits first, then read one item at a time. `counted`
 /// says an item is a counted heap value.
@@ -370,6 +426,8 @@ pub unsafe extern "C" fn corvid_stream_of_items(
         _ => None,
     };
     new_stream_object(NativeStream {
+        // SAFETY: `prompt_name` is a live Corvid string, as this function's
+        // `# Safety` requires; the borrow is copied before it ends.
         prompt: unsafe { borrow_corvid_string(&prompt_name) }.to_owned(),
         chunks: None,
         reading: Reading::WholeItems { list, next: 0, counted: counted != 0, stop },
@@ -466,15 +524,23 @@ impl NativeStream {
                 if let Some(stop) = stop.take() {
                     return Err(self.stop(ItemStreamStop::Limit(stop)));
                 }
-                // SAFETY: `list` is a live native list this stream owns.
+                // SAFETY: `list` is a live native list this stream owns: the
+                // `# Safety` of `corvid_stream_of_items` requires it, and
+                // `stream_of_list`, though a safe function, relies on its
+                // callers for it. Both list layouts begin with their length.
                 let length = unsafe { *(*list as *const i64) }.max(0) as usize;
                 if *next >= length {
                     self.over = true;
                     return Ok(None);
                 }
+                // SAFETY: the same live list; `next` is below its length, so
+                // the slot read is one of its items.
                 let bits = unsafe { *corvid_list_slots(*list as u64).add(*next) } as i64;
                 *next += 1;
                 if *counted && bits != 0 {
+                    // SAFETY: `counted` says each item is a counted heap value,
+                    // and the list still holds this one, so it is alive; the
+                    // loop is given a reference of its own.
                     unsafe { corvid_retain(bits as *const u8) };
                 }
                 return Ok(Some(bits));
@@ -484,6 +550,11 @@ impl NativeStream {
                 // loop asks for it, so a malformed one fails after the
                 // items before it were read.
                 if let Some(item) = ready.pop_front() {
+                    // SAFETY: `plan`, `plan_len` and `typeinfos` are the decode
+                    // plan for the stream's item type that the compiler
+                    // embedded, alive as long as the program, as the
+                    // `# Safety` of `corvid_prompt_stream_open`, which stored
+                    // them, requires.
                     let decoded = unsafe { crate::ffi_bridge::typed_json::native_answer_from_model_reply(item.json.clone(), *plan, *plan_len, *typeinfos) };
                     return match decoded {
                         Ok(answer) => Ok(Some(answer.bits)),
@@ -517,6 +588,10 @@ impl NativeStream {
                             self.chunks = None;
                         }
                         let text = string_from_rust(metered.text);
+                        // SAFETY: `CorvidString` is `#[repr(transparent)]` over
+                        // its descriptor pointer, so it has the layout of
+                        // `*const u8`; the new string's one reference passes to
+                        // the loop.
                         return Ok(Some(unsafe { std::mem::transmute::<CorvidString, *const u8>(text) } as i64));
                     }
                     Err(stop) => return Err(self.stop(ItemStreamStop::Limit(stop))),
@@ -551,7 +626,9 @@ impl NativeStream {
 /// writable slot.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_stream_next(stream: *mut c_void, item: *mut i64) -> i64 {
-    // SAFETY: as this function's.
+    // SAFETY: `stream` is a live native stream object or null, and `item` a
+    // writable slot, as this function's `# Safety` requires, which is what
+    // `stream_next_checked` asks.
     match unsafe { stream_next_checked(stream, item) } {
         Ok(true) | Err(Failed) => 1,
         Ok(false) => 0,
@@ -566,19 +643,29 @@ pub unsafe extern "C" fn corvid_stream_next(stream: *mut c_void, item: *mut i64)
 /// # Safety
 /// As [`corvid_stream_next`]'s.
 pub(super) unsafe fn stream_next_checked(stream: *mut c_void, item: *mut i64) -> Result<bool, Failed> {
+    // SAFETY: `item` is a writable slot, as this function's `# Safety`
+    // requires.
     unsafe { item.write(0) };
     if stream.is_null() {
         return Ok(false);
     }
+    // SAFETY: `stream` is a live native stream object, as this function's
+    // `# Safety` requires; its payload holds the box pointer
+    // `new_stream_object` wrote, or null once dropped.
     let boxed = unsafe { stream.cast::<*mut NativeStream>().read() };
     if boxed.is_null() {
         return Ok(false);
     }
-    // SAFETY: native code runs one thread of control at a time, and the
-    // object stays alive while its loop holds a reference.
+    // SAFETY: the box is alive while the caller holds a reference to the
+    // object. The exclusive borrow assumes no other read of the same stream
+    // runs until this one returns: native code runs one thread of control at
+    // a time, but a read can wait for a chunk, and on a parallel arm that
+    // wait suspends the arm, so two arms reading one stream at once would
+    // alias this borrow. Nothing here rules that out.
     let native = unsafe { &mut *boxed };
     match native.next_item(bridge())? {
         Some(bits) => {
+            // SAFETY: `item` is the same writable slot.
             unsafe { item.write(bits) };
             Ok(true)
         }
@@ -591,7 +678,7 @@ pub(super) unsafe fn stream_next_checked(stream: *mut c_void, item: *mut i64) ->
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub type StreamingAgentEntry = unsafe extern "C" fn(args: *const i64);
 
-/// Opens a streaming agent's stream (native streamed prompts NS-6b): a new
+/// Opens a streaming agent's stream: a new
 /// stream object whose body, `entry` with the call's `argc` arguments, runs
 /// as its loop asks for items, yielding each through `corvid_stream_yield`.
 /// Nothing runs before the first item is asked for. `counted` says whether
@@ -605,7 +692,14 @@ pub type StreamingAgentEntry = unsafe extern "C" fn(args: *const i64);
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 #[no_mangle]
 pub unsafe extern "C" fn corvid_stream_generate(entry: StreamingAgentEntry, args: *const i64, argc: i64, counted: i64) -> *mut c_void {
+    // SAFETY: `args` holds `argc` argument slots, as this function's
+    // `# Safety` requires, and `argc` is positive here; they are copied out
+    // before the call returns.
     let args: Vec<i64> = if argc > 0 { unsafe { std::slice::from_raw_parts(args, argc as usize) }.to_vec() } else { Vec::new() };
+    // SAFETY: `entry` is the agent's compiled entry, as this function's
+    // `# Safety` requires, and the closure owns the copied slots, so the
+    // pointer it passes stays valid while the body runs; the slots' owned
+    // references pass to the body.
     let body = move || unsafe { entry(args.as_ptr()) };
     let generator = super::generator_stream::GeneratorStream::new(bridge().tokio_handle(), counted != 0, body);
     new_stream_object(NativeStream { prompt: String::new(), chunks: None, reading: Reading::Generator(generator), over: false })
