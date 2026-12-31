@@ -2,7 +2,7 @@
 
 ## What it is
 
-An agent declared `-> String` whose last line was a `match` without `return` passed `corvid check`. A call of it was handed nothing: `corvid run` stopped in the caller with `expected Int, Float, String, or List, got String and Nothing`, and a built program runs into a trap, which ends it with no message. It was found through a test of our own that made the mistake.
+An agent declared `-> String` whose last line was a `match` without `return` passed `corvid check`. A call of it was handed nothing: `corvid run` stopped in the caller with `expected Int, Float, String, or List, got String and Nothing`, and native code compiles the end of such a body to a trap, which ends the program with no message (read in the code, not run). It was found through a test of our own that made the mistake.
 
 ## Decisions
 
@@ -15,4 +15,13 @@ An `-> Nothing` body and a stream end where their body does, as before.
 
 ## Tested
 
-TESTED
+On Linux:
+
+- the 829 unit tests of `corvid-types`, four of them new. No older test had to change.
+- the 381 unit tests of `corvid-driver`, with the error reference holding the two new rows; those of `corvid-vm`; and `upgrade_preview.rs`.
+- `corvid check` over the 320 programs in `examples`, `std`, `benches`, `docs`, `tests` and `sdk`, those under `should_fail` left out: neither message is given for any of them.
+- by hand: a build from before the change accepts a last line that is a `match`, one that is a value, and an `if` with no `else`; this one refuses the first two and warns about the third.
+
+## Not tested
+
+A built program that reaches such an end. The rest of the suite, before the pull request's own full run. Windows and macOS.
