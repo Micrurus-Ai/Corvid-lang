@@ -22,6 +22,7 @@ Such a call fails when the answer holds a secret, because JSON cannot make a `Se
 - The trace, a durable job's journal and the record of a request held for approval no longer hold what the tool sent. They hold the failure.
 - The error says what was expected and where, and does not quote the answer.
 - An answer that fits, such as `None` for `Option<Secret>`, still works. The trace holds the fields the type names. A field the type does not name is left out.
+- For a tool whose type can hold a `Secret`, an answer that does not fit now counts as a failure for the tool's `breaker`. It counted as a success before, so a breaker can now open where it did not.
 - A tool whose type cannot hold a `Secret` is recorded as before.
 
 ## What to do
