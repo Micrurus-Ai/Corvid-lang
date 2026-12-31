@@ -204,15 +204,14 @@ impl Runtime {
                     return Err(RuntimeError::Other("a Postgres database has no connection pool".into()));
                 };
                 let mut borrowed = pool.borrow().await?;
-                if let Err(error) = borrowed.connection().execute("BEGIN", &[]).await {
-                    borrowed.discard();
-                    return Err(error);
-                }
-                // Until the block ends, nobody else may have the
-                // connection: a block dropped where it waits (its caller
-                // left, or its request ran out of time) leaves the
-                // transaction open on it, and closing it rolls that back.
+                // From before the transaction is asked for until the block
+                // ends, nobody else may have the connection: a block
+                // dropped where it waits (its caller left, or its request
+                // ran out of time) may leave a transaction open on it, and
+                // closing it rolls that back. The wait for `BEGIN` itself
+                // is one of those: the server may have begun already.
                 borrowed.discard();
+                borrowed.connection().execute("BEGIN", &[]).await?;
                 Ok((TableConnection::PostgresHeld(Arc::new(tokio::sync::Mutex::new(borrowed))), None))
             }
         }

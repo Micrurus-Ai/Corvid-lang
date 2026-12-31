@@ -206,6 +206,7 @@ pub(super) fn emit_entry_main(
         // is LIFO), so any refcount activity from the runtime settles
         // before the counter prints — that's the intended ordering.
         emit_runtime_start(&mut builder, module, runtime, uses_runtime, connector_specs, entry_agent.span)?;
+        super::build_mark::emit_server_checks(&mut builder, module, runtime);
         if let Some(tables) = start_tables {
             let tables = super::prompt::emit_string_const(&mut builder, module, runtime, tables, entry_agent.span)?;
             let check = module.declare_func_in_func(runtime.entry_check_tables, builder.func);
@@ -489,6 +490,8 @@ pub(super) fn emit_runtime_start(
     emit_register_python_calls(builder, module, runtime, span)?;
     // What the build was made for, before the runtime is built.
     super::build_mark::emit_build_mark(builder, module, runtime);
+    // The settings it was built with, before the runtime reads them.
+    super::build_mark::emit_settings_mark(builder, module, runtime, span)?;
     // The program's rules, which its decoder runs on what it decodes.
     super::rule_entries::emit_register_rules(builder, module, runtime);
     if uses_runtime {

@@ -75,6 +75,7 @@ pub use image_tokens::IMAGE_CEILING_PASSED_EVENT;
 mod media_generation;
 mod media_kind;
 mod rerank_calls;
+mod unusable_replies;
 mod speech_synthesis;
 mod transcription_calls;
 mod tokenizer_calls;
@@ -277,9 +278,20 @@ pub struct DurableJobContext {
     /// The job's recorded table writes, read once per attempt from each
     /// database it writes to (`crate::tables::job_record`).
     pub(crate) table_records: crate::tables::JobTableRecords,
+    /// What those writes are recorded under, read once per attempt.
+    record_names: std::sync::Arc<std::sync::OnceLock<crate::queue::RecordNames>>,
 }
 
 impl DurableJobContext {
+    /// What this job's table writes are recorded under in the program's
+    /// own database: its queue and its number (`crate::queue::identity`).
+    pub(crate) fn record_names(&self) -> Result<&crate::queue::RecordNames, crate::RuntimeError> {
+        if self.record_names.get().is_none() {
+            let _ = self.record_names.set(self.queue.record_names(&self.job_id)?);
+        }
+        Ok(self.record_names.get().expect("set above"))
+    }
+
     /// Separate repeated calls at the same source location within one job attempt.
     pub fn conversation_label(&self, fingerprint: String) -> String {
         let mut counts = self.conversation_counts.lock().unwrap();
@@ -441,6 +453,7 @@ impl Runtime {
             conversation_counts: Default::default(),
             journal: Default::default(),
             table_records: Default::default(),
+            record_names: Default::default(),
         });
         clone
     }

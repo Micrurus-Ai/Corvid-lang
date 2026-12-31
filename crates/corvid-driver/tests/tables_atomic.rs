@@ -147,6 +147,59 @@ async fn a_block_dropped_where_it_waits_is_undone_and_holds_nobody_else() {
     }
 }
 
+/// The same, for a caller who leaves at any of the places a block waits:
+/// for a connection, for the transaction to begin, for each write and for
+/// the commit. The request is stopped after its first wait, then after its
+/// second, and so on, so no moment is missed. One dropped as its
+/// transaction began once gave its connection back with the transaction
+/// open, and the next caller's write was lost with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_dropped_at_any_of_its_waits_holds_nobody_else() {
+    const STOPS: i64 = 40;
+    for database in TestDatabase::every_engine().await {
+        let source = format!(
+            "{}
+agent block(entry: Int) -> Int:
+    atomic:
+        written = Ledger.insert(Ledger(entry, \"block\"))
+    return 1
+
+agent add(entry: Int) -> Int:
+    kept = Ledger.insert(Ledger(entry, \"kept\"))
+    return 1
+
+agent kept() -> Int:
+    return Ledger.where(row -> row.note == \"kept\").count()
+",
+            program(&database.settings())
+        );
+        database.create_tables(&source).await;
+        let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+        let server = Runtime::builder().build();
+        for stop in 1..=STOPS {
+            let mut asked = Box::pin(run_ir_with_runtime(&ir, Some("block"), vec![Value::Int(1000 + stop)], &server));
+            let mut waited = 0;
+            // Woken after its last wait and not run again: what it waited
+            // for has happened, and nobody acts on it.
+            std::future::poll_fn(|context| {
+                if waited == stop {
+                    return std::task::Poll::Ready(());
+                }
+                waited += 1;
+                std::future::Future::poll(asked.as_mut(), context).map(|_| ())
+            })
+            .await;
+            drop(asked);
+            let added = run_ir_with_runtime(&ir, Some("add"), vec![Value::Int(stop)], &server).await.expect("the next request writes");
+            assert_eq!(added, Value::Int(1));
+        }
+        let outside = Runtime::builder().build();
+        let seen = run_ir_with_runtime(&ir, Some("kept"), vec![], &outside).await.expect("the count");
+        assert_eq!(seen, Value::Int(STOPS), "every write a later caller was told of was kept, on {}", database.label());
+        database.finish().await;
+    }
+}
+
 /// Two runtimes write to one SQLite file at once, each in its own
 /// `atomic:` blocks. A transaction holds the file's writer turn, so the
 /// other waits in the queue instead of deadlocking on SQLite's lock,

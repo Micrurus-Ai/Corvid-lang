@@ -26,7 +26,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc --project tsconfig.build.json",
-    "test": "tsx --test tests/route-stream.test.ts tests/pagination.test.ts"
+    "test": "tsx --test tests/route-stream.test.ts tests/pagination.test.ts tests/agent-form.test.ts"
   },
   "peerDependencies": {
     "@corvid-lang/client": "0.1.0",

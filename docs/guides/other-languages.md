@@ -79,6 +79,8 @@ npm install --install-links /path/to/Corvid-lang/sdk/typescript/client
 
 An action that returns `Err` reaches TypeScript as that `Err`, typed, so the call reads `if ("err" in answer) ...`, and reaches Python as the `Err` value. Any other refusal is thrown, as a `CorvidError` in TypeScript and a `CorvidHTTPError` in Python. [A route or an action that returns an error](../book/12-errors.md#a-route-or-an-action-that-returns-an-error) says what the server answers and what each client reads.
 
+A parameter whose name is a word of TypeScript gets an underscore: `new` is written `new_` in the call, as `class` is `class_` in Python. So does an action named as a method the client already has, such as `client`. What is sent keeps the name in your program. A record keeps its name in `types.ts`, even `Page` or `Promise`; only one named as a type of TypeScript's own, such as `string`, is written `string_`.
+
 ## Let an assistant use your app
 
 One line on an action offers it to assistants:

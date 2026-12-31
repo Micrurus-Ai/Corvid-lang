@@ -10,6 +10,7 @@ use super::{
     program_warnings, typecheck_driver_file, Diagnostic, PythonFiles,
 };
 pub use corvid_codegen_cl::BuildTarget;
+use corvid_codegen_cl::route_runner::ServerRefusal;
 use corvid_ir::IrFile;
 use corvid_resolve::Resolved;
 use corvid_syntax::{lex, parse_file};
@@ -27,6 +28,7 @@ mod trust_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
+mod server_libraries;
 mod server_render;
 mod shared_server_build;
 mod live_socket_render;
@@ -193,7 +195,11 @@ fn build_native_entry(
                 // A request that waits for approval is held as its
                 // arguments, an upload by its checksum with its file kept;
                 // one that cannot be held is refused.
-                let unheld: Vec<String> = durable.into_iter().chain(corvid_runtime::held_requests::unholdable_entry_points(&ir)).collect();
+                let unheld: Vec<ServerRefusal> = durable
+                    .into_iter()
+                    .chain(corvid_runtime::held_requests::unholdable_entry_points(&ir))
+                    .map(ServerRefusal::served_by_corvid_serve)
+                    .collect();
                 let routes = match corvid_codegen_cl::route_runner::runner_routes(&ir) {
                     Ok(routes) if unheld.is_empty() => Ok(routes),
                     Ok(_) => Err(unheld),
@@ -210,11 +216,13 @@ fn build_native_entry(
                             checks_python: false,
                             diagnostics: refused
                                 .into_iter()
-                                .map(|reason| Diagnostic {
+                                .map(|refusal| Diagnostic {
                                     origin: None,
                                     span: corvid_ast::Span::new(0, 0),
-                                    message: format!("`{}` cannot be built as a server yet: {reason}", source_path.display()),
-                                    hint: Some("serve it with `corvid serve`, which runs every route and action".into()),
+                                    message: format!("`{}` cannot be built as a server yet: {}", source_path.display(), refusal.reason),
+                                    hint: refusal
+                                        .runs_under_corvid_serve
+                                        .then(|| "serve it with `corvid serve`, which runs it as written".into()),
                                     code: "E1002",
                                 })
                                 .collect(),
@@ -321,7 +329,10 @@ fn build_native_entry(
             };
             // A build for tests marks what it makes; only that honours a
             // test switch (`corvid_runtime::test_switches`).
-            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, ..Default::default() };
+            // The settings it carries, read once: what is recorded in the
+            // program is what is put beside it.
+            let settings = settings_to_carry(source_path)?;
+            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, settings: settings.recorded(), ..Default::default() };
             let produced = match product {
                 NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas, built_for),
                 NativeProduct::ServerEntry if serves_routes => {
@@ -342,11 +353,14 @@ fn build_native_entry(
                     corvid_codegen_cl::build_program_to_disk_with(&ir, &stem, &requested, extra_tool_libs, Some(start), built_for)
                 }
                 NativeProduct::ServerEntry => {
+                    // Its server asks it whether it is ready, and for its
+                    // contract, as it asks a route runner.
+                    let built_for = corvid_codegen_cl::BuiltFor { answers_server_checks: true, ..built_for };
                     corvid_codegen_cl::build_native_to_disk_with(&ir, &stem, &requested, extra_tool_libs, built_for)
                 }
             }
             .map_err(native_build_failure)?;
-            carry_config_beside(source_path, &produced)?;
+            settings.put_beside(&produced)?;
             // And the certificate authorities that `corvid.toml` trusts.
             for placed in trust_beside::place_trust_beside(source_path, &produced)? {
                 eprintln!("placed certificate authority `{}` beside the binary", placed.display());
@@ -1019,10 +1033,13 @@ pub fn build_server_to_disk_with(
         server_dir.join("Cargo.toml"),
         render_server_cargo_toml(&package, live.is_some()),
     )?;
+    // The libraries at the versions Corvid ships, never the newest that day.
+    std::fs::write(server_dir.join("Cargo.lock"), server_libraries::cargo_lock(&package, live.is_some()))?;
 
     let output = std::process::Command::new(server_build_cargo())
         .arg("build")
         .arg("--release")
+        .arg("--locked")
         .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(server_dir.join("Cargo.toml"))
@@ -1168,11 +1185,15 @@ pub(super) fn target_output_dir_for(source_path: &Path, target: BuildTarget) -> 
     }
 }
 
-/// The SHA-256 of `path`'s bytes.
+/// The SHA-256 of `path`'s bytes, read a piece at a time: a route runner is
+/// large, and is never held in memory whole.
 fn file_sha256(path: &Path) -> anyhow::Result<[u8; 32]> {
     use sha2::Digest;
-    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
-    Ok(sha2::Sha256::digest(&bytes).into())
+    let mut hasher = sha2::Sha256::new();
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::copy(&mut file, &mut hasher))
+        .map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
+    Ok(hasher.finalize().into())
 }
 
 /// The path from directory `from` to `to`, both as they are on disk, so a
@@ -1227,24 +1248,48 @@ pub fn wasm_output_dir_for(source_path: &Path) -> PathBuf {
 /// project without one leaves no file there, so an earlier build's copy is
 /// never read after the project dropped it.
 fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> {
-    let Some(dir) = binary.parent() else { return Ok(()) };
-    let beside = dir.join("corvid.toml");
-    // A project file that does not parse is refused, never taken for no
-    // file, which would remove the copy beside the binary.
+    settings_to_carry(source_path)?.put_beside(binary)
+}
+
+/// The project's `corvid.toml`, read once, as a build carries it: the
+/// program records its SHA-256 and holds the file beside it to that when
+/// it starts (`corvid_runtime::ffi_bridge::build_mark`), and these bytes
+/// are what is put there. A project file that does not parse is refused,
+/// never taken for no file, which would remove the copy beside the binary.
+struct SettingsToCarry(Option<(PathBuf, Vec<u8>)>);
+
+fn settings_to_carry(source_path: &Path) -> anyhow::Result<SettingsToCarry> {
     match crate::config_loader::project_config_for(source_path)? {
         Some((project_file, _)) => {
-            std::fs::copy(&project_file, &beside).map_err(|error| {
-                anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())
-            })?;
+            let bytes = std::fs::read(&project_file).map_err(|error| anyhow::anyhow!("read `{}`: {error}", project_file.display()))?;
+            Ok(SettingsToCarry(Some((project_file, bytes))))
         }
-        None if beside.exists() => {
-            std::fs::remove_file(&beside).map_err(|error| {
-                anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())
-            })?;
-        }
-        None => {}
+        None => Ok(SettingsToCarry(None)),
     }
-    Ok(())
+}
+
+impl SettingsToCarry {
+    /// What the program records of them.
+    fn recorded(&self) -> corvid_codegen_cl::CarriedSettings {
+        match &self.0 {
+            Some((_, bytes)) => corvid_codegen_cl::CarriedSettings::file(&corvid_runtime::python_calls::sha256_hex(bytes)),
+            None => corvid_codegen_cl::CarriedSettings::NoFile,
+        }
+    }
+
+    /// Put them beside `binary`, or remove a file an earlier build left
+    /// there when the project has none.
+    fn put_beside(&self, binary: &Path) -> anyhow::Result<()> {
+        let Some(dir) = binary.parent() else { return Ok(()) };
+        let beside = dir.join("corvid.toml");
+        match &self.0 {
+            Some((project_file, bytes)) => std::fs::write(&beside, bytes)
+                .map_err(|error| anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())),
+            None if beside.exists() => std::fs::remove_file(&beside)
+                .map_err(|error| anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())),
+            None => Ok(()),
+        }
+    }
 }
 
 #[cfg(test)]

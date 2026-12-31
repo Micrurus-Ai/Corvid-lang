@@ -12,6 +12,26 @@ use std::time::Duration;
 
 pub const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
+/// The bytes a client reads from a body sent with
+/// `Transfer-Encoding: chunked`: the body without the sizes between its
+/// chunks. A chunk may end anywhere, inside a word too, so text is searched
+/// for only after this.
+pub fn unchunked(mut raw: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    while let Some(end) = raw.windows(2).position(|pair| pair == b"\r\n") {
+        let written = String::from_utf8_lossy(&raw[..end]).trim().to_string();
+        let size = usize::from_str_radix(&written, 16).unwrap_or_else(|_| panic!("`{written}` is not a chunk's size"));
+        if size == 0 {
+            return body;
+        }
+        let start = end + 2;
+        assert!(raw.len() >= start + size + 2, "the answer was cut off inside a chunk");
+        body.extend_from_slice(&raw[start..start + size]);
+        raw = &raw[start + size + 2..];
+    }
+    panic!("the answer was cut off before its last chunk")
+}
+
 /// What a route that answers `html` returned, read from the answer: a part
 /// of a page is sent as a whole page with the part in its `main`
 /// (docs/proposals/a-part-of-a-page-is-sent-as-a-page.md), so that part;
@@ -457,4 +477,23 @@ pub fn open_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<
     }
     write!(stream, "{head}\r\n{{}}").ok()?;
     Some(stream)
+}
+
+/// How long before the end of a UTC day `with_the_day_ahead` waits it out.
+const DAY_AHEAD_SECS: u64 = 120;
+
+/// Wait for the next UTC day when this one is about to end. For a test of
+/// a server's record of one day: run across midnight it has two, one for
+/// each day, as it should.
+pub fn with_the_day_ahead() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    if let Some(left) = left_of_a_short_day(now) {
+        std::thread::sleep(std::time::Duration::from_secs(left + 1));
+    }
+}
+
+/// The seconds left of the UTC day at `now`, when they are too few.
+pub fn left_of_a_short_day(now: u64) -> Option<u64> {
+    let left = 86_400 - now % 86_400;
+    (left <= DAY_AHEAD_SECS).then_some(left)
 }

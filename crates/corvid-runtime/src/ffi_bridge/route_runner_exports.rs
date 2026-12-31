@@ -753,14 +753,19 @@ fn cookie_left_unmarked_here(ctx: &mut crate::sign_in::context::AuthContext) -> 
 fn check_dev_sign_in(table: &RouteTable) -> ! {
     let env = |key: &str| std::env::var(key).ok();
     let listen = env("CORVID_DEV_SIGN_IN_LISTEN").unwrap_or_default();
-    if let Some(reason) = crate::sign_in::dev::refusal(&listen, env("CORVID_PUBLIC_URL").as_deref()) {
+    // The address it was told, and the one it was given for it: a name can
+    // stand for another machine's address than it says.
+    let bound = env("CORVID_DEV_SIGN_IN_BOUND");
+    let public_url = env("CORVID_PUBLIC_URL");
+    let refused = crate::sign_in::dev::refusal(&listen, public_url.as_deref()).or_else(|| crate::sign_in::dev::refusal(bound.as_deref()?, None));
+    if let Some(reason) = refused {
         say!("{reason}");
         super::process_end::end_process(1)
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
         let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
         let kept = ctx.dev_sign_in.as_ref().and_then(|dev| dev.kept_after_stop());
-        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), kept));
+        println!("{}", crate::sign_in::dev::warning(&bound.unwrap_or(listen), kept));
     }
     super::process_end::end_process(0)
 }
@@ -1467,8 +1472,20 @@ pub unsafe extern "C" fn corvid_route_answered(
         print_answer(&text);
         return 0;
     }
+    // An answer below that ends the process ends the run's trace first,
+    // with the result the generated code would have recorded after this
+    // call returned (`emit_trace_run_completed`), as `corvid serve` records
+    // it; the run's end is written once, so a later end adds nothing. The
+    // answer is claimed before, as every answer is: a request stopped at
+    // its limit first is answered and recorded as stopped, and once the
+    // answer is claimed the limit no longer stops the run.
+    let end_run = || {
+        super::request_deadline::answer_or_wait();
+        crate::native_trace::run_completed(&unsafe { super::typed_json::recorded_text(value, plan, plan_len, typeinfos) })
+    };
     // A media route's bytes, checked against the format it promised.
     if let Some(promised) = REQUEST.get().and_then(|request| request.table.routes[request.route].media) {
+        end_run();
         super::media_answer_exports::answer(promised, &answer);
     }
     // A route that returned a declared error is answered with its status,
@@ -1521,12 +1538,15 @@ pub unsafe extern "C" fn corvid_route_answered(
                     answer_text(500, format!("This page could not be shown: {why}."));
                 }
                 Ok(crate::page_answer::PageAnswer { status: 200, location: None }) => document,
-                Ok(crate::page_answer::PageAnswer { status, location }) => send_answer(crate::sign_in::answers::SignInAnswer {
+                Ok(crate::page_answer::PageAnswer { status, location }) => {
+                    end_run();
+                    send_answer(crate::sign_in::answers::SignInAnswer {
                     status,
                     location,
                     set_cookies: Vec::new(),
                     body: crate::sign_in::answers::SignInBody::Html(document),
-                }),
+                    })
+                }
             }
         }
         (_, answer) => answer.to_string(),

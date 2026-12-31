@@ -496,10 +496,14 @@ fn a_caller_slow_to_read_does_not_make_the_request_late() {
         stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         write!(stream, "GET /long-answer HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
         std::thread::sleep(Duration::from_secs(4));
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
-        assert_eq!(answer.matches("event: chunk").count(), 60_000, "{server:?} ended the answer with: {}", &answer[answer.len().saturating_sub(400)..]);
-        assert!(answer.contains("event: completed") && !answer.contains("event: failed"), "{server:?}: {}", &answer[answer.len().saturating_sub(400)..]);
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let head = raw.windows(4).position(|four| four == b"\r\n\r\n").expect("an answer") + 4;
+        assert!(String::from_utf8_lossy(&raw[..head]).to_ascii_lowercase().contains("transfer-encoding: chunked"), "{server:?}");
+        let answer = String::from_utf8(serve_support::unchunked(&raw[head..])).unwrap();
+        let last = &answer[answer.len().saturating_sub(400)..];
+        assert_eq!(answer.matches("event: chunk\n").count(), 60_000, "{server:?} ended the answer with: {last}");
+        assert!(answer.contains("event: completed") && !answer.contains("event: failed"), "{server:?}: {last}");
     }
 }
 
@@ -607,6 +611,27 @@ fn freeze_held_runs(server: u32, deciding: &std::sync::atomic::AtomicBool, froze
 }
 
 #[cfg(unix)]
+/// While `calling`, freeze each process the server starts after `before`
+/// that has lived half a second, with the processes it starts: the runner
+/// of a slow call, which then cannot stop itself at its limit.
+fn freeze_new_runners(server: u32, before: &[u32], calling: &std::sync::atomic::AtomicBool, frozen: &std::sync::Mutex<Vec<u32>>) {
+    let mut first_seen = std::collections::HashMap::<u32, Instant>::new();
+    while calling.load(std::sync::atomic::Ordering::Acquire) {
+        for runner in children_of(server).into_iter().filter(|pid| !before.contains(pid)) {
+            let seen = *first_seen.entry(runner).or_insert_with(Instant::now);
+            if seen.elapsed() >= Duration::from_millis(500) && !frozen.lock().unwrap().contains(&runner) {
+                let family: Vec<u32> = std::iter::once(runner).chain(children_of(runner)).collect();
+                for pid in family {
+                    let _ = Command::new("kill").args(["-STOP", &pid.to_string()]).status();
+                    frozen.lock().unwrap().push(pid);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
 fn children_of(pid: u32) -> Vec<u32> {
     let out = Command::new("pgrep").args(["-P", &pid.to_string()]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse().ok()).collect()
@@ -655,6 +680,36 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
     }
 }
 
+/// A built server that stops a runner itself, because the runner did not
+/// stop at its limit, keeps the late answer for the call's key as the runner
+/// would have kept it. Before, nothing ended the key's claim, so a retry was
+/// told the first call was still running when it was already stopped. The
+/// runner is frozen so that it cannot stop itself, every time.
+#[cfg(unix)]
+#[test]
+fn a_runner_the_built_server_stops_leaves_its_late_answer_for_a_retry() {
+    let desk = Desk::open(Server::Built);
+    let keyed = serve_support::with(&desk.helper, ("Idempotency-Key", "frozen-1"));
+    let frozen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+    let calling = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let freezer = {
+        let (frozen, calling, server_pid) = (frozen.clone(), calling.clone(), desk.child.id());
+        let before = children_of(server_pid);
+        std::thread::spawn(move || freeze_new_runners(server_pid, &before, &calling, &frozen))
+    };
+    let answered = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
+    calling.store(false, std::sync::atomic::Ordering::Release);
+    freezer.join().unwrap();
+    let frozen = frozen.lock().unwrap().clone();
+    assert!(!frozen.is_empty(), "the call's run was never seen to freeze it");
+    for pid in frozen {
+        assert!(!alive(pid), "the frozen run {pid} was left running");
+    }
+    answered.is_late("a frozen action");
+    let again = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
+    assert_eq!((again.status, &again.body, again.header("idempotent-replayed")), (504, &failed(), Some("true")), "{again:?}");
+}
+
 #[test]
 fn a_browser_that_opens_a_slow_page_reads_the_sentence() {
     for server in servers() {
@@ -684,4 +739,14 @@ fn a_run_with_a_receipt_goes_on_past_the_limit() {
         };
         assert_eq!(ended["state"], "succeeded", "{server:?}: {ended}");
     }
+}
+
+/// The built server relays its runner's output as it reads it, so a chunk
+/// may end inside `event: chunk`. Counted in the raw answer, that item is
+/// missed; the test above once failed so, one short of 60,000.
+#[test]
+fn an_event_split_between_two_chunks_is_read_whole() {
+    let raw = b"9\r\nevent: ch\r\nd\r\nunk\ndata: 1\n\n\r\n0\r\n\r\n";
+    assert_eq!(String::from_utf8_lossy(raw).matches("event: chunk").count(), 0);
+    assert_eq!(serve_support::unchunked(raw), b"event: chunk\ndata: 1\n\n");
 }

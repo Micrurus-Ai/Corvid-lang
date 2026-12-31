@@ -115,6 +115,47 @@ pub struct BuiltFor {
     /// switches are on itself (`corvid run`'s own binary), so it keeps
     /// that line to itself, as a server's runners do.
     pub started_by_one_that_says_the_line: bool,
+    /// The settings file the build put beside what it makes, which what it
+    /// makes holds itself to when it starts.
+    pub settings: CarriedSettings,
+    /// The entry program of a built server whose program has no routes
+    /// and no actions: it answers the server's ready and contract checks
+    /// where it starts, and never runs its entry agent for one.
+    pub answers_server_checks: bool,
+}
+
+/// The `corvid.toml` a build put beside a program, recorded in the
+/// program, so a later build that replaces the file is not read as this
+/// program's settings: its prices count its budget
+/// (`corvid_runtime::ffi_bridge::build_mark`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CarriedSettings {
+    /// Nothing is recorded or checked: a library, or a binary that a
+    /// command builds and runs at once.
+    #[default]
+    Unchecked,
+    /// The project had no `corvid.toml`, so none is beside the program.
+    NoFile,
+    /// The SHA-256 of the file, in lowercase hex.
+    File([u8; 64]),
+}
+
+impl CarriedSettings {
+    /// The file whose SHA-256 is `hex`, as `sha256_hex` writes it.
+    pub fn file(hex: &str) -> Self {
+        let mut held = [0u8; 64];
+        held.copy_from_slice(&hex.as_bytes()[..64]);
+        Self::File(held)
+    }
+
+    /// What the program is told at its start, or nothing to check.
+    pub(crate) fn recorded(&self) -> Option<String> {
+        match self {
+            Self::Unchecked => None,
+            Self::NoFile => Some(String::new()),
+            Self::File(hex) => Some(String::from_utf8_lossy(hex).into_owned()),
+        }
+    }
 }
 
 impl BuiltFor {
@@ -200,7 +241,7 @@ fn compile_object(
     let route_runner = match entry {
         ObjectEntry::RouteRunner(facts) => Some((
             route_runner::runner_routes(ir).map_err(|refused| {
-                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.join("; ")), span_zero())
+                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.iter().map(|refusal| refusal.reason.as_str()).collect::<Vec<_>>().join("; ")), span_zero())
             })?,
             facts,
         )),
