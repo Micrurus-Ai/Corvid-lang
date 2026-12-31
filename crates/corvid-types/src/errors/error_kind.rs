@@ -1,5 +1,8 @@
 //! Type error kind definitions and user-facing diagnostics.
 
+/// Where a type that no file declares is said to come from.
+pub(crate) const CORVID_ITSELF: &str = "Corvid itself";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeErrorKind {
     /// A `match` doesn't cover every case of its scrutinee
@@ -85,8 +88,9 @@ pub enum TypeErrorKind {
     },
 
     /// A value of one type where another type of the same name is required:
-    /// two files each declare a type called `name`. `expected_in` and
-    /// `got_in` say where each is declared ("`./items`", "this file").
+    /// two files each declare a type called `name`, or one is Corvid's own,
+    /// which the other hides. `expected_in` and `got_in` say where each is
+    /// declared ("`./items`", "this file", [`CORVID_ITSELF`]).
     TypeOfTheSameName { name: String, expected_in: String, got_in: String, context: String },
 
     /// A field that doesn't exist on the given struct.
@@ -2106,6 +2110,9 @@ impl TypeErrorKind {
             Self::ArityMismatch { callee, expected, .. } => Some(format!(
                 "`{callee}` takes {expected} argument{}",
                 if *expected == 1 { "" } else { "s" }
+            )),
+            Self::TypeOfTheSameName { name, expected_in, got_in, .. } if [expected_in, got_in].into_iter().any(|declared| declared == CORVID_ITSELF) => Some(format!(
+                "a type declared as `{name}` hides the built-in one of that name, and a value of one is never a value of the other. Give yours another name, and write `{name}` for the built-in"
             )),
             Self::TypeOfTheSameName { name, .. } => Some(format!(
                 "these are two types with one name, and a value of one is never a value of the other. Declare `{name}` in one file, mark it `public`, and import it where the other is declared"

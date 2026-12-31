@@ -169,7 +169,7 @@ fn a_type_with_a_form_is_read_from_some_json_and_never_refused_for_itself() {
                 ),
             }
         }
-        // A tensor has a form, which only the interpreter's builder holds;
+        // A tensor has a form, which this test's builder does not hold;
         // a record that must hold a search result has one, and no value.
         if !matches!(ty, Type::Tensor { .. }) && ty != Type::Struct(FOUND) {
             assert!(read, "`{}` read no JSON at all", ty.display_name());

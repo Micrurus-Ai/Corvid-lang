@@ -102,8 +102,13 @@ pub fn create(
     now_ms: u64,
 ) -> (Answer, Done) {
     let refused = |status, error, detail: &str| (Answer::refused(status, error, detail), Done::default());
-    let Ok((request, repeated)) = corvid_public_json::repeated_keys::read_noting_repeats(body) else {
-        return refused(400, "invalid_json", "the body is not JSON");
+    let (request, repeated) = match corvid_public_json::repeated_keys::read_noting_repeats(body) {
+        Ok(read) => read,
+        // Where it stops being JSON, in the words an action's body gets.
+        Err(_) => {
+            let told = corvid_public_json::sent_json::SentJson::read(body).err().map_or_else(|| "the body is not JSON".to_string(), |error| error.to_string());
+            return refused(400, "invalid_json", &told);
+        }
     };
     // A grant that says two things is not made: what the person read when
     // they agreed may be the other one.
@@ -281,6 +286,19 @@ mod tests {
         let (answer, done) = create(&auth, &HashMap::new(), &offered(), 3600, Granter { actor_id: "ana", tenant_id: "public" }, body.as_bytes(), 1_000);
         assert_eq!(answer, Answer::refused(400, "invalid_grant", "action `move_card` is named twice in one delegation"));
         assert!(done.store_failures.is_empty());
+    }
+
+    /// A body that is not JSON is told where it stops being JSON, as an
+    /// action's is.
+    #[test]
+    fn a_grant_that_is_not_json_is_told_where() {
+        let auth = store_with("ana");
+        let granter = Granter { actor_id: "ana", tenant_id: "public" };
+        let (answer, _) = create(&auth, &HashMap::new(), &offered(), 3600, granter, br#"{"label": "Desk" "actions": []}"#, 1_000);
+        let body = answer.body.unwrap();
+        let told = body["detail"].as_str().unwrap_or_default().to_string();
+        assert_eq!((answer.status, &body["error"]), (400, &json!("invalid_json")));
+        assert!(told.starts_with("The body is not JSON: ") && told.contains("line 1"), "{told}");
     }
 
     /// Revoking a grant ends what its assistant asked for and still waits:

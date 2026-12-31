@@ -15,7 +15,7 @@
 //! body that wrote the lambda.
 
 use super::Checker;
-use crate::errors::TypeErrorKind;
+use crate::errors::{TypeErrorKind, CORVID_ITSELF};
 use crate::types::Type;
 use corvid_ast::{AgentAttribute, AgentDecl, Decl, Expr, Span, Visibility};
 use corvid_resolve::{Binding, DefId};
@@ -46,11 +46,20 @@ impl<'a> Checker<'a> {
     /// When `expected` and `got` are two declared types with one name, each
     /// declared in its own file: the name, and where each is declared, in
     /// words for a message ("`./items`", "this file"). Without this the
-    /// mismatch reads "expected `Item`, got `Item`". A `List` or `Option`
-    /// of each is opened first, so `List<Item>` is told apart the same way.
+    /// mismatch reads "expected `Item`, got `Item`". One of the two may be
+    /// Corvid's own, which a type the program declares under its name hides
+    /// (`Refused`). A `List` or `Option` of each, or a `Result` that
+    /// differs on one side, is opened first, so `List<Item>` is told apart
+    /// the same way.
     pub(super) fn same_name_apart(&self, expected: &Type, got: &Type) -> Option<(String, String, String)> {
         match (expected, got) {
             (Type::List(expected), Type::List(got)) | (Type::Option(expected), Type::Option(got)) => {
+                return self.same_name_apart(expected, got);
+            }
+            (Type::Result(expected, error), Type::Result(got, got_error)) if error == got_error => {
+                return self.same_name_apart(expected, got);
+            }
+            (Type::Result(answer, expected), Type::Result(got_answer, got)) if answer == got_answer => {
                 return self.same_name_apart(expected, got);
             }
             _ => {}
@@ -63,7 +72,12 @@ impl<'a> Checker<'a> {
             Type::ImportedStruct(imported) => Some(self.module_as_imported(&imported.module_path)),
             _ => None,
         };
-        Some((self.type_name(expected), declared_in(expected)?, declared_in(got)?))
+        let (expected_in, got_in) = (declared_in(expected), declared_in(got));
+        if expected_in.is_none() && got_in.is_none() {
+            return None;
+        }
+        let or_corvid = |declared: Option<String>| declared.unwrap_or_else(|| CORVID_ITSELF.to_string());
+        Some((self.type_name(expected), or_corvid(expected_in), or_corvid(got_in)))
     }
 
     /// The module at `path` as this file's `import` names it, in code
