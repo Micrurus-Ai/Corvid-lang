@@ -13,6 +13,7 @@
 
 use crate::app_contract::{ApplicationContract, ContractAction, ContractCallable};
 use crate::ts_client::{emit_ts_client, GeneratedFile};
+use crate::form_input::{form_input, FormInput};
 use crate::ts_names;
 
 /// Generate the React starter project files for a contract.
@@ -29,7 +30,7 @@ pub fn emit_react_frontend(contract: &ApplicationContract) -> Result<Vec<Generat
 
     files.push(GeneratedFile { filename: "package.json".into(), contents: PACKAGE_JSON.replace("CORVID_VERSION", env!("CARGO_PKG_VERSION")) });
     files.push(GeneratedFile { filename: "tsconfig.json".into(), contents: TSCONFIG.into() });
-    files.push(GeneratedFile { filename: "vite.config.ts".into(), contents: VITE_CONFIG.into() });
+    files.push(GeneratedFile { filename: "vite.config.ts".into(), contents: vite_config(contract) });
     files.push(GeneratedFile { filename: "index.html".into(), contents: INDEX_HTML.into() });
     files.push(GeneratedFile { filename: "src/main.tsx".into(), contents: MAIN_TSX.into() });
     files.push(GeneratedFile { filename: "src/client.ts".into(), contents: CLIENT_TS.into() });
@@ -89,32 +90,28 @@ fn action_section(action: &ContractAction, contract: &ApplicationContract) -> St
         .input_type
         .as_ref()
         .and_then(|ty| contract.types.iter().find(|t| &t.name == ty));
-    let (fields, call) = match record {
-        Some(record) => {
-            let fields: Vec<String> = record.fields.iter().map(|f| format!("{{ name: {} }}", ts_names::quote(f.key()))).collect();
-            let value: Vec<String> = record
-                .fields
-                .iter()
-                .map(|f| format!("{}: {}", ts_names::property(f.key()), coerce_field(f.key(), &f.type_name)))
-                .collect();
-            (fields, format!("{{ {} }}", value.join(", ")))
+    let inputs: Option<Vec<(String, FormInput)>> = match record {
+        Some(record) => record.fields.iter().map(|f| Some((f.key().to_string(), form_input(f.key(), &f.type_name, f.label.as_deref(), contract)?))).collect(),
+        None => c.inputs.iter().map(|p| Some((p.name.clone(), form_input(&p.name, &p.type_name, None, contract)?))).collect(),
+    };
+    let Some(inputs) = inputs else {
+        return format!(
+            "      <section>\n        <h2>{name}</h2>\n        <p>This action takes a file, which the generated client cannot send to an action yet.</p>\n      </section>\n"
+        );
+    };
+    let fields: Vec<&str> = inputs.iter().map(|(_, input)| input.field.as_str()).collect();
+    let call = match record {
+        Some(_) => {
+            let value: Vec<String> = inputs.iter().map(|(key, input)| format!("{}: {}", ts_names::property(key), input.value)).collect();
+            format!("{{ {} }}", value.join(", "))
         }
-        None => (
-            c.inputs.iter().map(|p| format!("{{ name: \"{}\" }}", p.name)).collect(),
-            c.inputs.iter().map(|p| coerce_field(&p.name, &p.type_name)).collect::<Vec<_>>().join(", "),
-        ),
+        None => inputs.iter().map(|(_, input)| input.value.as_str()).collect::<Vec<_>>().join(", "),
     };
     format!(
-        "      <section>\n        <h2>{name}</h2>\n        <{form} fields={{[{fields}]}} call={{(v) => api.{method}({call})}} />\n      </section>\n",
+        "      <section>\n        <h2>{name}</h2>\n        <{form} fields={{[{fields}]}} call={{(v) => api.{method}({call})}} submitLabel=\"Run {name}\" />\n      </section>\n",
         fields = fields.join(", "),
         method = ts_names::action_method(contract, name),
     )
-}
-
-/// Map a form field (always a string) into the agent's parameter type.
-fn coerce_field(name: &str, ty: &str) -> String {
-    let value = ts_names::read_property("v", name);
-    if ty == "Int" || ty == "Float" { format!("Number({value})") } else { value }
 }
 
 /// `CORVID_VERSION` is this Corvid's own version, which a release publishes
@@ -159,14 +156,38 @@ const TSCONFIG: &str = r#"{
 }
 "#;
 
-const VITE_CONFIG: &str = r#"import { defineConfig } from "vite";
+/// The page and the Corvid server must share an address: a browser lets no
+/// page call a server at another one, unless that server allows it. So the
+/// development server passes on the paths that Corvid answers.
+const VITE_CONFIG: &str = r#"import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-// Point VITE_CORVID_BACKEND at your running `corvid serve`.
-export default defineConfig({
-  plugins: [react()],
+// What the Corvid server answers. Add a new route's first part here.
+const corvid = [PATHS];
+
+// `npm run dev` passes these on to your running `corvid serve`, so that the
+// browser sees one address. Set VITE_CORVID_BACKEND to name another server.
+export default defineConfig(({ mode }) => {
+  const backend = loadEnv(mode, ".").VITE_CORVID_BACKEND ?? "http://localhost:8080";
+  return {
+    plugins: [react()],
+    server: { proxy: Object.fromEntries(corvid.map((path) => [path, backend])) },
+  };
 });
 "#;
+
+fn vite_config(contract: &ApplicationContract) -> String {
+    // `/__` begins every path of Corvid's own, such as `/__approvals`.
+    let mut paths = vec!["/actions".to_string(), "/auth".to_string(), "/__".to_string()];
+    for route in &contract.routes {
+        let first = route.path.trim_start_matches('/').split('/').next().unwrap_or_default();
+        let path = format!("/{first}");
+        if !first.is_empty() && !first.starts_with('{') && !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    VITE_CONFIG.replace("PATHS", &paths.iter().map(|path| ts_names::quote(path)).collect::<Vec<_>>().join(", "))
+}
 
 const INDEX_HTML: &str = r#"<!doctype html>
 <html lang="en">
@@ -174,6 +195,11 @@ const INDEX_HTML: &str = r#"<!doctype html>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Corvid app</title>
+    <style>
+      body { margin: 0; padding: 0 1rem; }
+      input, select, textarea, button { font: inherit; max-width: 100%; }
+      :focus-visible { outline: 3px solid #1a5fb4; outline-offset: 2px; }
+    </style>
   </head>
   <body>
     <div id="root"></div>
@@ -196,10 +222,10 @@ createRoot(document.getElementById("root")!).render(
 const CLIENT_TS: &str = r#"import { CorvidClient } from "@corvid-lang/client";
 import { Api } from "./corvid/api.js";
 
-// Point this at your running `corvid serve` (or set VITE_CORVID_BACKEND).
-const baseUrl = import.meta.env.VITE_CORVID_BACKEND ?? "http://localhost:8080";
-
-export const client = new CorvidClient({ baseUrl });
+// The page calls the address it came from. `npm run dev` passes the calls on
+// to `corvid serve` (vite.config.ts); where you host the app, put the built
+// page and the Corvid server behind one address.
+export const client = new CorvidClient({ baseUrl: "" });
 export const api = new Api(client);
 "#;
 
@@ -214,8 +240,13 @@ The first two lines build the packages, the client first.
 (cd /path/to/Corvid-lang/sdk/typescript/client && npm ci && npm run build)
 (cd /path/to/Corvid-lang/sdk/typescript/react && npm ci && npm run build)
 npm install --install-links /path/to/Corvid-lang/sdk/typescript/client /path/to/Corvid-lang/sdk/typescript/react
-VITE_CORVID_BACKEND=http://localhost:8080 npm run dev   # point at `corvid serve`
+npm run dev
 ```
+
+Start your app with `corvid serve` first. `npm run dev` passes the page's calls
+on to it, at `http://localhost:8080` unless `VITE_CORVID_BACKEND` names another
+address. A browser does not let a page call a server at another address, so
+host the built page and the Corvid server behind one address too.
 
 - `src/corvid/` — the generated typed client (`types.ts` + `api.ts`).
   Regenerate with `corvid generate frontend` (or `corvid contract
@@ -325,7 +356,20 @@ public agent helper(x: Int) -> Int:
             "public type Signup:\n    @json(key: \"first-visit\")\n    visits: Int\n\naction client(new: Signup) -> Int requires anyone:\n    return new.visits\n",
         );
         let app = app_tsx(&contract);
-        assert!(app.contains(r#"fields={[{ name: "first-visit" }]} call={(v) => api.client_({ "first-visit": Number(v["first-visit"]) })}"#), "{app}");
+        assert!(app.contains(r#"fields={[{ name: "first-visit", type: "number", required: true }]} call={(v) => api.client_({ "first-visit": Number(v["first-visit"]) })}"#), "{app}");
+    }
+
+    /// A browser lets no page call a server at another address, so the
+    /// page calls its own, and what Corvid answers is passed on.
+    #[test]
+    fn the_development_server_passes_on_what_corvid_answers() {
+        let contract = contract_for(
+            "traces: none\n\nserver shop:\n    route GET \"/stock\" -> json Int:\n        return 1\n    route GET \"/stock/{id: Int}\" -> json Int:\n        return path.id\n    route GET \"/{name}\" -> json String:\n        return path.name\n",
+        );
+        let files = emit_react_frontend(&contract).unwrap();
+        let file = |name: &str| &files.iter().find(|file| file.filename == name).unwrap().contents;
+        assert!(file("vite.config.ts").contains(r#"const corvid = ["/actions", "/auth", "/__", "/stock"];"#), "{}", file("vite.config.ts"));
+        assert!(file("src/client.ts").contains(r#"new CorvidClient({ baseUrl: "" })"#), "{}", file("src/client.ts"));
     }
 
     #[test]

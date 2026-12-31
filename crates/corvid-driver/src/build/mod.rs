@@ -353,6 +353,9 @@ fn build_native_entry(
                     corvid_codegen_cl::build_program_to_disk_with(&ir, &stem, &requested, extra_tool_libs, Some(start), built_for)
                 }
                 NativeProduct::ServerEntry => {
+                    // Its server asks it whether it is ready, and for its
+                    // contract, as it asks a route runner.
+                    let built_for = corvid_codegen_cl::BuiltFor { answers_server_checks: true, ..built_for };
                     corvid_codegen_cl::build_native_to_disk_with(&ir, &stem, &requested, extra_tool_libs, built_for)
                 }
             }

@@ -205,10 +205,17 @@ impl<'a> Checker<'a> {
                 Some(v) => self.check_expr_as(v, Some(&field_ty)),
                 // Shorthand: the resolver bound the field name to a
                 // local read, held to every rule a read is.
-                None => match self.bindings.get(&f.name.span).cloned() {
-                    Some(Binding::Local(lid)) => self.read_local(lid, &f.name.name, f.name.span),
-                    _ => Type::Unknown,
-                },
+                // Its type is recorded at the name, as a read's is at the
+                // read, so lowering gives the field the local's type and
+                // ownership holds the value the record takes.
+                None => {
+                    let read = match self.bindings.get(&f.name.span).cloned() {
+                        Some(Binding::Local(lid)) => self.read_local(lid, &f.name.name, f.name.span),
+                        _ => Type::Unknown,
+                    };
+                    self.types.insert(f.name.span, read.clone());
+                    read
+                }
             };
             if !got.is_assignable_to(&field_ty) {
                 self.errors.push(TypeError::new(
