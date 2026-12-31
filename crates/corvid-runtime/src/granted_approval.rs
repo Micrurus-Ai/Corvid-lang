@@ -8,7 +8,8 @@
 //! since the request was held, so it can reach one with other arguments.
 //! Under this approver, anything but the next approved call is refused and
 //! remembered, and the server reports that the request did not run as
-//! shown.
+//! shown. The same call asked of another role is one of those: what a
+//! manager approved is not what `approve ... by "finance"` asks for.
 //!
 //! A request can reach more than one `approve`
 //! (`docs/proposals/several-approvals-in-one-request.md`). Each is a step,
@@ -28,21 +29,47 @@ use crate::approvals::{ApprovalDecision, ApprovalRequest, Approver};
 use crate::RuntimeError;
 use futures::future::BoxFuture;
 use futures::FutureExt;
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
 /// One approved call: the `approve` label and its arguments.
 pub type Call = (String, Vec<serde_json::Value>);
 
 /// What the re-run asked for that no reviewer approved.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum NotGranted {
     /// An `approve` with another name or other arguments than the step it
     /// had reached, which was `expected`.
     Other { label: String, arguments: Vec<serde_json::Value>, expected: Call },
+    /// The step it had reached, asked of the role `asks`, where a reviewer
+    /// of the role `decided` had approved it.
+    OtherRole { step: Call, asks: String, decided: String },
+}
+
+/// Whose decision each granted step was, so a step is answered yes only
+/// where its `approve` asks for that role.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DecidedBy {
+    /// The role that decided each granted step, in the steps' order.
+    pub steps: Vec<String>,
+    /// The role an `approve` that names none with `by` is for: its entry
+    /// point's.
+    pub entry_point: Option<String>,
+}
+
+impl DecidedBy {
+    /// The role that decided step `index` and the one its `approve`, which
+    /// names `role`, asks for, when the two differ.
+    fn other_than_asked(&self, index: usize, role: Option<&str>) -> Option<(String, String)> {
+        let decided = self.steps.get(index)?;
+        let asks = role.or(self.entry_point.as_deref())?;
+        (decided != asks).then(|| (decided.clone(), asks.to_string()))
+    }
 }
 
 pub struct GrantedApprover {
     calls: Vec<Call>,
+    decided_by: DecidedBy,
     /// The id the next step will be queued under, which the run's stop
     /// names.
     next_id: String,
@@ -79,7 +106,18 @@ impl GrantedApprover {
     /// `approve` reached after them all is the next step, to be queued as
     /// `next_id`.
     pub fn steps(calls: Vec<Call>, next_id: String) -> Self {
-        Self { calls, next_id, state: Mutex::new(Grant::default()) }
+        Self { calls, decided_by: DecidedBy::default(), next_id, state: Mutex::new(Grant::default()) }
+    }
+
+    /// The same, each step held to the role that decided it.
+    pub fn decided_by(mut self, decided_by: DecidedBy) -> Self {
+        self.decided_by = decided_by;
+        self
+    }
+
+    /// Whose decision each granted step was.
+    pub fn roles(&self) -> &DecidedBy {
+        &self.decided_by
     }
 
     /// The first thing the re-run asked for that was not granted.
@@ -184,6 +222,10 @@ impl Approver for GrantedApprover {
                 return Err(RuntimeError::ApprovalQueued { approval_id: self.next_id.clone() });
             };
             if req.label == expected.0 && req.args == expected.1 {
+                if let Some((decided, asks)) = self.decided_by.other_than_asked(state.answered, role) {
+                    state.not_granted = Some(NotGranted::OtherRole { step: expected.clone(), asks, decided });
+                    return Ok(ApprovalDecision::Deny);
+                }
                 state.answered += 1;
                 return Ok(ApprovalDecision::Approve);
             }
@@ -206,6 +248,26 @@ mod tests {
 
     fn refund() -> Call {
         ("CloseAsRefunded".into(), vec![json!(7), json!("charged twice")])
+    }
+
+    /// What a manager approved is not granted where the run now asks
+    /// finance for it, by name or as its entry point's role.
+    #[test]
+    fn a_step_is_answered_only_for_the_role_that_decided_it() {
+        let ask_by = |approver: &GrantedApprover, role: Option<&str>| {
+            let request = ApprovalRequest { label: refund().0, args: refund().1 };
+            futures::executor::block_on(approver.approve_by(&request, role)).unwrap()
+        };
+        let decided = |entry_point: &str| {
+            GrantedApprover::new(refund().0, refund().1).decided_by(DecidedBy { steps: vec!["manager".into()], entry_point: Some(entry_point.into()) })
+        };
+        assert_eq!(ask_by(&decided("manager"), None), ApprovalDecision::Approve);
+        assert_eq!(ask_by(&decided("clerk"), Some("manager")), ApprovalDecision::Approve);
+        for (approver, role) in [(decided("manager"), Some("finance")), (decided("finance"), None)] {
+            assert_eq!(ask_by(&approver, role), ApprovalDecision::Deny);
+            assert_eq!(approver.not_granted(), Some(NotGranted::OtherRole { step: refund(), asks: "finance".into(), decided: "manager".into() }));
+            assert!(!approver.used(), "nothing was granted");
+        }
     }
 
     #[test]

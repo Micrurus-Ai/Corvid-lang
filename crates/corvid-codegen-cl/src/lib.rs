@@ -118,6 +118,10 @@ pub struct BuiltFor {
     /// The settings file the build put beside what it makes, which what it
     /// makes holds itself to when it starts.
     pub settings: CarriedSettings,
+    /// The entry program of a built server whose program has no routes
+    /// and no actions: it answers the server's ready and contract checks
+    /// where it starts, and never runs its entry agent for one.
+    pub answers_server_checks: bool,
 }
 
 /// The `corvid.toml` a build put beside a program, recorded in the

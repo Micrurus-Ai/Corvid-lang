@@ -830,6 +830,64 @@ async fn a_judge_scores_a_streamed_answer_before_the_loop_reads_it_on_both_tiers
     }
 }
 
+/// A streamed ensemble is held to its prompt's `min_confidence` and
+/// `max_tokens` on both tiers alike: its confidence is the lowest
+/// member's times the share that agreed, and its tokens are every
+/// member's together. Two of three agreeing is at most two thirds, so a
+/// floor of 0.8 fails the stream on both; three answers together are over
+/// a limit one answer is under. Native code once checked the declared
+/// confidence and no tokens, and let both through.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_streamed_ensemble_is_held_to_its_limits_on_both_tiers() {
+    let models = "model a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\nmodel c:\n    temperature: 0.9\n\n";
+    let text_loop = "agent main() -> String:\n    out = \"\"\n    for piece in explain(\"tides\"):\n        out = out + \"[\" + piece + \"]\"\n    return out\n";
+    let typed_loop = "agent main() -> String:\n    out = \"\"\n    for step in explain(\"tides\"):\n        out = out + \"[\" + step.text + \"]\"\n    return out\n";
+    let rise = serde_json::json!("Tides rise and fall twice daily.");
+    let fall = serde_json::json!("Tides fall.");
+    let agreed = serde_json::json!({ "items": [{ "text": "pack" }, { "text": "go" }] });
+    let other = serde_json::json!({ "items": [{ "text": "stay" }] });
+    let cases: [(&str, &str, &str, &serde_json::Value, &serde_json::Value); 4] = [
+        ("Stream<String>", "    with min_confidence 0.8\n", text_loop, &rise, &fall),
+        ("Stream<String>", "    with max_tokens 12\n", text_loop, &rise, &fall),
+        ("Stream<Step>", "    with min_confidence 0.8\n", typed_loop, &agreed, &other),
+        ("Stream<Step>", "    with max_tokens 12\n", typed_loop, &agreed, &other),
+    ];
+    for (reply, clause, body, winner, loser) in cases {
+        let program = format!(
+            "type Step:\n    text: String\n\n{models}prompt explain(topic: String) -> {reply}:\n    ensemble [a, b, c] vote majority\n{clause}    \"\"\"Explain {{topic}}\"\"\"\n\n{body}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = written(&dir, &program);
+        let ir = compile_to_ir_with_config_at_path(&program, &source, None).expect("program compiles");
+        assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "a streamed ensemble with `{}` runs natively", clause.trim());
+        let runtime = Runtime::builder()
+            .llm(Arc::new(corvid_runtime::MockAdapter::new("a").reply("explain", winner.clone())))
+            .llm(Arc::new(corvid_runtime::MockAdapter::new("b").reply("explain", loser.clone())))
+            .llm(Arc::new(corvid_runtime::MockAdapter::new("c").reply("explain", winner.clone())))
+            .build();
+        let failure = run_ir_with_runtime(&ir, None, vec![], &runtime)
+            .await
+            .expect_err(&format!("the interpreter fails a {reply} ensemble with `{}`", clause.trim()))
+            .to_string();
+        let reason = failure
+            .split("stream ")
+            .nth(1)
+            .map(|rest| format!("stream {}", rest.lines().next().unwrap_or_default()))
+            .unwrap_or_else(|| panic!("the interpreter names a stream limit: {failure}"));
+
+        let binary = built(&source, &program, &ir);
+        let replies = serde_json::json!({ "explain@a": winner, "explain@b": loser, "explain@c": winner }).to_string();
+        let output = Command::new(&binary)
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_REPLIES", replies)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "the binary fails a {reply} ensemble with `{}` as the interpreter does ({reason}): {stderr}", clause.trim());
+        assert!(stderr.contains(&reason), "both tiers give the same reason, {reason:?}: {stderr}");
+    }
+}
+
 /// A streamed prompt with an `ensemble` asks its members and votes on both
 /// tiers, then the loop reads the winning answer as one item: each tier
 /// records the same vote and the same calls. Native code once refused an
