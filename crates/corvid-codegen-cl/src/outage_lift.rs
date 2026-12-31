@@ -262,6 +262,7 @@ impl Lifter<'_> {
         match &mut expr.kind {
             Match { scrutinee, arms } => {
                 self.expr(scrutinee, owner);
+                move_failing_guards_into_their_arms(scrutinee, arms);
                 // An arm holding a `?` of its agent's own, `Some(t) ->
                 // Ok(parsed(t)? * 2)`, becomes a call of an agent returning
                 // `Ok(Ok(parsed(t)? * 2))`, every other arm gives
@@ -590,7 +591,52 @@ fn wrap_as_passed_on(body: &mut IrExpr, returned: &corvid_types::Type) {
     *body = IrExpr { kind, ty, span };
 }
 
-fn passes_failure_to_its_agent(expr: &IrExpr) -> bool {
+/// Move each guard of a `match` on a name that passes a failure on with
+/// `?` into its arm, so the `?` stands in an arm's body, which the lifting
+/// above passes on: `P if g -> b` followed by the arms `rest` becomes
+/// `P -> (match g: true -> b; _ -> match name: rest)`. The guard runs where
+/// it ran, when `P` matched and no arm before it did; it holding runs `b`;
+/// it not holding tries the later arms on the same value, as before; and
+/// its failure leaves the agent before any later arm is tried. The arms
+/// after it stay where they are too, for a value `P` does not match. The
+/// guards are moved from the last to the first, so the arms each one
+/// copies have no failing guard left.
+///
+/// A `match` on anything but a name is left as written, and native code
+/// refuses its guard by name: trying the later arms again needs the value
+/// without working it out a second time.
+fn move_failing_guards_into_their_arms(scrutinee: &IrExpr, arms: &mut [corvid_ir::IrMatchArm]) {
+    if !matches!(scrutinee.kind, IrExprKind::Local { .. }) {
+        return;
+    }
+    for at in (0..arms.len()).rev() {
+        if !arms[at].guard.as_ref().is_some_and(passes_failure_to_its_agent) {
+            continue;
+        }
+        let rest: Vec<corvid_ir::IrMatchArm> = arms[at + 1..].to_vec();
+        let arm = &mut arms[at];
+        let guard = arm.guard.take().expect("checked above");
+        let span = arm.body.span;
+        let ty = arm.body.ty.clone();
+        let body = std::mem::replace(&mut arm.body, nothing(span));
+        let otherwise = IrExpr { kind: IrExprKind::Match { scrutinee: Box::new(scrutinee.clone()), arms: rest }, ty: ty.clone(), span };
+        arm.body = IrExpr {
+            kind: IrExprKind::Match {
+                scrutinee: Box::new(guard),
+                arms: vec![
+                    corvid_ir::IrMatchArm { pattern: corvid_ir::IrPattern::Literal(corvid_ir::IrLiteral::Bool(true)), guard: None, body, span },
+                    corvid_ir::IrMatchArm { pattern: corvid_ir::IrPattern::Wildcard, guard: None, body: otherwise, span },
+                ],
+            },
+            ty,
+            span,
+        };
+    }
+}
+
+/// Whether `expr` passes a failure on to its agent with `?`, outside any
+/// function written in it.
+pub(crate) fn passes_failure_to_its_agent(expr: &IrExpr) -> bool {
     match &expr.kind {
         IrExprKind::TryPropagate { .. } => true,
         IrExprKind::Lambda { .. } => false,

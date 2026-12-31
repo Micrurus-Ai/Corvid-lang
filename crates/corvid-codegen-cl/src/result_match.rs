@@ -230,6 +230,12 @@ pub fn why_not_native(ty: &Type, subject: &str, arms: &[IrMatchArm]) -> Option<S
         if let (Some((_, words)), Some(side)) = (held, choice_side(ty, arms, &arm.pattern)) {
             return Some(format!("a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is {side} {words}, which native code does not run there yet"));
         }
+        // A guard that passes a failure on runs natively in a `match` on a
+        // name (`outage_lift::move_failing_guards_into_their_arms`); one
+        // that reaches here is in a `match` on something else.
+        if let (Some(("guard", _)), true) = (held, arm.guard.as_ref().is_some_and(crate::outage_lift::passes_failure_to_its_agent)) {
+            return Some(format!("a `match` on `{subject}` whose `{named}` arm passes a failure on with `?` in its guard, which native code runs only in a `match` on a name; give the value a name first (`found = ...`) and match on `found`"));
+        }
         if let Some((part, words)) = held {
             return Some(format!("a `match` on `{subject}` whose `{named}` arm {words} in its {part}, which native code does not run in a `match` arm yet"));
         }
