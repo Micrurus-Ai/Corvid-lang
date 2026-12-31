@@ -56,17 +56,7 @@ impl Runtime {
     /// declared library is the one opened on either
     /// (`crate::python_library`).
     fn declare_python_library(&self) -> Result<(), RuntimeError> {
-        match &self.python_library {
-            Err(reason) => Err(RuntimeError::PythonUnavailable { reason: reason.clone() }),
-            Ok(None) => Ok(()),
-            #[cfg(feature = "python")]
-            Ok(Some(declared)) => {
-                crate::python_plugin::declare_library(declared.clone());
-                Ok(())
-            }
-            #[cfg(not(feature = "python"))]
-            Ok(Some(_)) => Ok(()),
-        }
+        crate::python_library::hand_over(&self.python_library)
     }
 
     /// Make the call `name`, whose spec is `spec`: the effect policy, the

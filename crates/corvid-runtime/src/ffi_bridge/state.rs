@@ -438,8 +438,14 @@ static TRACE_REMOVED: AtomicBool = AtomicBool::new(false);
 /// is killed, and a trace of no run would sit in the traces directory
 /// meanwhile.
 pub(super) fn not_a_run_from_now() {
+    leave_no_trace_of(&runtime());
+}
+
+/// [`not_a_run_from_now`], for a process that has built `runtime` and not
+/// yet started it: nothing its end runs would find the runtime, so its
+/// trace is removed here or stays.
+pub(super) fn leave_no_trace_of(runtime: &Runtime) {
     not_a_run();
-    let runtime = runtime();
     let tracer = runtime.tracer();
     if tracer.is_enabled() {
         tracer.close();
