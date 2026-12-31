@@ -58,11 +58,10 @@ fn walk(ty: &Type, types_by_id: &HashMap<DefId, &IrType>, found: &dyn Fn(&Type) 
             Some(_) => walk(&Type::Struct(imported.def_id), types_by_id, found, seen),
             None => true,
         },
-        Type::List(inner) | Type::Option(inner) | Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) | Type::Weak(inner, _) => {
-            walk(inner, types_by_id, found, seen)
-        }
-        Type::Map(a, b) | Type::Result(a, b) => walk(a, types_by_id, found, seen) || walk(b, types_by_id, found, seen),
-        other => other.mentions(found),
+        // The type in `Upload<Pdf>` names a format. A file holds no value of
+        // it, and it has no declaration to judge it by.
+        Type::Upload(_) => false,
+        other => other.parts().into_iter().any(|part| walk(part, types_by_id, found, seen)),
     }
 }
 
@@ -113,6 +112,41 @@ mod tests {
         let plain = record(1, imported(9));
         let types: HashMap<DefId, &IrType> = [(plain.id, &plain)].into_iter().collect();
         assert!(holds_secret(&imported(1), &types), "a known record whose field is an unknown import");
+    }
+
+    /// A record that holds a `Secret` holds one in every type that can hold
+    /// the record. `Conflict<Login>` did not count, so a refused value of
+    /// one was shown back with the secret in it.
+    #[test]
+    fn a_record_with_a_secret_holds_one_inside_every_wrapper() {
+        use corvid_types::ConflictCases;
+        let (secret, plain) = (record(2, Type::Secret), record(1, Type::String));
+        let types: HashMap<DefId, &IrType> = [&secret, &plain].into_iter().map(|ty| (ty.id, ty)).collect();
+        let wrappers: Vec<fn(Box<Type>) -> Type> = vec![
+            Type::List,
+            Type::Option,
+            Type::Tainted,
+            Type::Uncertain,
+            Type::Grounded,
+            Type::Stream,
+            Type::Partial,
+            Type::ResumeToken,
+            Type::Page,
+            Type::Response,
+            Type::Ranked,
+            |row| Type::Conflict(row, ConflictCases::ALL),
+            |ok| Type::Result(ok, Box::new(Type::String)),
+            |err| Type::Result(Box::new(Type::String), err),
+            |value| Type::Map(Box::new(Type::String), value),
+            |param| Type::RouteParams(vec![("only".into(), *param)]),
+        ];
+        for wrap in wrappers {
+            let (holding, not) = (wrap(Box::new(Type::Struct(DefId(2)))), wrap(Box::new(Type::Struct(DefId(1)))));
+            assert!(holds_secret(&holding, &types), "{holding:?}");
+            assert!(!holds_secret(&not, &types), "{not:?}");
+        }
+        // `Pdf` names a format and is no value a file holds.
+        assert!(!holds_secret(&Type::Upload(Box::new(Type::Struct(DefId(9)))), &types));
     }
 
     /// A local record whose declaration is missing counts as holding one,

@@ -317,38 +317,7 @@ impl<'a> Checker<'a> {
                 seen.pop();
                 found
             }
-            Type::List(inner)
-            | Type::Option(inner)
-            | Type::Tainted(inner) | Type::Uncertain(inner)
-            | Type::Grounded(inner)
-            | Type::Stream(inner)
-            | Type::Partial(inner)
-            | Type::ResumeToken(inner)
-            | Type::Upload(inner)
-            | Type::Page(inner)
-            | Type::Ranked(inner)
-            | Type::Weak(inner, _) => self.type_reached_in(inner, is_target, seen),
-            Type::Map(a, b) | Type::Result(a, b) => {
-                let first = self.type_reached_in(a, is_target, seen);
-                first.or_else(|| self.type_reached_in(b, is_target, seen))
-            }
-            Type::Function { params, ret, .. } => {
-                for param in params {
-                    if let Some(at) = self.type_reached_in(param, is_target, seen) {
-                        return Some(at);
-                    }
-                }
-                self.type_reached_in(ret, is_target, seen)
-            }
-            Type::RouteParams(params) => {
-                for (_, param) in params {
-                    if let Some(at) = self.type_reached_in(param, is_target, seen) {
-                        return Some(at);
-                    }
-                }
-                None
-            }
-            _ => None,
+            other => other.parts().into_iter().find_map(|part| self.type_reached_in(part, is_target, seen)),
         }
     }
 
