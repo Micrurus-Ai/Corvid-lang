@@ -267,6 +267,33 @@ fn retries_sent_at_once_to_a_built_server_run_the_action_once() {
     }
 }
 
+/// A built server forgets an answer once its declared time has passed: the
+/// next call with a key sweeps the kept answers older than
+/// `retries answered for:`, so the store neither grows without end nor
+/// keeps an action's answer longer than the source says. The first call's
+/// row is aged in place, so the test does not wait a day.
+#[test]
+fn a_built_server_forgets_an_answer_once_its_time_has_passed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    let data = dir.path().join("state");
+    let (ana, _) = people(&data);
+    let server = built(dir.path(), &data);
+    let port = server.1;
+    assert_eq!(call(port, "move_card", json!({"card": 1, "to": "Done"}), &keyed(&ana, "old-call")).status, 200);
+    let store = rusqlite::Connection::open(data.join("answered_calls.sqlite")).expect("the store is in the data directory");
+    let kept = |key: &str| -> i64 { store.query_row("select count(*) from answered_calls where key = ?1", [key], |row| row.get(0)).unwrap() };
+    assert_eq!(kept("old-call"), 1, "the first call's answer is kept");
+    // Two days ago: past the 24 hours the program keeps answers for.
+    store.execute("update answered_calls set started_ms = started_ms - 172800000 where key = 'old-call'", []).unwrap();
+    assert_eq!(call(port, "move_card", json!({"card": 2, "to": "Done"}), &keyed(&ana, "new-call")).status, 200);
+    assert_eq!(kept("old-call"), 0, "an answer past its time is forgotten");
+    assert_eq!(kept("new-call"), 1, "an answer within its time is kept");
+    // The old key is a first call again.
+    let again = call(port, "move_card", json!({"card": 1, "to": "Done"}), &keyed(&ana, "old-call"));
+    assert!(again.status == 200 && !again.replayed, "{again:?}");
+}
+
 /// A built server keeps an answer when the store is busy for longer than
 /// one wait. Keeping runs once the action has run, so giving up would
 /// leave the key held as running and let the action run again once it

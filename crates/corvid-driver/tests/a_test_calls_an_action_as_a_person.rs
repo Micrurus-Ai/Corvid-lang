@@ -133,6 +133,41 @@ async fn assert_refused_fails_when_the_call_was_let_through_or_refused_for_the_o
     );
 }
 
+/// The test's own calls inside `parallel` are decided too. They ran for
+/// anybody before: an action that takes no `Caller` answered a person it
+/// refuses on a server, and the test passed.
+#[tokio::test]
+async fn a_call_in_a_parallel_arm_is_decided_for_the_caller() {
+    let arms = "    parallel:\n        first = archive(1)\n        second = archive(2)\n    assert first == \"archived 1\"\n";
+    let each = "    all = parallel for card in [1, 2], at most 2:\n        archive(card)\n    assert all.length() == 2\n";
+    let own = "    parallel:\n        first = owner()\n        second = archive(2)\n    assert first == \"Ana\"\n";
+    let report = run(&format!(
+        "test reader_arms:\n{LEE}{arms}\ntest editor_arms:\n{ANA}{arms}\ntest reader_each:\n{LEE}{each}\ntest editor_each:\n{ANA}{each}\ntest editor_is_the_caller:\n{ANA}{own}"
+    ))
+    .await;
+    let refused = ["`archive` was refused: Lee lacks permission `board.edit`"];
+    assert_eq!(failures(&report, 0), refused);
+    assert_eq!(failures(&report, 1), [""; 0]);
+    assert_eq!(failures(&report, 2), refused);
+    assert_eq!(failures(&report, 3), [""; 0]);
+    assert_eq!(failures(&report, 4), [""; 0]);
+}
+
+/// `assert refused` is about the action it names. Lee may call `look`, and
+/// is refused the action that makes its argument, so `look` was never
+/// asked; the test passed before.
+#[tokio::test]
+async fn a_refused_argument_does_not_show_the_action_refused() {
+    let report = run(&format!(
+        "action look(what: String) -> String requires permission(\"board.view\"):\n    return what\n\ntest reader_may_look:\n{LEE}    assert refused look(archive(3)) because forbidden\n    assert refused archive(look(\"3\").length()) because forbidden\n"
+    ))
+    .await;
+    assert_eq!(
+        failures(&report, 0),
+        ["the call was never made, because an argument's own call was refused first: `archive` was refused: Lee lacks permission `board.edit`"]
+    );
+}
+
 #[tokio::test]
 async fn a_refused_call_writes_nothing() {
     let report = run(&format!(

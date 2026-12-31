@@ -115,3 +115,44 @@ fn lists_and_aliases_follow_the_same_rule() {
     let errors = compile_to_ir(&changed).unwrap_err();
     assert!(errors.iter().any(|d| d.code == "E0267"), "{errors:?}");
 }
+
+/// A name taken out of a record is a write: the text is the record's, and
+/// not the program's. It kept the source of the value beside it.
+#[test]
+fn a_name_taken_out_of_a_record_is_not_a_constant() {
+    for (local, pattern) in [("head", "Note { text: head }"), ("text", "Note { text }")] {
+        let program = format!(
+            "type Note:\n    text: String\n\nagent title(doc: Grounded<String>, note: Note) -> Grounded<String>:\n    {local} = \"A\"\n    {pattern} = note\n    return {local} + doc\n"
+        );
+        let errors = compile_to_ir(&program).expect_err(&program);
+        assert!(errors.iter().any(|d| d.code == "E0267"), "{program} {errors:?}");
+    }
+}
+
+/// A list is a shared cell, so a list that something else can write into
+/// is not the program's own text, whichever way it is reached.
+#[test]
+fn a_list_something_else_can_write_into_is_not_a_constant() {
+    let head = "type Holder:\n    items: List<String>\n\nagent fill(into: List<String>, note: String) -> Int:\n    into[0] = note\n    return 1\n\nagent tags(doc: Grounded<List<String>>, note: String) -> Grounded<List<String>>:\n    names = [\"bird\"]\n";
+    for shared in [
+        "other = names\n    other[0] = note",
+        "other = names\n    third = other\n    third[0] = note",
+        "other = names\n    done = fill(other, note)",
+        "done = fill(names, note)",
+        "held = Holder(names)\n    held.items[0] = note",
+        "items = names\n    held = Holder { items }\n    held.items[0] = note",
+        "all = [names]\n    all[0][0] = note",
+    ] {
+        let program = format!("{head}    {shared}\n    return names + doc\n");
+        let errors = compile_to_ir(&program).expect_err(&program);
+        assert!(errors.iter().any(|d| d.code == "E0267"), "{program} {errors:?}");
+    }
+    for read in [
+        "other = names\n    return other + doc",
+        "count = names.length()\n    first = names[0]\n    return names + doc",
+        "for name in names:\n        shown = name + \"!\"\n    return names + doc",
+    ] {
+        let program = format!("{head}    {read}\n");
+        compile_to_ir(&program).unwrap_or_else(|errors| panic!("{program} {errors:?}"));
+    }
+}
