@@ -380,6 +380,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true`. Allowed, but never silent: the weakened posture surfaces in review and audit. | Yes |
 | `W0702` | `TypeWarningKind::PagesSayNoLanguage` | A server whose routes answer `html` and that does not say what language its pages are written in, so a page with no `lang` of its own leaves a screen reader to guess the voice. A warning, not an error, for the period `docs/stability.md` gives. | Yes |
 | `W0704` | `TypeWarningKind::ServerSetsNoTimeLimit` | A server that does not say how long a request may run. Until it does, `corvid serve` sets no limit and a built server keeps `CORVID_HANDLER_TIMEOUT_MS`, as before. A warning for the period `docs/stability.md` gives, then an error: a time limit is a consequential policy, so it is declared, never assumed. | Yes |
+| `W0705` | `TypeWarningKind::ActionTakesAFile` | An action whose input holds a file. No server hands an action a file yet, so a form, a client or an assistant cannot send one. A warning, not an error, because the program itself can still call the action, from a route that took the file, and a file that may be left out can be. | Yes |
 
 ## W09xx: Warnings: streams and schedules
 

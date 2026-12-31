@@ -576,6 +576,7 @@ impl<'a> Checker<'a> {
                                 value.span(),
                             ));
                         }
+                        self.record_if_grounded_coercion(&value_ty, &target_ty, value.span());
                         return;
                     }
                 }

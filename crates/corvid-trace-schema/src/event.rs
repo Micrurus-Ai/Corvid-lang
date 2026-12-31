@@ -119,6 +119,13 @@ pub enum TraceEvent {
         model: String,
         outputs: Vec<serde_json::Value>,
         latency_ms: u64,
+        /// Why the reply could not be used, when it could not (a number
+        /// that is not finite, which JSON cannot hold): `outputs` is then
+        /// empty, and replay gives the call the same unusable reply, so a
+        /// `try` that caught or retried it takes the same path. Absent for
+        /// a usable reply and in traces written before it was recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unusable: Option<UnusableReply>,
     },
     LlmCall {
         ts_ms: u64,
@@ -612,4 +619,14 @@ mod accessor_tests {
             assert_eq!(read(&serde_json::to_string(&event).unwrap()), recorded);
         }
     }
+}
+
+/// A model's reply that could not be used, as [`TraceEvent::ModelResult`]
+/// records it: the model the failure names (an embedding's encoder file,
+/// which the call's own name does not say) and Corvid's sentence for it,
+/// which names the output and the position, never the model's own text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnusableReply {
+    pub model: String,
+    pub message: String,
 }

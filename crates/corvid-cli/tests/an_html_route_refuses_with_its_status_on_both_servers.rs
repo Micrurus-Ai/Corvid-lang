@@ -126,6 +126,50 @@ fn seats(n: u32) -> String {
     format!("corvid_csrf=&seats={n}")
 }
 
+/// A page whose text has a source: a model wrote it, under an effect that
+/// says so.
+const SOURCED: &str = r#"effect retrieval:
+    data: grounded
+
+prompt explain(what: String) -> Grounded<String> uses retrieval:
+    "Explain {what}"
+
+traces: none
+
+server pages:
+    page language: "en"
+    timeout: 30s
+
+    route POST "/ok" -> html:
+        return explain("seats")
+
+    route POST "/no" -> html:
+        return status 422 explain("seats")
+"#;
+
+/// A refusal page with a source is sent as a page, as the same page without
+/// a status is. Under `corvid serve` it went out as `200` and JSON.
+#[test]
+fn a_refusal_page_with_a_source_is_still_a_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.cor"), SOURCED).unwrap();
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    serve.args(["serve", "--for-tests", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir.path());
+    for (server, mut command) in [("corvid serve", serve), ("the built server", serve_support::built_server(dir.path()))] {
+        command
+            .env("CORVID_MODEL", "test-model")
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_RESPONSE", "<h1>Choose at most four seats</h1>");
+        let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+        let running = Running(child, port);
+        for (path, status) in [("/ok", 200), ("/no", 422)] {
+            let page = post(running.1, path, "", false);
+            assert_eq!((page.status, page.media_type.as_deref()), (status, Some("text/html")), "{server} {path}: {page:?}");
+            assert!(page.body.contains("<h1>Choose at most four seats</h1>") && !page.body.contains("sources"), "{server} {path}: {page:?}");
+        }
+    }
+}
+
 #[test]
 fn both_servers_send_a_refusal_page_with_its_own_status() {
     let dir = tempfile::tempdir().expect("tempdir");

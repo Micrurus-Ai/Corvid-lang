@@ -82,6 +82,7 @@ impl<'a> Checker<'a> {
                 args[0].span(),
             ));
         }
+        self.record_if_grounded_coercion(&got, &params[0], args[0].span());
         if let Err(no_form) = self.json_form(&target_ty, Direction::Decode, &mut Vec::new()) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::NoJsonForm {

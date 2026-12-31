@@ -34,7 +34,8 @@ impl Runtime {
     /// In a run of a request held for approval (`crate::held_record`),
     /// before its last approved step it is served from the record; a read
     /// of a table the request never wrote runs live instead, as its check,
-    /// so a change since the reviewer looked is seen. After the last step,
+    /// so a change since the reviewer looked is seen, and its answer takes
+    /// the earlier one's place in the record. After the last step,
     /// and on the first run, its answer is recorded, inside an `atomic:`
     /// block only once the block commits. Otherwise it is
     /// [`Self::recorded_table_call`].
@@ -54,12 +55,14 @@ impl Runtime {
         };
         let operation = name.strip_prefix("table:").unwrap_or(name);
         let (table_name, op) = operation.rsplit_once('.').unwrap_or((operation, ""));
-        if held.before_last_step() && !crate::held_record::TABLE_WRITES.contains(&op) && !held.wrote_table(table_name)? {
-            return self.recorded_table_call(name, args, live).await;
-        }
         let identity = serde_json::json!({ "tool": name, "args": args });
-        let call = format!("`{operation}`");
-        match self.held_lookup(held, name, &identity, &call)? {
+        let is_check = held.before_last_step() && !crate::held_record::TABLE_WRITES.contains(&op) && !held.wrote_table(table_name)?;
+        let place = if is_check {
+            Journaled::Record(held.place_of(name, &identity))
+        } else {
+            self.held_lookup(held, name, &identity, &format!("`{operation}`"))?
+        };
+        match place {
             Journaled::Served(outcome) => Ok(self.served_table_call(name, args, outcome)),
             Journaled::Record(label) => {
                 let outcome = self.recorded_table_call(name, args, live).await?;

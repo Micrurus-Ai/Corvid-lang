@@ -37,6 +37,7 @@ mod parameter_refinements;
 mod mock_targets;
 mod test_callers;
 mod refusal_pages;
+mod action_files;
 mod page_language;
 mod request_timeout;
 mod variant_status;

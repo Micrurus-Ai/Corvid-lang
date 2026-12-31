@@ -19,7 +19,7 @@ use corvid_types::{
     typecheck_with_models, Checked, CorvidConfig, ModelTable,
 };
 
-use corvid_ir::{lower_with_modules, IrFile};
+use corvid_ir::IrFile;
 
 use crate::diagnostic::Diagnostic;
 use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
@@ -37,6 +37,7 @@ mod ir;
 mod local_prompts;
 mod priced_budgets;
 mod model_imports;
+mod python_call_names;
 mod python_files;
 mod python_functions;
 mod unreported_load_errors;
@@ -299,17 +300,10 @@ pub(crate) fn lower_driver_file_with_notes(
     source: &str,
     python_files: PythonFiles,
 ) -> Result<(IrFile, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let mut ir = match &typechecked.modules {
-        Some(modules) => lower_with_modules(
-            file,
-            resolved,
-            &typechecked.checked,
-            modules,
-            &typechecked.module_checked,
-            Some(source),
-        ),
-        None => corvid_ir::lower_from_source(file, resolved, &typechecked.checked, source),
-    };
+    let modules = typechecked.modules.as_ref().map(|modules| (modules, &typechecked.module_checked));
+    let mut ir = python_call_names::lowered(source_path, |names| {
+        corvid_ir::lower_naming_python_calls(file, resolved, &typechecked.checked, modules, Some(source), names)
+    });
     ir.import_fingerprint = typechecked.import_fingerprint;
     // A native binary names the line of a run-time error from these.
     ir.line_starts = corvid_ir::line_starts_of(source);
@@ -347,7 +341,6 @@ pub(crate) fn lower_driver_file_with_notes(
             import.model = models.and_then(|models| models.get(alias)).cloned();
         }
     }
-    python_files::attach(&mut ir, source_path);
     let mut diagnostics = python_files::diagnostics(file, source_path, typechecked.modules.as_ref(), python_files);
     diagnostics.extend(local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models, None));
     // A module's prompts are checked against the module's own models, and

@@ -19,7 +19,9 @@
 //!
 //! An operation is named as the journal names a call
 //! (`call/table:<Table>.<op>/<fingerprint>/<occurrence>`), and what is
-//! recorded is the outcome a trace records for it.
+//! recorded is the outcome a trace records for it. A job is named by its
+//! queue and its number (`crate::queue::identity`): this database outlives
+//! a queue's file, and each queue numbers its jobs from one.
 
 use super::schema::quote;
 use super::transaction::TableTransaction;
@@ -100,14 +102,12 @@ impl Runtime {
         let columns = RECORD_COLUMNS.map(str::to_string);
         let kinds = [ColumnKind::Text, ColumnKind::Text];
         let target = Self::job_record_target(table, &columns, &kinds);
-        let job_id = DbValue::Text(job.job_id.clone());
-        let sql = format!(
-            "SELECT \"label\", \"outcome\" FROM {} WHERE \"job\" = {}",
-            quote(JOB_RECORD_TABLE),
-            table.engine.mark(1, ColumnKind::Text, &job_id)
-        );
+        let names = job.record_names()?;
+        let under: Vec<DbValue> = std::iter::once(&names.name).chain(&names.earlier).map(|name| DbValue::Text(name.clone())).collect();
+        let marks: Vec<String> = under.iter().enumerate().map(|(at, name)| table.engine.mark(at + 1, ColumnKind::Text, name)).collect();
+        let sql = format!("SELECT \"label\", \"outcome\" FROM {} WHERE \"job\" IN ({})", quote(JOB_RECORD_TABLE), marks.join(", "));
         let mut recorded = HashMap::new();
-        for row in self.table_select(&target, &sql, &[job_id]).await? {
+        for row in self.table_select(&target, &sql, &under).await? {
             let (Some(DbValue::Text(label)), Some(DbValue::Text(outcome))) = (row.first(), row.get(1)) else {
                 return Err(unreadable(table, "a row is not two texts"));
             };
@@ -144,7 +144,7 @@ impl Runtime {
         let mut rows = transaction.take_held_records();
         rows.push((label.to_string(), outcome.clone()));
         for (label, outcome) in rows {
-            let values = [DbValue::Text(job.job_id.clone()), DbValue::Text(label), DbValue::Text(outcome.to_string())];
+            let values = [DbValue::Text(job.record_names()?.name.clone()), DbValue::Text(label), DbValue::Text(outcome.to_string())];
             let marks: Vec<String> = values.iter().enumerate().map(|(at, value)| table.engine.mark(at + 1, ColumnKind::Text, value)).collect();
             let sql = format!("INSERT INTO {} (\"job\", \"label\", \"outcome\") VALUES ({})", quote(JOB_RECORD_TABLE), marks.join(", "));
             self.table_execute(&target, &sql, &values).await.map_err(failed)?;

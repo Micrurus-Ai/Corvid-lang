@@ -391,11 +391,16 @@ impl RegisteredModel {
     /// the provider's own count corrects when the call is charged.
     pub fn estimated_prompt_tokens(&self, prompt: impl Into<PromptSize>) -> u64 {
         let prompt = prompt.into();
-        let per_image = self
-            .image_token_ceiling
+        prompt.text_tokens.saturating_add(prompt.images.saturating_mul(self.image_tokens_counted()))
+    }
+
+    /// What one image counts at on this model where a figure is needed: its
+    /// ceiling, or the largest of its provider's when its family publishes
+    /// none. Nothing when its provider publishes none.
+    pub fn image_tokens_counted(&self) -> u64 {
+        self.image_token_ceiling
             .or_else(|| self.provider.as_deref().and_then(corvid_ast::largest_image_token_ceiling))
-            .unwrap_or(0);
-        prompt.text_tokens.saturating_add(prompt.images.saturating_mul(per_image))
+            .unwrap_or(0)
     }
 
     /// The cost of a call of this size, for ranking candidates: an

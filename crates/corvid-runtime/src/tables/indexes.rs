@@ -170,16 +170,20 @@ fn index_name(table: &str, kind: &str, columns: &[String]) -> Result<String, Str
 pub fn plan_index_changes(table: &TableSchema, stored: &[StoredIndex]) -> Vec<IndexChange> {
     let (lookup, unique, near) = (managed_prefix(&table.name), unique_prefix(&table.name), approximate_prefix(&table.name));
     let mut changes = Vec::new();
-    for name in stored.iter().map(|index| &index.name).filter(|name| name.starts_with(&lookup) || name.starts_with(&unique) || name.starts_with(&near)) {
-        if !table.indexes.iter().any(|index| &index.name == name) {
-            changes.push(IndexChange {
-                comment: format!("`{}`: drop index `{name}`, which no query, `unique` line or `searched approximately` needs any more", table.name),
-                statement: format!("DROP INDEX IF EXISTS {};", quote(name)),
-                difference: format!("table `{}` has index `{name}`, which no query, `unique` line or `searched approximately` needs", table.name),
-            });
-        }
+    // The planner's own indexes that nothing declares go; one that goes
+    // serves nothing, though its columns may begin with a declared one's.
+    let (dropped, kept): (Vec<&StoredIndex>, Vec<&StoredIndex>) = stored.iter().partition(|index| {
+        let ours = [&lookup, &unique, &near].iter().any(|prefix| index.name.starts_with(prefix.as_str()));
+        ours && !table.indexes.iter().any(|declared| declared.name == index.name)
+    });
+    for name in dropped.iter().map(|index| &index.name) {
+        changes.push(IndexChange {
+            comment: format!("`{}`: drop index `{name}`, which no query, `unique` line or `searched approximately` needs any more", table.name),
+            statement: format!("DROP INDEX IF EXISTS {};", quote(name)),
+            difference: format!("table `{}` has index `{name}`, which no query, `unique` line or `searched approximately` needs", table.name),
+        });
     }
-    for index in table.indexes.iter().filter(|index| !stored.iter().any(|candidate| candidate.serves(index))) {
+    for index in table.indexes.iter().filter(|index| !kept.iter().any(|candidate| candidate.serves(index))) {
         let columns = index.columns.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
         let listed = index.columns.join(", ");
         if index.approximate {
@@ -403,6 +407,36 @@ mod tests {
         };
         assert!(plan_index_changes(&table, &[stored("owner_hand_written", &["owner", "job"], false, false)]).is_empty());
         assert_eq!(plan_index_changes(&table, &[stored("owner_only", &["owner"], false, false)]).len(), 1, "a shorter index does not serve");
+    }
+
+    /// A query that filters by fewer columns than it did gets its new index
+    /// in the migration that drops the old one. The old one's columns begin
+    /// with the new one's, so it seemed to serve, and was dropped with
+    /// nothing made: the migrated database was then refused at the start.
+    #[test]
+    fn an_index_that_is_dropped_serves_nothing() {
+        let named = |columns: &[&str]| format!("{}{}", managed_prefix("Job"), columns.join("_"));
+        let narrow = TableIndex { name: named(&["owner"]), ..declared(&["owner"], false) };
+        let table = TableSchema {
+            name: "Job".into(),
+            keys: strings(&["job"]),
+            columns: Vec::new(),
+            renamed: Vec::new(),
+            retired: Vec::new(),
+            engine: crate::tables::TableEngine::Sqlite,
+            database: "jobs".into(),
+            unique: Vec::new(),
+            indexes: vec![narrow.clone()],
+            embedding_models: Vec::new(),
+            numbered: false,
+        };
+        let wide = named(&["owner", "paused"]);
+        let made: Vec<String> = plan_index_changes(&table, &[stored(&wide, &["owner", "paused"], false, false)]).into_iter().map(|change| change.statement).collect();
+        assert_eq!(made.len(), 2, "{made:#?}");
+        assert!(made[0].starts_with("DROP INDEX") && made[0].contains(&wide), "{made:#?}");
+        assert!(made[1].starts_with("CREATE INDEX") && made[1].contains(&narrow.name), "{made:#?}");
+        let after = [stored(&narrow.name, &["owner"], false, false)];
+        assert!(plan_index_changes(&table, &after).is_empty(), "and then nothing is left to do");
     }
 
     #[test]
