@@ -1664,6 +1664,7 @@ impl<'a> Checker<'a> {
             || self.tools_by_id.values().any(|tool| {
                 matches!(tool.effect, Effect::Dangerous) && pascal_case(&tool.name.name) == label
             })
+            || self.operations_by_id.values().any(|op| matches!(op.effect, Effect::Dangerous) && pascal_case(&op.name.name) == label)
     }
 
     /// Provenance Propagation D5 (slice 7): record `span` if `from`
