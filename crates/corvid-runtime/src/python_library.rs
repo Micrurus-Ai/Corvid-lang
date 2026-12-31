@@ -21,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::errors::RuntimeError;
 use crate::python_bundle::DeclaredPython;
 
 /// The `corvid.toml` a runtime reads: the one `CORVID_CONFIG` names, else
@@ -69,6 +70,22 @@ pub(crate) fn declared_in(config: Option<&Path>, built_program: Option<&Path>) -
             Ok(Some(DeclaredPython { library, home: None }))
         }
         corvid_types::PythonLibrary::Bundled(version) => Ok(built_program.map(|binary_dir| DeclaredPython::bundled(binary_dir, &version))),
+    }
+}
+
+/// Hands the declared Python to the plugin loader, before anything opens
+/// Python, or refuses with why the line cannot be used.
+pub(crate) fn hand_over(library: &Result<Option<DeclaredPython>, String>) -> Result<(), RuntimeError> {
+    match library {
+        Err(reason) => Err(RuntimeError::PythonUnavailable { reason: reason.clone() }),
+        Ok(None) => Ok(()),
+        #[cfg(feature = "python")]
+        Ok(Some(declared)) => {
+            crate::python_plugin::declare_library(declared.clone());
+            Ok(())
+        }
+        #[cfg(not(feature = "python"))]
+        Ok(Some(_)) => Ok(()),
     }
 }
 

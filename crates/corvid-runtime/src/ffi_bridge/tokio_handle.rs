@@ -210,13 +210,30 @@ pub unsafe extern "C" fn corvid_register_connectors(specs: crate::abi::CorvidStr
 }
 
 /// The Python calls the compiled program embeds, the root file a refusal
-/// names, and whether this program checks its Python at start.
-static REGISTERED_PYTHON_CALLS: std::sync::OnceLock<(String, String, bool)> = std::sync::OnceLock::new();
+/// names, and when this program checks its Python.
+static REGISTERED_PYTHON_CALLS: std::sync::OnceLock<(String, String, PythonCheck)> = std::sync::OnceLock::new();
+
+/// When a compiled program checks that this machine has what its Python
+/// calls need, and what a missing module does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PythonCheck {
+    /// Only when its server asks: a route runner.
+    WhenAsked,
+    /// As its runtime starts, and it refuses to start without them.
+    Refuses,
+    /// As its calls are installed, and it warns: a program that starts no
+    /// runtime and so calls no Python. It ran without a check before, so it
+    /// is warned until a release on or after 2027-06-30 refuses it, as the
+    /// interpreter does today.
+    Warns,
+}
 
 /// Install the Python calls a native program embeds, before its runtime
 /// is built. A built program and a job runner check at start that this
 /// machine has what the calls need; a route runner runs once per request,
 /// and its server asks it once at start instead ([`PYTHON_CHECK_ENV`]).
+/// `check_at_start` is 0 for that runner, 2 for a program that starts no
+/// runtime ([`PythonCheck::Warns`]), and 1 for every other program.
 ///
 /// # Safety
 /// `specs` and `program` must be live Corvid strings: `specs` the JSON the
@@ -225,35 +242,71 @@ static REGISTERED_PYTHON_CALLS: std::sync::OnceLock<(String, String, bool)> = st
 pub unsafe extern "C" fn corvid_register_python_calls(specs: crate::abi::CorvidString, program: crate::abi::CorvidString, check_at_start: i64) {
     let text = unsafe { specs.as_str() }.to_string();
     let program = unsafe { program.as_str() }.to_string();
-    let _ = REGISTERED_PYTHON_CALLS.set((text, program, check_at_start != 0));
+    let check = match check_at_start {
+        0 => PythonCheck::WhenAsked,
+        2 => PythonCheck::Warns,
+        _ => PythonCheck::Refuses,
+    };
+    if REGISTERED_PYTHON_CALLS.set((text, program, check)).is_ok() && check == PythonCheck::Warns {
+        warn_of_missing_python();
+    }
+}
+
+/// The check of a program that starts no runtime: what is missing is said
+/// on the error stream, and the program runs. A replay needs no Python, so
+/// it is not looked for. Asked for the check alone
+/// ([`PYTHON_CHECK_ENV`]), the program ends after it.
+fn warn_of_missing_python() {
+    let Some((text, program, _)) = REGISTERED_PYTHON_CALLS.get() else { return };
+    if std::env::var_os(crate::trace_directory::REPLAY_ENV).is_none() {
+        let config = crate::llm::answer_source::carried_config();
+        let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+        let library = crate::python_library::declared_in(config.as_deref(), beside.as_deref());
+        let calls = embedded_python_calls(text);
+        if let Err(problem) = crate::python_library::hand_over(&library).and_then(|()| crate::python_calls::start_check(&calls)) {
+            let problem = problem.to_string();
+            let problem = problem.trim_end_matches('.');
+            say!(
+                "warning: {program} imports Python that is not ready on this machine: {problem}. Nothing this program runs \
+                 calls that Python, so it runs. A release on or after 2027-06-30 will refuse to start it: make the Python \
+                 ready, or remove the import."
+            );
+        }
+    }
+    if std::env::var(PYTHON_CHECK_ENV).as_deref() == Ok("1") {
+        super::process_end::end_process(0);
+    }
 }
 
 /// A built server sets it to `1` to ask its route runner, once at start,
 /// whether this machine has what the program's Python calls need.
 pub const PYTHON_CHECK_ENV: &str = "CORVID_PYTHON_CHECK";
 
-/// Install the embedded Python calls on `b`. Each project file is found
-/// beside the binary, or beside a library's own file, where the build
-/// placed it.
-fn install_python_calls(b: crate::runtime::RuntimeBuilder) -> crate::runtime::RuntimeBuilder {
-    let Some((text, _, _)) = REGISTERED_PYTHON_CALLS.get() else { return b };
+/// The Python calls embedded as `text`. Each project file is found beside
+/// the binary, or beside a library's own file, where the build placed it.
+fn embedded_python_calls(text: &str) -> crate::python_calls::PythonCalls {
     let beside = match crate::library_folder::library_folder() {
         Some(folder) => folder.to_path_buf(),
         None => std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)).unwrap_or_default(),
     };
-    let calls = crate::python_calls::python_calls_from_json(text, &beside).unwrap_or_else(|reason| panic!("internal compiler error: {reason}"));
-    b.python_calls(calls)
+    crate::python_calls::python_calls_from_json(text, &beside).unwrap_or_else(|reason| panic!("internal compiler error: {reason}"))
+}
+
+/// Install the embedded Python calls on `b`.
+fn install_python_calls(b: crate::runtime::RuntimeBuilder) -> crate::runtime::RuntimeBuilder {
+    let Some((text, _, _)) = REGISTERED_PYTHON_CALLS.get() else { return b };
+    b.python_calls(embedded_python_calls(text))
 }
 
 /// Check, once the runtime is built, that this machine has what the
 /// program's Python calls need, when this program checks at start or its
 /// server asked: refused in `corvid run`'s words, naming the program.
 fn check_python(runtime: Runtime) -> Result<Runtime, String> {
-    let Some((_, program, check_at_start)) = REGISTERED_PYTHON_CALLS.get() else { return Ok(runtime) };
+    let Some((_, program, check)) = REGISTERED_PYTHON_CALLS.get() else { return Ok(runtime) };
     // The runner a server keeps to hold Python checks as it starts, so a
     // server whose machine lacks what the calls need refuses to start.
     let asked = std::env::var(PYTHON_CHECK_ENV).as_deref() == Ok("1") || std::env::var(crate::python_host::HOST_ENV).as_deref() == Ok("serve");
-    if !check_at_start && !asked {
+    if *check == PythonCheck::Warns || (*check == PythonCheck::WhenAsked && !asked) {
         return Ok(runtime);
     }
     match runtime.check_python_at_start() {
@@ -261,7 +314,7 @@ fn check_python(runtime: Runtime) -> Result<Runtime, String> {
         // run, as it is for a route runner (which ends in its route
         // selection): `corvid build` asks it of a program it placed a
         // bundled Python beside.
-        Ok(()) if asked && *check_at_start => {
+        Ok(()) if asked && *check == PythonCheck::Refuses => {
             super::state::not_a_run();
             super::process_end::end_process(0)
         }
