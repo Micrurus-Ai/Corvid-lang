@@ -13,3 +13,15 @@ A server that declares `retries answered for:` runs a call once per `Idempotency
 - *An action with an input of the same name keeps it,* and the argument gets an underscore.
 
 **Compatibility.** The argument is optional and last, so calls written before compile and send what they did.
+
+**Tested, on Windows, 2026-12-31.**
+
+- `a_generated_client_retries_a_call_once.rs`, new: the Python client sends a call again with its key, and the person's history shows it ran once, on `corvid serve` and on a built server. A reused key and an empty one are refused by name.
+- `scripts/verify_client_package.py`: the installed TypeScript client sends the key, a key for an action that takes none does not compile, and a call without a key still uses the page's connection.
+- `corvid-abi`, 167 pass; five test files of the command line, 9 pass; `scripts/verify_react_package.py`; the workspace check; the corpus, with its 2 deliberate divergences; the launch check.
+
+**Not tested.**
+
+- The TypeScript client's key against a real Corvid server. The script checks the header it sends, and the Python test checks what both servers do with that header.
+- A keyed call in a real browser, because the client's script runs in Node.
+- macOS and Linux, until the pull request's own run.
