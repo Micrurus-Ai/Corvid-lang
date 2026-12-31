@@ -53,3 +53,13 @@ fn a_failure_passed_on_in_a_guard_ends_its_agent() {
     );
     assert_eq!(out, "n long abc!; n short ab!; n tiny a!; err empty; n none!");
 }
+
+/// `?` in a guard of a `match` on a call: the call runs once, and the
+/// later arms are tried on its value when the guard does not hold.
+#[test]
+fn a_failure_passed_on_in_a_guard_of_a_match_on_a_call_ends_its_agent() {
+    let out = assert_parity_text(
+        "agent parsed(text: String) -> Result<Int, String>:\n    if text == \"\":\n        return Err(\"empty\" + \"\")\n    return Ok(text.length())\n\nagent looked_up(text: String) -> Option<String>:\n    if text == \"-\":\n        return None\n    return Some(text + \"\")\n\nagent sized(text: String, tag: String) -> Result<String, String>:\n    r = match looked_up(text):\n        Some(t) if parsed(t)? > 2 -> tag + \" long \" + t\n        Some(t) -> tag + \" short \" + t\n        None -> tag + \" none\"\n    return Ok(r + \"!\")\n\nagent shown(r: Result<String, String>) -> String:\n    return match r:\n        Ok(s) -> s\n        Err(e) -> \"err \" + e\n\nagent main() -> String:\n    tag = \"n\" + \"\"\n    return shown(sized(\"abc\" + \"\", tag)) + \"; \" + shown(sized(\"ab\" + \"\", tag)) + \"; \" + shown(sized(\"\" + \"\", tag)) + \"; \" + shown(sized(\"-\" + \"\", tag))\n",
+    );
+    assert_eq!(out, "n long abc!; n short ab!; err empty; n none!");
+}

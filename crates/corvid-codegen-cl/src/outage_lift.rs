@@ -77,7 +77,8 @@ fn lift_arms(ir: &IrFile, library: bool, lifted_from: &mut std::collections::Has
     let plan = if library { OutagePlan::for_library(ir) } else { OutagePlan::for_file(ir) };
     let mut lifted = Vec::new();
     let mut agents = ir.agents.clone();
-    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, lifted_from, has_try: has_try(ir) };
+    let next_local = crate::retyped_locals::first_unused_local_among(&mut agents);
+    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, lifted_from, has_try: has_try(ir), next_local };
     for agent in &mut agents {
         let _within = plan.within(agent.id);
         let owner = Owner { id: agent.id, name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic, return_ty: agent.return_ty.clone() };
@@ -101,7 +102,8 @@ pub fn lift_parallel_arms(ir: &IrFile) -> Option<IrFile> {
     let mut lifted = Vec::new();
     let mut agents = ir.agents.clone();
     let mut lifted_from = std::collections::HashMap::new();
-    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, lifted_from: &mut lifted_from, has_try: has_try(ir) };
+    let next_local = crate::retyped_locals::first_unused_local_among(&mut agents);
+    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, lifted_from: &mut lifted_from, has_try: has_try(ir), next_local };
     for agent in &mut agents {
         let owner = Owner { id: agent.id, name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic, return_ty: agent.return_ty.clone() };
         next.parallel_arms(&mut agent.body, &owner);
@@ -180,6 +182,8 @@ struct Lifter<'a> {
     /// caller may catch (TE-3f). Asked before lifting, since a `try` that
     /// reaches an unlifted lambda does not yet catch natively.
     has_try: bool,
+    /// The next local id no agent uses, for a name the lifting makes.
+    next_local: u32,
 }
 
 /// Whether `ir` has a `try` anywhere.
@@ -259,9 +263,23 @@ impl Lifter<'_> {
         // Set when a `match`'s arms pass a failure on: the `match` then
         // gives `Ok(value)` and one `?` on it passes the failure on.
         let mut passes_on = false;
+        let match_ty = expr.ty.clone();
         match &mut expr.kind {
             Match { scrutinee, arms } => {
                 self.expr(scrutinee, owner);
+                if !matches!(scrutinee.kind, Local { .. }) && arms.iter().any(|arm| arm.guard.as_ref().is_some_and(passes_failure_to_its_agent)) {
+                    // A guard that passes a failure on needs the value by
+                    // name, to try the later arms on it again: `match e:
+                    // arms` becomes `match e: matched -> match matched:
+                    // arms`, which works `e` out once, as before.
+                    let local_id = LocalId(self.next_local);
+                    self.next_local += 1;
+                    let name = format!("__corvid_matched_{}", local_id.0);
+                    let span = scrutinee.span;
+                    let named = IrExpr { kind: Local { local_id, name: name.clone() }, ty: scrutinee.ty.clone(), span };
+                    let inner = IrExpr { kind: Match { scrutinee: Box::new(named), arms: std::mem::take(arms) }, ty: match_ty, span };
+                    arms.push(corvid_ir::IrMatchArm { pattern: corvid_ir::IrPattern::Bind { local_id, name }, guard: None, body: inner, span });
+                }
                 move_failing_guards_into_their_arms(scrutinee, arms);
                 // An arm holding a `?` of its agent's own, `Some(t) ->
                 // Ok(parsed(t)? * 2)`, becomes a call of an agent returning
@@ -602,8 +620,8 @@ fn wrap_as_passed_on(body: &mut IrExpr, returned: &corvid_types::Type) {
 /// guards are moved from the last to the first, so the arms each one
 /// copies have no failing guard left.
 ///
-/// A `match` on anything but a name is left as written, and native code
-/// refuses its guard by name: trying the later arms again needs the value
+/// A `match` on anything but a name has been made one first
+/// ([`Lifter::expr`]), since trying the later arms again needs the value
 /// without working it out a second time.
 fn move_failing_guards_into_their_arms(scrutinee: &IrExpr, arms: &mut [corvid_ir::IrMatchArm]) {
     if !matches!(scrutinee.kind, IrExprKind::Local { .. }) {

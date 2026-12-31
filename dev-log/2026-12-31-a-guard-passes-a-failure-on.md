@@ -1,10 +1,10 @@
 # A guard passes a failure on with `?` in native code
 
-Readiness 784. Native code refused `Some(t) if parsed(t)? > 1 -> ...`, while the interpreter ran it. #1663 made `?` in an arm's body run: the arm is lifted into a function returning `Ok(arm)`, and one `?` on the `match` passes the failure on. A guard's `?` could not take that path, because the guard decides which arm runs.
+Readiness 784 and 790. Native code refused `Some(t) if parsed(t)? > 1 -> ...`, while the interpreter ran it. #1663 made `?` in an arm's body run: the arm is lifted into a function returning `Ok(arm)`, and one `?` on the `match` passes the failure on. A guard's `?` could not take that path, because the guard decides which arm runs.
 
 ## What changed
 
-In a `match` on a name, each guard holding `?` moves into its arm (`outage_lift::move_failing_guards_into_their_arms`):
+Each guard holding `?` moves into its arm (`outage_lift::move_failing_guards_into_their_arms`):
 
 ```
 match found:                          match found:
@@ -18,9 +18,16 @@ The guard runs where it ran: when `P` matched and no arm before it did. If it ho
 
 `a if c else b` is already a `match` on a `Bool` in the compiler's internal form, so nothing new is lowered.
 
-## Why only a `match` on a name
+## A `match` on anything else
 
-Trying the later arms again needs the matched value. For a name, that is reading it again. For a call, it would mean calling it twice. So a `match` on anything else is still refused, and the refusal now says to give the value a name first. Filed as 790: the compiler makes that name itself.
+Trying the later arms again needs the matched value. For a name, that is reading it again; for a call, it would mean calling it twice. So a `match` on anything else is first held in a local the compiler makes, then moved as above:
+
+```
+match looked_up(name):          match looked_up(name):
+    arms...               =>        matched -> match matched: arms...
+```
+
+`looked_up(name)` runs once, as on the interpreter. The local's number comes from `retyped_locals::first_unused_local_among`, which reads every agent, so it clashes with no name in any of them, including the agents the lifting makes. This was readiness 790, filed with 784 and done in the same pull request; the refusal that said to give the value a name first can no longer be reached and is gone.
 
 ## Tested
 
@@ -33,7 +40,8 @@ On macOS:
   - `None`.
   It was refused before the change.
 - `a_library_passes_a_failure_on_from_a_match_arm` now also calls a built library whose guard holds, does not hold, and fails, against `corvid run`. The library build was refused before.
-- The driver's refusal test now uses a `match` on a call, with the new words. The other arm parity tests (5) and `match_refusal_words` pass.
+- New parity test `a_failure_passed_on_in_a_guard_of_a_match_on_a_call_ends_its_agent`, whose scrutinee is a call: a guard that holds, one that does not, one that fails, and `None`. It was refused before.
+- The driver's refusal test now uses an arm that holds a `match` on a list, which native code still refuses. The driver's library tests (381), the other arm parity tests and `match_refusal_words` pass, and `cargo check --workspace --all-targets` is clean.
 
 ## Not tested
 
