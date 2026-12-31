@@ -131,6 +131,7 @@ impl Runtime {
                 model: label.clone(),
                 outputs: vec![record(&answer)],
                 latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                unusable: None,
             });
         }
         let items: Vec<Result<TranscriptSegment, RuntimeError>> = match answer {

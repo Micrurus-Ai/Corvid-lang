@@ -21,7 +21,7 @@ pub mod failure_kind;
 pub mod io;
 pub mod large_values;
 
-pub use event::TraceEvent;
+pub use event::{TraceEvent, UnusableReply};
 pub use failure_kind::FailureKind;
 pub use io::{
     append_event, append_event_beside, append_event_line_beside, append_event_value_beside, parse_event_line, read_events, read_events_from_path, schema_version_of,
