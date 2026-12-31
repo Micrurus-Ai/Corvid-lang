@@ -103,6 +103,20 @@ fn ends_an_address(c: char) -> bool {
     c.is_whitespace() || c.is_control() || matches!(c, '"' | '`' | '<' | '>')
 }
 
+/// Where the address whose `://` ends at `after` ends. A part already
+/// replaced by [`REDACTED`] is inside it: read as its end, a password that
+/// stands after a replaced user name was left as it was.
+fn end_of_address(text: &str, after: usize) -> usize {
+    let mut from = after;
+    while let Some(at) = text[from..].find(ends_an_address).map(|at| at + from) {
+        if !text[at..].starts_with(REDACTED) {
+            return at;
+        }
+        from = at + REDACTED.len();
+    }
+    text.len()
+}
+
 pub(crate) fn addresses(text: &str) -> Vec<Address<'_>> {
     let mut found = Vec::new();
     let mut from = 0;
@@ -118,7 +132,7 @@ pub(crate) fn addresses(text: &str) -> Vec<Address<'_>> {
             from = after;
             continue;
         };
-        let mut end = text[after..].find(ends_an_address).map_or(text.len(), |end| end + after);
+        let mut end = end_of_address(text, after);
         // An address a library wrote in brackets or quotes of its own,
         // `(https://...)` or `'https://...'`, ends before the closing one.
         // A password may hold the same character, so the closing one is
@@ -225,5 +239,10 @@ mod tests {
         assert_eq!(address_passwords_redacted("postgres://app:<redacted>@db.example/orders"), None);
         // A user name alone is not a password.
         assert_eq!(address_passwords_redacted("postgres://app@db.example/orders"), None);
+        // A user name replaced before does not end the address.
+        assert_eq!(
+            address_passwords_redacted("at postgres://<redacted>:fake-unseen-password@db.example/orders now").as_deref(),
+            Some("at postgres://<redacted>:<redacted>@db.example/orders now")
+        );
     }
 }
