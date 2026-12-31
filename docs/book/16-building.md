@@ -78,6 +78,8 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 
 To run the server on another machine, copy `target/server/main_server` and the whole `target/bin/` folder, keeping them where they are under `target/`: the server finds its route runner from where its own file is.
 
+**Copy `migrations/` too,** into the folder you start the server in. A program with tables on SQLite reads it at each start, to check that it holds every change the program declares, and does not start without it. Bring the database there up to date with `corvid migrate up`, on that machine or against that database, before the server starts.
+
 ### Starting it
 
 Start the server from the project's directory. A database whose `location:` is a relative path, such as `"shelf.sqlite"`, is read from the directory the server is started in; started somewhere else, the server says which file it looked for and does not start.
