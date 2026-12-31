@@ -1591,6 +1591,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             for_tests: None,
             settings_func: crate::lowering::declare_settings_mark(module)?,
             settings: crate::CarriedSettings::Unchecked,
+            server_checks: None,
         },
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).

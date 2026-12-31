@@ -26,7 +26,7 @@ use crate::approval_queue::WhetherItRan;
 use crate::approval_queue::{ApprovalQueueRecord, ApprovalQueueRuntime};
 use crate::approval_reviewer::ReviewerRefusal;
 use crate::approved_results::{ApprovedResults, Kept};
-use crate::granted_approval::{GrantedApprover, NotGranted};
+use crate::granted_approval::{DecidedBy, GrantedApprover, NotGranted};
 use crate::AuthActor;
 
 /// What a server answers: a status and its JSON body.
@@ -276,7 +276,7 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
     // at a time. The steps before this one are granted as the queue
     // recorded them, each once, in order; this one last.
     let route = format!("POST /__approvals/{id}/approve");
-    let (mut calls, first_id) = match steps_before(server, id, record) {
+    let (mut calls, mut roles, first_id) = match steps_before(server, id, record) {
         Ok(steps) => steps,
         Err(StepsBefore::NotApproved { action, status }) => {
             return Answer::new(
@@ -311,7 +311,9 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
     }
     let next_id = format!("{first_id}-step-{}", calls.len() + 2);
     calls.push((record.action.clone(), shown.clone()));
-    let granted = Arc::new(GrantedApprover::steps(calls, next_id));
+    roles.push(record.required_role.clone());
+    let decided_by = DecidedBy { steps: roles, entry_point: policy.role.clone() };
+    let granted = Arc::new(GrantedApprover::steps(calls, next_id).decided_by(decided_by));
     let ran = server.run(held, granted.clone()).await;
     // What the run spent is charged to the call's entry now, once, before
     // anything below moves the entry to a next step: every way the run
@@ -689,12 +691,16 @@ fn answered_result(encoded: &Result<serde_json::Value, String>) -> serde_json::V
 /// else.
 fn no_longer_as_shown(granted: &GrantedApprover) -> Option<String> {
     let next = "Deny this approval and ask the person to send the request again";
-    granted.not_granted().map(|NotGranted::Other { label, arguments, expected: (action, shown) }| {
-        format!(
+    granted.not_granted().map(|not_granted| match not_granted {
+        NotGranted::Other { label, arguments, expected: (action, shown) } => format!(
             "the request did not run as shown: it was approved as `{}` and now asks for `{}`, which nobody was shown. {next}.",
             call_text(&action, &shown),
             call_text(&label, &arguments)
-        )
+        ),
+        NotGranted::OtherRole { step: (action, shown), asks, decided } => format!(
+            "`{}` now needs the approval of `{asks}`, and it was put before `{decided}`, so nothing ran. {next}.",
+            call_text(&action, &shown)
+        ),
     })
 }
 
@@ -706,8 +712,9 @@ enum StepsBefore {
 }
 
 /// The steps of `record`'s request before it, each as the queue recorded
-/// what was approved, first to last, and the id of the first step, which
-/// names the later ones. Every one must be approved.
+/// what was approved, first to last, with the role that decided each, and
+/// the id of the first step, which names the later ones. Every one must be
+/// approved.
 /// The action of an earlier step of `id`'s request that `reviewer`
 /// approved, if they approved one.
 fn approved_earlier_step(server: &impl DecisionServer, id: &str, reviewer: &str) -> Result<Option<String>, crate::RuntimeError> {
@@ -719,18 +726,19 @@ fn approved_earlier_step(server: &impl DecisionServer, id: &str, reviewer: &str)
         .map(|step| step.action.clone()))
 }
 
-fn steps_before(server: &impl DecisionServer, id: &str, record: &ApprovalQueueRecord) -> Result<(Vec<crate::granted_approval::Call>, String), StepsBefore> {
+fn steps_before(server: &impl DecisionServer, id: &str, record: &ApprovalQueueRecord) -> Result<(Vec<crate::granted_approval::Call>, Vec<String>, String), StepsBefore> {
     let queue = server.queue();
     let steps = queue.steps_of(id).map_err(StepsBefore::Store)?;
-    let mut calls = Vec::new();
+    let (mut calls, mut roles) = (Vec::new(), Vec::new());
     for step in steps.iter().take_while(|step| step.id != id) {
         if step.status != "approved" {
             return Err(StepsBefore::NotApproved { action: step.action.clone(), status: step.status.clone() });
         }
         calls.push((step.action.clone(), queue.arguments(&record.tenant_id, &step.id).map_err(StepsBefore::Store)?));
+        roles.push(step.required_role.clone());
     }
     let first = steps.first().map_or_else(|| id.to_string(), |step| step.id.clone());
-    Ok((calls, first))
+    Ok((calls, roles, first))
 }
 
 /// The run stopped at the request's next `approve`, `label(arguments)`,
