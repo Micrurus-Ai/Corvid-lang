@@ -8,6 +8,8 @@
 //! reads native heap values for it, laid out as
 //! [`crate::native_layout`] describes.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use crate::abi::CorvidString;
 use crate::native_layout::{
     record_payload_bytes, variant_payload_bytes, OPTION_PAYLOAD_BYTES, OPTION_PAYLOAD_OFFSET,
@@ -50,18 +52,24 @@ pub unsafe extern "C" fn corvid_json_decode_typed(
     strict: i64,
     payload: *mut i64,
 ) -> i64 {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let unknown_fields = if strict != 0 { UnknownFields::Reject } else { UnknownFields::Ignore };
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
+    // SAFETY: `text` is a live Corvid string, as this function requires.
     let text = unsafe { text.as_str() };
     match corvid_public_json::decode_text(text, &plan.root, &types_by_id, unknown_fields, &mut builder) {
         Ok(value) => {
+            // SAFETY: `payload` is a writable, aligned slot, as this function
+            // requires; the caller owns what is written.
             unsafe { payload.write(value.bits) };
             RESULT_TAG_OK
         }
         Err(error) => {
             let record = builder.json_error(&error);
+            // SAFETY: as above.
             unsafe { payload.write(record.bits) };
             RESULT_TAG_ERR
         }
@@ -76,6 +84,8 @@ pub unsafe extern "C" fn corvid_json_decode_typed(
 /// # Safety
 /// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
 pub(crate) unsafe fn native_value_from_json(json: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -94,6 +104,8 @@ pub(crate) unsafe fn native_value_from_json(json: &J, plan: *const u8, plan_len:
 /// # Safety
 /// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
 pub(crate) unsafe fn native_string_map_in_order(entries: &[(String, J)], plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let Type::Map(_, item) = &plan.root else {
@@ -121,6 +133,8 @@ pub(crate) unsafe fn native_value_from_json_checked(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<i64, String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -137,6 +151,8 @@ pub(crate) unsafe fn native_value_from_json_checked(
 /// `value` must be a live value of the plan's root type; `plan`,
 /// `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
 pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<J, String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -150,6 +166,8 @@ pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len:
 /// # Safety
 /// As for [`native_value_to_json`].
 pub(crate) unsafe fn native_value_to_shown_json(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<J, String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false });
@@ -171,6 +189,8 @@ pub(crate) unsafe fn native_value_of_type_to_json(
     typeinfos: *const *const c_void,
     shown: bool,
 ) -> Result<J, String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let values = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -210,6 +230,8 @@ pub(crate) unsafe fn each_calc_field(
     root: &str,
     visit: &mut dyn FnMut(RuledField<'_>, &dyn Fn() -> String) -> Result<bool, String>,
 ) -> Result<(), String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -234,6 +256,8 @@ pub(crate) unsafe fn each_calc_field(
 /// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`];
 /// `ty` is reachable from the plan's root type.
 pub(crate) unsafe fn passed_over_value(json: &J, ty: &Type, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<(i64, String), String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -312,8 +336,7 @@ impl corvid_public_json::ValueReader for Shown<'_> {
 
 /// [`native_value_from_json_checked`] keeping the decoder's whole error,
 /// with the place in `json` it refused: a built server's route runner words
-/// a refused request field from it as `corvid serve` does (native route
-/// handlers NR-1).
+/// a refused request field from it as `corvid serve` does.
 ///
 /// # Safety
 /// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
@@ -323,6 +346,8 @@ pub(crate) unsafe fn native_value_from_json_located(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<i64, JsonDecodeError> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -342,6 +367,7 @@ pub(crate) unsafe fn native_value_from_json_every_refusal(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<i64, JsonDecodeError> {
+    // SAFETY: the plan and its typeinfos are as this function requires.
     unsafe { native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, UnknownFields::Reject) }
 }
 
@@ -358,6 +384,8 @@ pub(crate) unsafe fn native_value_from_json_every_refusal_reading(
     typeinfos: *const *const c_void,
     unknown: UnknownFields,
 ) -> Result<i64, JsonDecodeError> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -379,6 +407,8 @@ pub(crate) unsafe fn native_parameter_from_json_every_refusal(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<i64, JsonDecodeError> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -392,6 +422,8 @@ pub(crate) unsafe fn native_parameter_from_json_every_refusal(
 /// # Safety
 /// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
 pub(crate) unsafe fn parameter_rule_violation(rule: Option<&corvid_ast::Refinement>, plan: *const u8, plan_len: i64, raw: &J) -> Option<JsonDecodeError> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     corvid_public_json::parameter_refinement_violation(&plan.root, rule, raw)
 }
@@ -403,6 +435,8 @@ pub(crate) unsafe fn parameter_rule_violation(rule: Option<&corvid_ast::Refineme
 /// # Safety
 /// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
 pub(crate) unsafe fn plan_declared(plan: *const u8, plan_len: i64) -> (Vec<corvid_ir::IrField>, String) {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let id = match &plan.root {
         corvid_types::Type::Struct(id) => Some(*id),
@@ -420,6 +454,8 @@ pub(crate) unsafe fn plan_declared(plan: *const u8, plan_len: i64) -> (Vec<corvi
 /// # Safety
 /// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
 pub(crate) unsafe fn plan_record_name(plan: *const u8, plan_len: i64) -> Option<String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let id = match &plan.root {
         corvid_types::Type::Struct(id) => *id,
@@ -434,6 +470,8 @@ pub(crate) unsafe fn plan_record_name(plan: *const u8, plan_len: i64) -> Option<
 /// # Safety
 /// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
 pub(crate) unsafe fn plan_reads_an_upload(plan: *const u8, plan_len: i64) -> bool {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     matches!(plan.root, corvid_types::Type::Struct(id) if id == corvid_types::UPLOAD_TYPE_ID)
 }
@@ -453,6 +491,8 @@ pub(crate) unsafe fn native_answer_from_model_reply(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<NativeAnswer, String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let json = corvid_public_json::model_reply(reply, &plan.root);
@@ -474,6 +514,8 @@ impl NativeAnswer {
     /// guard refused.
     pub(crate) fn discard(self) {
         if self.owned && self.bits != 0 {
+            // SAFETY: an owned answer that is not 0 holds one reference to a live
+            // heap value, given up here with the answer.
             unsafe { corvid_release(self.bits as *const u8) };
         }
     }
@@ -491,6 +533,7 @@ pub(crate) unsafe fn judged_text(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<String, String> {
+    // SAFETY: as this function requires, which `answer_json` requires too.
     Ok(match unsafe { answer_json(answer, plan, plan_len, typeinfos) }? {
         J::String(text) => text,
         other => other.to_string(),
@@ -507,13 +550,15 @@ pub(crate) unsafe fn answer_json(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<J, String> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::encode(&Slot::scalar(answer.bits), &plan.root, &types_by_id, &mut reader)
 }
 
-/// A runtime-owned call from native code (native dispatch N1, N2): a
+/// A runtime-owned call from native code: a
 /// connector operation or a tool the runtime implements. Run
 /// `Runtime::call_tool(name, args)`, the path the interpreter takes, and
 /// decode its answer into the plan's root type, writing it to `payload`.
@@ -531,7 +576,7 @@ pub(crate) unsafe fn answer_json(
 /// `revealed` null, or `arg_count` live Corvid strings holding the
 /// revealed arguments of a tool that takes a secret. `reversible` is 1 when
 /// every effect of the tool can be undone, which a parallel arm's gate
-/// needs (native parallel arms NP-3b). `place` and `place_len` are the
+/// needs. `place` and `place_len` are the
 /// lines that show where the call is written (`corvid_ast::place_lines`),
 /// static text in the binary, or null when the compiler had none: a
 /// failure nothing catches is shown in them, as the interpreter shows it.
@@ -550,21 +595,28 @@ pub unsafe extern "C" fn corvid_runtime_call(
     place_len: i64,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
-    // refinement, in a library) means the tool never runs (LF-3c).
+    // refinement, in a library) means the tool never runs.
     if super::outage::library_stop_held() {
+        // SAFETY: `payload` is a writable, aligned slot, as this function
+        // requires.
         unsafe { payload.write(0) };
         return RESULT_TAG_OK;
     }
+    // SAFETY: `name` is a live Corvid string, as this function requires.
     let name = unsafe { name.as_str() }.to_string();
     // A parallel arm whose group was cancelled stops before this call's
     // effect, as on the interpreter, and unwinds to its top.
     if !crate::ffi_bridge::before_tool_call(&name, reversible != 0) {
+        // SAFETY: `payload` is a writable, aligned slot, as this function
+        // requires.
         unsafe { payload.write(0) };
         return RESULT_TAG_OK;
     }
     let parse = |texts: *const CorvidString| -> Vec<J> {
         (0..arg_count.max(0) as usize)
             .map(|index| {
+                // SAFETY: `texts` is `args` or `revealed`, each `arg_count` live Corvid
+                // strings when not null, and `index` is below `arg_count`.
                 let text = unsafe { (*texts.add(index)).as_str() };
                 serde_json::from_str::<J>(text).unwrap_or_else(|err| {
                     panic!("internal compiler error: native code encoded an argument of `{name}` that is not JSON: {err}")
@@ -580,7 +632,11 @@ pub unsafe extern "C" fn corvid_runtime_call(
     // interpreter records nothing for them (`crate::json::dispatch_read`).
     if let Some(answer) = crate::json::dispatch_read(&name, &values) {
         let answer = answer.unwrap_or_else(|fault| panic!("internal compiler error: native code called `{name}` wrongly: {fault}"));
+        // SAFETY: `place` and `place_len` are static text in the binary, or
+        // null, as this function requires.
         let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
+        // SAFETY: the plan, its typeinfos and `payload` are as this function
+        // requires, which is what `write_answer` requires.
         return unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload, place) };
     }
     // A tool that takes a secret gets the revealed form; every record of
@@ -592,6 +648,8 @@ pub unsafe extern "C" fn corvid_runtime_call(
     // secret does not linger in the freed strings.
     if !revealed_texts.is_null() {
         for index in 0..arg_count.max(0) as usize {
+            // SAFETY: `revealed` is not null here, so it holds `arg_count` live
+            // Corvid strings, and `index` is below `arg_count`.
             unsafe { (*revealed_texts.add(index)).wipe_if_sole_owner() };
         }
     }
@@ -613,13 +671,20 @@ pub unsafe extern "C" fn corvid_runtime_call(
             let err = crate::ffi_bridge::approval_exports::answered_in_a_request(err);
             runtime.record_connector_call(&name, false);
             crate::ffi_bridge::stop_if_replay_failed(&format!("corvid: `{name}`"), &err);
+            // SAFETY: `place` and `place_len` are static text in the binary, or
+            // null, as this function requires.
             let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
             crate::ffi_bridge::outage::fail_error_at(format!("corvid: `{name}`: {err}"), &err, &name, place);
+            // SAFETY: `payload` is a writable, aligned slot, as this function
+            // requires.
             unsafe { payload.write(0) };
             return RESULT_TAG_OK;
         }
     };
+    // SAFETY: `place` and `place_len` are static text in the binary, or
+    // null, as this function requires.
     let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
+    // SAFETY: as above.
     unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload, place) }
 }
 
@@ -638,9 +703,13 @@ pub(super) unsafe fn write_ok_object(
     object: *mut c_void,
     payload: *mut i64,
 ) -> i64 {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     let written = builder.result(&plan.root, RESULT_TAG_OK, Slot::reference(object));
+    // SAFETY: `payload` is a writable, aligned slot, as this function
+    // requires.
     unsafe { payload.write(written.bits) };
     RESULT_TAG_OK
 }
@@ -666,6 +735,8 @@ pub(super) unsafe fn write_answer(
     place: Option<&str>,
 ) -> i64 {
     let name = name.to_string();
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let accepts_secrets = crate::runtime::is_stdlib_secret_value_tool(&name);
@@ -695,6 +766,8 @@ pub(super) unsafe fn write_answer(
                     crate::ffi_bridge::outage::shown_at(format!("corvid: {unusable}"), &name, place),
                     Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );
+                // SAFETY: `payload` is a writable, aligned slot, as this function
+                // requires.
                 unsafe { payload.write(0) };
                 return RESULT_TAG_OK;
             }
@@ -707,18 +780,21 @@ pub(super) unsafe fn write_answer(
         let mut answer = answer;
         crate::wipe_json(&mut answer);
     }
+    // SAFETY: `payload` is a writable, aligned slot, as this function
+    // requires; the caller owns what is written.
     unsafe { payload.write(decoded.bits) };
     RESULT_TAG_OK
 }
 
 /// The field names of the record a plan decodes, in declaration order, or
 /// `None` when its root is not a record. A model's `Outputs` record has a
-/// field per output in the file's order, named as the program names them
-/// (model output names OM-1).
+/// field per output in the file's order, named as the program names them.
 ///
 /// # Safety
 /// As for [`corvid_json_decode_typed`]'s `plan` and `plan_len`.
 pub(crate) unsafe fn record_field_names(plan: *const u8, plan_len: i64) -> Option<Vec<String>> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let corvid_types::Type::Struct(id) = &plan.root else { return None };
     let types = plan.types_by_id();
@@ -733,6 +809,8 @@ pub(crate) unsafe fn record_field_names(plan: *const u8, plan_len: i64) -> Optio
 /// # Safety
 /// `plan`, `plan_len` and `typeinfos` as for [`corvid_json_decode_typed`].
 pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, JsonDecodeError> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     // A `Secret` in a table's answer is a sealed column the runtime has
@@ -749,6 +827,8 @@ pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, t
 /// # Safety
 /// As for [`decode_answer`].
 pub(super) unsafe fn decode_query_answer(answer: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<i64, JsonDecodeError> {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     // As in [`decode_answer`]: a `Secret` is a sealed column just opened.
@@ -758,6 +838,10 @@ pub(super) unsafe fn decode_query_answer(answer: &J, plan: *const u8, plan_len: 
 
 /// Plans live in the program's read-only data, so their address
 /// identifies them; each is parsed once.
+///
+/// # Safety
+/// `plan` must point to `plan_len` bytes of a decode plan written by the
+/// compiler, which stay valid, and unchanged, for the program's lifetime.
 pub(super) unsafe fn cached_plan(plan: *const u8, plan_len: i64) -> Arc<DecodePlan> {
     static PLANS: OnceLock<Mutex<HashMap<usize, Arc<DecodePlan>>>> = OnceLock::new();
     let plans = PLANS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -765,6 +849,8 @@ pub(super) unsafe fn cached_plan(plan: *const u8, plan_len: i64) -> Arc<DecodePl
     plans
         .entry(plan as usize)
         .or_insert_with(|| {
+            // SAFETY: `plan` points to `plan_len` bytes that stay valid for the
+            // program's lifetime, as this function requires.
             let bytes = unsafe { std::slice::from_raw_parts(plan, plan_len as usize) };
             let text = std::str::from_utf8(bytes).expect("the compiler writes decode plans as UTF-8");
             Arc::new(DecodePlan::from_text(text).unwrap_or_else(|reason| {
@@ -793,12 +879,20 @@ impl Slot {
 
 struct NativeValues<'a> {
     plan: &'a DecodePlan,
+    /// The table of typeinfo pointers `plan` indexes, with an entry for
+    /// every index its shapes name; whoever builds a `NativeValues` gives
+    /// the table the compiler wrote beside the plan.
+    ///
+    /// When it reads (`ValueReader`), every slot it is handed is a live
+    /// native value of the type being read: the root is, as each entry
+    /// point's `# Safety` requires, and every slot below it is read out of
+    /// a live value by its type's layout (`crate::native_layout`).
     typeinfos: *const *const c_void,
     /// Whether a `Secret` position may be built: only for the answer of a
     /// tool the runtime implements whose result it holds as a secret.
     accepts_secrets: bool,
     /// How a `Secret` position is written, when this reads a tool
-    /// argument (N3c); `None` refuses it, as `to_json` must.
+    /// argument; `None` refuses it, as `to_json` must.
     secret_form: Option<SecretForm>,
     /// Whether this writes or reads a table row the runtime stores or
     /// has read: only then does an `Embedding` cross, as its vector, which
@@ -823,6 +917,8 @@ enum SecretForm {
 impl NativeValues<'_> {
     fn typeinfo(&self, shape: &Shape) -> Option<*const c_void> {
         let index = *self.plan.shapes.get(shape)?;
+        // SAFETY: `typeinfos` has an entry for every index the plan's shapes
+        // name (the field's promise), and `index` is one of them.
         Some(unsafe { *self.typeinfos.add(index as usize) })
     }
 
@@ -834,15 +930,21 @@ impl NativeValues<'_> {
 
     /// Allocate a payload of `bytes` and write `slots` from `first_offset`.
     fn allocate(&self, shape: &Shape, bytes: i64, first_offset: i32, slots: &[i64]) -> Slot {
+        // SAFETY: the typeinfo is the compiler's for this shape, whose payload
+        // is `bytes` long; the allocator ends the program rather than return
+        // null.
         let payload = unsafe { corvid_alloc_typed(bytes, self.required_typeinfo(shape)) };
         for (index, bits) in slots.iter().enumerate() {
             let offset = first_offset as usize + index * SLOT_BYTES as usize;
+            // SAFETY: each slot's offset lies inside the `bytes` just allocated, at
+            // an eight-byte boundary as every payload slot is.
             unsafe { payload.add(offset).cast::<i64>().write(*bits) };
         }
         Slot::reference(payload.cast())
     }
 
     fn native_string(&self, text: &str) -> Slot {
+        // SAFETY: `text` is a live `str`, whose bytes the call copies.
         Slot::reference(unsafe { corvid_string_from_bytes(text.as_ptr(), text.len() as i64) }.cast())
     }
 
@@ -888,7 +990,7 @@ impl ValueBuilder for NativeValues<'_> {
     fn bool(&mut self, value: bool) -> Slot {
         Slot::scalar(i64::from(value))
     }
-    /// A native tensor object holding the decoded tensor (NL-1).
+    /// A native tensor object holding the decoded tensor.
     fn tensor(&mut self, tensor: corvid_models::TensorValue) -> Option<Slot> {
         Some(Slot::reference(super::tensor_object::new_tensor_object(std::sync::Arc::new(tensor))))
     }
@@ -915,8 +1017,12 @@ impl ValueBuilder for NativeValues<'_> {
     }
     fn list(&mut self, list: &Type, items: Vec<Slot>) -> Slot {
         let info = self.required_typeinfo(&Shape::Type(list.clone()));
+        // SAFETY: `info` is the compiler's typeinfo for this list type.
         let native = unsafe { corvid_list_new(items.len() as i64, info) };
         for item in items {
+            // SAFETY: `native` is the live list just made, with room for every
+            // item, and each item is of its item type; the list takes the item's
+            // reference.
             unsafe { corvid_list_append(native, item.bits) };
         }
         Slot::reference(native)
@@ -926,8 +1032,11 @@ impl ValueBuilder for NativeValues<'_> {
         let Type::Map(key, _) = map else { panic!("internal compiler error: a map built as {map:?}") };
         let key_kind = corvid_abi::equality::EqualityLayout::of_map_key(key)
             .unwrap_or_else(|| panic!("internal compiler error: a native map has no key kind for {key:?}"));
+        // SAFETY: the key kind is the one native maps of this key type use.
         let native = unsafe { corvid_ordered_map_new_keyed(entries.len() as i64, i64::from(owns_values), key_kind as i64) };
         for (key, value) in entries {
+            // SAFETY: `native` is the live map just made, and each key and value is
+            // of its types; the map takes their references.
             unsafe { corvid_ordered_map_set(native, key.bits as *mut c_void, value.bits as *mut c_void) };
         }
         Slot::reference(native)
@@ -952,13 +1061,15 @@ impl ValueBuilder for NativeValues<'_> {
     fn json(&mut self, json: &J) -> Slot {
         Slot::reference(super::json_value_object::new_json_value_object(std::sync::Arc::new(json.clone())))
     }
-    /// B06 — every text-scalar type is a native String holding its
-    /// canonical text.
+    /// Every text-scalar type is a native String holding its canonical
+    /// text.
     fn text_scalar(&mut self, value: corvid_public_json::text_scalar::TextScalar) -> Slot {
         self.native_string(&value.to_text())
     }
     fn discard(&mut self, value: Slot) {
         if value.owned && value.bits != 0 {
+            // SAFETY: an owned slot that is not 0 holds one reference to a live heap
+            // value, which the decoder gives up here.
             unsafe { corvid_release(value.bits as *const u8) };
         }
     }
@@ -967,7 +1078,12 @@ impl ValueBuilder for NativeValues<'_> {
 impl NativeValues<'_> {
     fn result(&mut self, result: &Type, tag: i64, value: Slot) -> Slot {
         let shape = Shape::Type(result.clone());
+        // SAFETY: the typeinfo is the compiler's for this `Result` type, whose
+        // payload is `RESULT_PAYLOAD_BYTES` long; the allocator ends the program
+        // rather than return null.
         let payload = unsafe { corvid_alloc_typed(RESULT_PAYLOAD_BYTES, self.required_typeinfo(&shape)) };
+        // SAFETY: the tag and payload offsets lie inside the result payload
+        // just allocated, each at an eight-byte boundary.
         unsafe {
             payload.add(RESULT_TAG_OFFSET as usize).cast::<i64>().write(tag);
             payload.add(RESULT_PAYLOAD_OFFSET as usize).cast::<i64>().write(value.bits);
@@ -993,13 +1109,15 @@ pub unsafe extern "C" fn corvid_json_encode_typed(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> CorvidString {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     match corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
         Ok(text) => crate::ffi_bridge::string_from_rust(text),
         // Inside a library a hoisted encoding's failure returns to the
-        // host, with an empty String nobody reads (LF-2).
+        // host, with an empty String nobody reads.
         Err(reason) if super::outage::hold_runtime_error(&format_args!("to_json: {reason}")) => {
             crate::ffi_bridge::string_from_rust(String::new())
         }
@@ -1025,6 +1143,8 @@ pub unsafe extern "C" fn corvid_json_encode_shown_to_a_model(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> CorvidString {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
@@ -1055,6 +1175,8 @@ pub unsafe extern "C" fn corvid_json_encode_recorded(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> CorvidString {
+    // SAFETY: as this function requires, which is what `recorded_text`
+    // requires.
     crate::ffi_bridge::string_from_rust(unsafe { recorded_text(value, plan, plan_len, typeinfos) })
 }
 
@@ -1064,6 +1186,8 @@ pub unsafe extern "C" fn corvid_json_encode_recorded(
 /// # Safety
 /// As for [`corvid_json_encode_typed`].
 pub(super) unsafe fn recorded_text(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> String {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Recorded), table_row: false };
@@ -1083,6 +1207,8 @@ pub unsafe extern "C" fn corvid_json_encode_stored(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> CorvidString {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Stored), table_row: true };
@@ -1092,7 +1218,7 @@ pub unsafe extern "C" fn corvid_json_encode_stored(
     }
 }
 
-/// One argument of a runtime call whose tool takes a secret (N3c), as
+/// One argument of a runtime call whose tool takes a secret, as
 /// public JSON: with `<redacted>` at every `Secret` position when
 /// `revealed` is 0, the form every record of the call holds, or with the
 /// secrets' texts when it is 1, the form only the implementation
@@ -1111,6 +1237,8 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
     typeinfos: *const *const c_void,
     revealed: i64,
 ) -> CorvidString {
+    // SAFETY: `plan` and `plan_len` are a decode plan as
+    // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let secret_form = Some(if revealed != 0 { SecretForm::Revealed } else { SecretForm::Recorded });
@@ -1118,9 +1246,10 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
     match corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
         Ok(text) => crate::ffi_bridge::string_from_rust(text),
         Err(reason) => {
+            // SAFETY: `name` is a live Corvid string, as this function requires.
             let name = unsafe { name.as_str() };
             // Inside a library the failure returns to the host, and the
-            // tool is never called (LF-2).
+            // tool is never called.
             if super::outage::hold_runtime_error(&format_args!("tool `{name}`: {reason}")) {
                 return crate::ffi_bridge::string_from_rust(String::new());
             }
@@ -1132,8 +1261,13 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
 
 /// Read the `index`th 8-byte slot of the payload at `pointer`, starting
 /// `first_offset` bytes in.
+///
+/// # Safety
+/// `pointer` must be a live payload with that slot inside it.
 unsafe fn slot_at(pointer: i64, first_offset: i32, index: usize) -> i64 {
     let address = pointer as usize + first_offset as usize + index * SLOT_BYTES as usize;
+    // SAFETY: the slot lies inside the live payload at `pointer`, as this
+    // function requires, at an eight-byte boundary.
     unsafe { (address as *const i64).read() }
 }
 
@@ -1145,10 +1279,16 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
             None => Err("`Secret` has no JSON form".to_string()),
             Some(SecretForm::Recorded) => Ok(J::String(crate::REDACTED_SECRET.to_string())),
             Some(SecretForm::Revealed) => {
+                // SAFETY: the slot is a live value of the type being read (the reader's
+                // promise, on `NativeValues::typeinfos`), so a
+                // secret object.
                 let secret = unsafe { super::secret_object::secret_of(value.bits as *const c_void) };
                 secret.expose_text().map(|text| J::String(text.to_string())).ok_or_else(|| crate::DECODED_KEY_TO_TOOL.to_string())
             }
             Some(SecretForm::Stored) => {
+                // SAFETY: the slot is a live value of the type being read (the reader's
+                // promise, on `NativeValues::typeinfos`), so a
+                // secret object.
                 let secret = unsafe { super::secret_object::secret_of(value.bits as *const c_void) };
                 Ok(match secret.expose_text() {
                     Some(text) => J::String(text.to_string()),
@@ -1203,7 +1343,7 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         // SAFETY: a native JsonBuilder slot holds a live builder object.
         Ok(crate::json::builder_fields(unsafe { super::json_builder_object::json_builder_of(value.bits as *const c_void) }))
     }
-    /// The tensor a native tensor object holds (NL-1).
+    /// The tensor a native tensor object holds.
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
         // SAFETY: a native Tensor slot holds a live tensor object.
         Ok(unsafe { super::tensor_object::tensor_of(value.bits as *const c_void) }.as_ref().clone())
@@ -1223,6 +1363,7 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         // SAFETY: a native String slot holds a live descriptor pointer;
         // `CorvidString` has no destructor, so viewing it releases nothing.
         let text: CorvidString = unsafe { std::mem::transmute(value.bits as *const u8) };
+        // SAFETY: `text` is the live string the slot holds, as above.
         Ok(unsafe { text.as_str() }.to_string())
     }
     fn option(&mut self, option: &Type, value: &Slot) -> Result<Option<Slot>, String> {
@@ -1230,40 +1371,64 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
             return Ok(None);
         }
         let boxed = self.typeinfo(&Shape::Type(option.clone())).is_some();
+        // SAFETY: the slot is a live value of the type being read (the reader's
+        // promise, on `NativeValues::typeinfos`);
+        // a boxed option that is not null holds its value at this offset.
         Ok(Some(if boxed { Slot::scalar(unsafe { slot_at(value.bits, OPTION_PAYLOAD_OFFSET, 0) }) } else { *value }))
     }
     /// A list payload is `{length, data, capacity}`.
     fn list(&mut self, _list: &Type, value: &Slot) -> Result<Vec<Slot>, String> {
+        // SAFETY: the slot is a live value of the type being read (the reader's
+        // promise, on `NativeValues::typeinfos`),
+        // so a list, whose first slot is its length and second its data.
         let length = unsafe { slot_at(value.bits, 0, 0) } as usize;
+        // SAFETY: as above.
         let data = unsafe { slot_at(value.bits, 0, 1) };
+        // SAFETY: the list's data holds `length` slots.
         Ok((0..length).map(|index| Slot::scalar(unsafe { slot_at(data, 0, index) })).collect())
     }
     /// A map payload points at `{count, key, value, key, value, ...}`.
     fn map(&mut self, _map: &Type, value: &Slot) -> Result<Vec<(Slot, Slot)>, String> {
+        // SAFETY: the slot is a live value of the type being read (the reader's
+        // promise, on `NativeValues::typeinfos`),
+        // so a map, whose first slot points at its count and entries.
         let entries = unsafe { slot_at(value.bits, 0, 0) };
+        // SAFETY: as above.
         let count = unsafe { slot_at(entries, 0, 0) } as usize;
         Ok((0..count)
+            // SAFETY: the entries hold `count` key and value pairs after the count.
             .map(|index| unsafe {
                 (Slot::scalar(slot_at(entries, SLOT_BYTES, 2 * index)), Slot::scalar(slot_at(entries, SLOT_BYTES, 2 * index + 1)))
             })
             .collect())
     }
     fn result(&mut self, _result: &Type, value: &Slot) -> Result<(bool, Slot), String> {
+        // SAFETY: the slot is a live value of the type being read (the reader's
+        // promise, on `NativeValues::typeinfos`),
+        // so a `Result` payload, holding its tag and its value at these offsets.
         let tag = unsafe { slot_at(value.bits, RESULT_TAG_OFFSET, 0) };
+        // SAFETY: as above.
         Ok((tag == RESULT_TAG_OK, Slot::scalar(unsafe { slot_at(value.bits, RESULT_PAYLOAD_OFFSET, 0) })))
     }
     fn record(&mut self, record: &IrType, value: &Slot) -> Result<Vec<Slot>, String> {
+        // SAFETY: the slot is a live value of the type being read (the reader's
+        // promise, on `NativeValues::typeinfos`),
+        // so a record payload with a slot per field.
         Ok((0..record.fields.len()).map(|index| Slot::scalar(unsafe { slot_at(value.bits, 0, index) })).collect())
     }
     /// A variant payload is the tag slot, then the variant's fields.
     fn variant(&mut self, sum: &IrType, value: &Slot) -> Result<(usize, Vec<Slot>), String> {
+        // SAFETY: the slot is a live value of the type being read (the reader's
+        // promise, on `NativeValues::typeinfos`),
+        // so a variant payload: its tag slot, then its fields.
         let index = unsafe { slot_at(value.bits, 0, 0) } as usize;
         let variant = sum.variants.get(index).ok_or_else(|| format!("`{}` has no variant {index}", sum.name))?;
+        // SAFETY: as above; the variant has these fields after its tag.
         let fields = (0..variant.fields.len()).map(|field| Slot::scalar(unsafe { slot_at(value.bits, 0, field + 1) })).collect();
         Ok((index, fields))
     }
     /// A native grounded value is a heap value whose sources the runtime
-    /// keeps by its address (grounded methods GM-4c-2). A grounded number
+    /// keeps by its address. A grounded number
     /// is a heap value of its own holding the number, and a grounded
     /// `Option` one holding the plain option; every other
     /// grounded value is the value itself. The entries are written as the
@@ -1280,12 +1445,16 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        // A grounded `Option` is a heap value holding the plain option
-        // (native grounded option GO-1), so a `None` has sources too.
+        // A grounded `Option` is a heap value holding the plain option, so a
+        // `None` has sources too.
         if matches!(grounded, Type::Grounded(inner) if matches!(**inner, Type::Option(_))) {
             if pointer == 0 {
                 return Err("a grounded `Option` that was never made (a null value)".into());
             }
+            // SAFETY: the slot is a live value of the type being read (the reader's
+            // promise, on `NativeValues::typeinfos`);
+            // a grounded `Option` that is not null holds the plain option at this
+            // offset.
             return Ok((Slot::scalar(unsafe { slot_at(value.bits, OPTION_PAYLOAD_OFFSET, 0) }), sources));
         }
         let number = matches!(grounded, Type::Grounded(inner) if matches!(**inner, Type::Int | Type::Bool | Type::Float));
@@ -1307,12 +1476,13 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         // SAFETY: a native JsonValue slot holds a live JsonValue object.
         Ok((**unsafe { super::json_value_object::json_value_of(value.bits as *const std::ffi::c_void) }).clone())
     }
-    /// B06 — a native text-scalar slot holds its canonical text, read
-    /// back with the parser the JSON form uses.
+    /// A native text-scalar slot holds its canonical text, read back with
+    /// the parser the JSON form uses.
     fn text_scalar(&mut self, ty: &corvid_types::Type, value: &Slot) -> Result<corvid_public_json::text_scalar::TextScalar, String> {
         // SAFETY: a native text-scalar slot holds a live descriptor
         // pointer; `CorvidString` has no destructor.
         let text: CorvidString = unsafe { std::mem::transmute(value.bits as *const u8) };
+        // SAFETY: `text` is the live string the slot holds, as above.
         let text = unsafe { super::strings::borrow_corvid_string(&text) };
         corvid_public_json::text_scalar::parse(ty, text).map_err(|error| {
             format!("internal compiler error: a native `{}` holds `{text}`: {error}", ty.display_name())
