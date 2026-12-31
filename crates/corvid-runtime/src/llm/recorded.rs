@@ -6,9 +6,9 @@
 //! With answers recorded, a program's model calls are served from these
 //! files: offline, with no account and no cost.
 //!
-//! An answer is keyed by the prompt's name and the text it rendered for
-//! the model (or its messages, for a multi-message prompt). That is what a
-//! model's answer depends on, so any program asking the same question
+//! An answer is keyed by the prompt's name, the text it rendered for the
+//! model, and the pictures it sent, each by the SHA-256 of its file
+//! (`"images": ["..."]`). That is what a model's answer depends on, so any program asking the same question
 //! gets the same answer however the code around it changes. A replay
 //! answers only the exact run it recorded. A `with repair N` retry is
 //! matched as replay matches it, by the prompt's text and the refused
@@ -100,27 +100,45 @@ impl RecordedAnswers {
         dir.join(format!("{prompt}.jsonl"))
     }
 
-    /// What a call asked: its rendered text, or for a multi-message prompt
-    /// each message's role and text. The one key both reading and
-    /// recording use. A message carrying an image is refused: an image is
-    /// not yet part of the key, so serving an answer recorded for another
-    /// image would be a wrong answer, not a missing one.
-    pub fn asked(req: &LlmRequestRef<'_>) -> Result<String, RuntimeError> {
+    /// What a prompt of several messages asked, as earlier releases wrote
+    /// it in the line to paste: the JSON of each message's role and text.
+    /// Such a line is still read.
+    fn asked_as_messages(req: &LlmRequestRef<'_>) -> Option<String> {
         if req.messages.is_empty() {
-            return Ok(Self::normalized(req.rendered));
+            return None;
         }
-        if req.messages.iter().any(|message| !message.images.is_empty()) {
-            return Err(RuntimeError::Other(format!(
-                "prompt `{}` sends an image, which recorded answers cannot key yet; answer it live with `corvid run --live`",
-                req.prompt
-            )));
-        }
-        let messages: Vec<serde_json::Value> = req
-            .messages
-            .iter()
-            .map(|message| serde_json::json!({ "role": message.role, "content": message.content }))
-            .collect();
-        Ok(serde_json::Value::Array(messages).to_string())
+        let messages: Vec<serde_json::Value> = req.messages.iter().map(|message| serde_json::json!({ "role": message.role, "content": message.content })).collect();
+        Some(serde_json::Value::Array(messages).to_string())
+    }
+
+    /// The pictures a call with these arguments sent, in order, each by the
+    /// SHA-256 of its file. Reading an answer and recording one from a trace
+    /// both take them from the call's arguments.
+    pub fn pictures(args: &[serde_json::Value]) -> Vec<String> {
+        super::image::PromptImage::each_in_arguments(args).iter().filter_map(super::image::PromptImage::sha256_hex).collect()
+    }
+
+    /// The one key an answer is kept under: what was asked, and the pictures
+    /// sent with it.
+    pub fn key(asked: &str, pictures: &[String]) -> String {
+        std::iter::once(asked).chain(pictures.iter().map(String::as_str)).collect::<Vec<_>>().join("\u{0}")
+    }
+
+    /// A recorded answer as a line of its file, the question first.
+    pub fn line(asked: &str, pictures: &[String], answer: &serde_json::Value) -> String {
+        // Written field by field: a JSON object's key order depends on a
+        // serde_json feature.
+        let images = if pictures.is_empty() { String::new() } else { format!(",\"images\":{}", serde_json::json!(pictures)) };
+        format!("{{\"asked\":{}{images},\"answer\":{answer}}}", serde_json::Value::from(asked))
+    }
+
+    /// The key a line of an answers file is kept under, when it is one.
+    pub fn key_of(entry: &serde_json::Value) -> Option<String> {
+        let pictures = match entry.get("images") {
+            None => Vec::new(),
+            Some(images) => images.as_array()?.iter().map(|one| one.as_str().map(str::to_lowercase)).collect::<Option<Vec<_>>>()?,
+        };
+        Some(Self::key(entry.get("asked")?.as_str()?, &pictures))
     }
 
     /// A prompt's rendered text as an answer is keyed: each line without
@@ -184,9 +202,9 @@ fn read_answers(path: &Path) -> Result<HashMap<String, (usize, serde_json::Value
             index + 1
         ));
         let entry: serde_json::Value = serde_json::from_str(line).map_err(|_| refused())?;
-        let asked = entry.get("asked").and_then(|v| v.as_str()).ok_or_else(refused)?;
+        let key = RecordedAnswers::key_of(&entry).ok_or_else(refused)?;
         let answer = entry.get("answer").cloned().ok_or_else(refused)?;
-        answers.insert(asked.to_string(), (index + 1, answer));
+        answers.insert(key, (index + 1, answer));
     }
     Ok(answers)
 }
@@ -216,8 +234,16 @@ impl LlmAdapter for RecordedAnswers {
 
     fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
-            let asked = Self::asked(req)?;
-            match self.answer(req.prompt, &asked)? {
+            let (asked, pictures) = (Self::normalized(req.rendered), Self::pictures(req.args));
+            let mut found = self.answer(req.prompt, &Self::key(&asked, &pictures))?;
+            // Of two lines for one question the file's last wins.
+            if let Some(earlier) = Self::asked_as_messages(req) {
+                let written_so = self.answer(req.prompt, &Self::key(&earlier, &pictures))?;
+                if written_so.as_ref().map(|(line, _)| *line) > found.as_ref().map(|(line, _)| *line) {
+                    found = written_so;
+                }
+            }
+            match found {
                 // The answer says where it was read, so a reply its
                 // prompt's type refuses can name the line to correct.
                 Some((line, value)) => Ok(LlmResponse::recorded(value, RecordedSource { file: Self::file_for(&self.dir, req.prompt), line })),
@@ -231,7 +257,7 @@ impl LlmAdapter for RecordedAnswers {
                     answered.engine.get_or_insert_with(|| model.clone());
                     Ok(answered)
                 }
-                None => Err(RuntimeError::NoRecordedAnswer { prompt: req.prompt.to_string(), message: missing_answer(req, &asked, &Self::file_for(&self.dir, req.prompt)) }),
+                None => Err(RuntimeError::NoRecordedAnswer { prompt: req.prompt.to_string(), message: missing_answer(req, &asked, &pictures, &Self::file_for(&self.dir, req.prompt)) }),
             }
         })
     }
@@ -310,11 +336,14 @@ fn from_here(file: &Path) -> &Path {
 ///
 /// When a `try ... else` answers such a question, [`fallback_notice`] says
 /// so on standard error, on the interpreter and in native code alike.
-fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
-    // Written field by field so the question comes first in every build:
-    // a JSON object's key order depends on a serde_json feature.
+fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, pictures: &[String], file: &Path) -> String {
     let answer = req.output_schema.map_or_else(|| serde_json::json!(""), |schema| answer_template(schema, schema, 0));
-    let line = format!("{{\"asked\":{},\"answer\":{answer}}}", serde_json::Value::from(asked));
+    let line = RecordedAnswers::line(asked, pictures, &answer);
+    let sent = match pictures.len() {
+        0 => String::new(),
+        1 => "It sent a picture, which `images` names by its file's SHA-256.\n".to_string(),
+        several => format!("It sent {several} pictures, which `images` names in order by each file's SHA-256.\n"),
+    };
     let shown: String = asked.lines().map(|line| format!("    {line}\n")).collect();
     // A model on this computer can answer what nobody recorded, once the
     // project names it. Offered only when one is found, as the line to add.
@@ -333,7 +362,7 @@ fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
         _ => " (empty text, zero, or the first of each choice)".to_string(),
     };
     format!(
-        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}To answer it offline, add this line to `{}` after changing its answer. The answer shown is a placeholder{choices}:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.{local}",
+        "prompt `{}` has no recorded answer for what it asked. It asked:\n{shown}{sent}To answer it offline, add this line to `{}` after changing its answer. The answer shown is a placeholder{choices}:\n    {line}\nOr record a model's answer once with `corvid run --live --record`.{local}",
         req.prompt,
         file.display()
     )
@@ -563,12 +592,12 @@ mod tests {
         let choice = serde_json::json!({ "enum": ["Travel", "Meals", "Equipment", "Other"] });
         let mut asked_for_a_choice = request("categorise", "Put this in a category: x");
         asked_for_a_choice.output_schema = Some(&choice);
-        let said = missing_answer(&asked_for_a_choice, "Put this in a category: x", Path::new("answers/categorise.jsonl"));
+        let said = missing_answer(&asked_for_a_choice, "Put this in a category: x", &[], Path::new("answers/categorise.jsonl"));
         assert!(said.contains("after changing its answer"), "{said}");
         assert!(said.contains("a placeholder, the first of Travel, Meals, Equipment, Other:"), "{said}");
         assert!(said.contains(r#""answer":"Travel"}"#), "the line can still be read once changed: {said}");
 
-        let text = missing_answer(&request("summarize", "Summarize: x"), "Summarize: x", Path::new("answers/summarize.jsonl"));
+        let text = missing_answer(&request("summarize", "Summarize: x"), "Summarize: x", &[], Path::new("answers/summarize.jsonl"));
         assert!(text.contains("a placeholder (empty text, zero, or the first of each choice):"), "{text}");
     }
 
@@ -587,13 +616,13 @@ mod tests {
         let optional = schema::nullable(priority);
         let mut asking = request("triage", "Label this ticket");
         asking.output_schema = Some(&optional);
-        let said = missing_answer(&asking, "Label this ticket", Path::new("answers/triage.jsonl"));
+        let said = missing_answer(&asking, "Label this ticket", &[], Path::new("answers/triage.jsonl"));
         assert!(said.contains("a placeholder, the first of Low, Normal, Urgent (or `null` for none):"), "{said}");
         assert!(said.contains(r#"{"asked":"Label this ticket","answer":"Low"}"#), "{said}");
 
         let optional_number = schema::nullable(schema::record(vec![schema::RecordField { name: "count".into(), schema: schema::int(), optional: false }]));
         asking.output_schema = Some(&optional_number);
-        let said = missing_answer(&asking, "Label this ticket", Path::new("answers/triage.jsonl"));
+        let said = missing_answer(&asking, "Label this ticket", &[], Path::new("answers/triage.jsonl"));
         assert!(said.contains("a placeholder (empty text, zero, or the first of each choice):"), "{said}");
     }
 
@@ -658,6 +687,22 @@ mod tests {
     /// A question with no answer is shown, with a line to paste whose
     /// answer has the prompt's return shape; pasting it answers the
     /// question (market readiness, item 16).
+    /// A line an earlier release told a person to paste for a prompt of
+    /// several messages held them as JSON. It is still read, and of two lines
+    /// for one question the later wins, whichever way each is written.
+    #[tokio::test]
+    async fn a_question_of_several_messages_is_read_as_either_release_wrote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let messages = [("system", "You greet."), ("user", "Greet Ana.")].map(|(role, content)| crate::llm::LlmMessage { role: role.into(), content: content.into(), images: Vec::new() });
+        let asking = LlmRequestRef { messages: &messages, ..request("greet", "[system] You greet.\n[user] Greet Ana.") };
+        let earlier = serde_json::json!({ "asked": serde_json::json!([{ "role": "system", "content": "You greet." }, { "role": "user", "content": "Greet Ana." }]).to_string(), "answer": "earlier" }).to_string();
+        let today = RecordedAnswers::line("[system] You greet.\n[user] Greet Ana.", &[], &serde_json::json!("today"));
+        for (lines, answer) in [(vec![&earlier], "earlier"), (vec![&today], "today"), (vec![&earlier, &today], "today"), (vec![&today, &earlier], "earlier")] {
+            std::fs::write(dir.path().join("greet.jsonl"), lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
+            assert_eq!(RecordedAnswers::new(dir.path()).call(&asking).await.unwrap().value, serde_json::json!(answer), "{lines:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_missing_answer_shows_the_question_and_a_line_to_paste() {
         let dir = tempfile::tempdir().unwrap();
@@ -724,7 +769,7 @@ mod tests {
         ]);
         let mut asking = request("pick", "Pick a course");
         asking.output_schema = Some(&course);
-        let said = missing_answer(&asking, "Pick a course", Path::new("answers/pick.jsonl"));
+        let said = missing_answer(&asking, "Pick a course", &[], Path::new("answers/pick.jsonl"));
         assert!(said.contains(r#"{"asked":"Pick a course","answer":"Starter"}"#), "{said}");
         assert!(said.contains("the first of Starter, Dessert:"), "{said}");
 

@@ -28,7 +28,15 @@ Blank lines are ignored. A line that is not such an object is an error naming th
 
 An answer is found by the prompt's name and the text it asked. The text is compared after trimming each line and dropping blank lines at the start and end, so re-indenting a prompt's template keeps its answers. Anything else that changes what the model is asked (a different argument, a reworded template) is a different question and needs its own line.
 
-A prompt with several messages is keyed by its messages: `asked` is then the JSON list of `{"role": ..., "content": ...}`, written as a string. A prompt that sends an image cannot be answered from a file yet; run it with `--live`.
+A prompt with several messages, or with a picture, writes each message after its role: `[system] You compare rooms.\n[user] Compare [image], [image].` A line that holds the messages as a JSON list, as earlier releases said to write, is still read.
+
+A picture is part of the question. `images` names each one sent, in order, by the SHA-256 of its file, as `sha256sum photo.png` prints it:
+
+```json
+{"asked": "[user] Describe [image].", "images": ["1f3c..."], "answer": "A kitchen."}
+```
+
+Another picture is another question. When one has no answer, the message gives the line with the hashes filled in, and `corvid run --live --record` writes them.
 
 ## How each type is written
 
@@ -234,6 +242,3 @@ The line in `answers/plan.jsonl` holds the list as JSON:
 
 A goal with no recorded answer takes the `else`, so the caller gets `Err(...)` and no row is added.
 
-## Limits today
-
-- A prompt that sends an image is not answered from a file.
