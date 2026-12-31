@@ -119,8 +119,13 @@ struct Known {
 
 /// One past the highest local any agent names, so a fresh local is new.
 pub(crate) fn first_unused_local(ir: &mut IrFile) -> u32 {
+    first_unused_local_among(&mut ir.agents)
+}
+
+/// [`first_unused_local`], over `agents`.
+pub(crate) fn first_unused_local_among(agents: &mut [corvid_ir::IrAgent]) -> u32 {
     let mut highest = 0;
-    for agent in &mut ir.agents {
+    for agent in agents {
         for param in &agent.params {
             highest = highest.max(param.local_id.0 + 1);
         }
@@ -148,11 +153,20 @@ fn held_alike(old: &Type, new: &Type) -> bool {
     slot(old) == slot(new) && crate::ownership::is_refcounted(old) == crate::ownership::is_refcounted(new)
 }
 
-/// Rename in `block`, where `known` holds what is bound on entry. Returns
-/// the locals it gave another type, with their names, so the block around
-/// it can refuse a read of one after it: a name lives for the whole body,
-/// so one first bound in `block` can be read after it too.
-fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &mut u32, refused: &mut Vec<RetypedLocal>) -> Vec<(LocalId, String)> {
+/// What renaming a block tells the block around it.
+struct Renamed {
+    /// The locals it gave another type, with their names, so the block
+    /// around it can refuse a read of one after it: a name lives for the
+    /// whole body, so one first bound in the block can be read after it too.
+    retyped: Vec<(LocalId, String)>,
+    /// Each local first bound in the block, and its type where the block
+    /// ends, so the block around it knows the local by that type: a later
+    /// binding there of another type is then a rebinding, not a first one.
+    ended: HashMap<LocalId, Type>,
+}
+
+/// Rename in `block`, where `known` holds what is bound on entry.
+fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &mut u32, refused: &mut Vec<RetypedLocal>) -> Renamed {
     let mut retyped = Vec::new();
     // The locals a `Let` of this block binds first: nothing outside the
     // block bound them, so a read after the block sees whichever binding
@@ -170,6 +184,11 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 .collect()
         };
         let mut nested = Vec::new();
+        let mut ended: Vec<HashMap<LocalId, Type>> = Vec::new();
+        let mut walk = |renamed: Renamed, nested: &mut Vec<(LocalId, String)>| {
+            nested.extend(renamed.retyped);
+            ended.push(renamed.ended);
+        };
         match stmt {
             IrStmt::Let { local_id, name, ty, span, value } => {
                 match known.get(local_id) {
@@ -237,9 +256,9 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 }
             }
             IrStmt::If { then_block, else_block, .. } => {
-                nested.extend(rename_block(then_block, inside(&known, false), next, refused));
+                walk(rename_block(then_block, inside(&known, false), next, refused), &mut nested);
                 if let Some(else_block) = else_block {
-                    nested.extend(rename_block(else_block, inside(&known, false), next, refused));
+                    walk(rename_block(else_block, inside(&known, false), next, refused), &mut nested);
                 }
             }
             IrStmt::For { var_local, iter, body, .. } => {
@@ -247,16 +266,30 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 if let Type::List(item) = &iter.ty {
                     entry.insert(*var_local, Known { ty: (**item).clone(), outer: false, across_a_loop: false });
                 }
-                nested.extend(rename_block(body, entry, next, refused));
+                walk(rename_block(body, entry, next, refused), &mut nested);
             }
-            IrStmt::While { body, .. } => nested.extend(rename_block(body, inside(&known, true), next, refused)),
-            IrStmt::Atomic { body, .. } => nested.extend(rename_block(body, inside(&known, false), next, refused)),
+            IrStmt::While { body, .. } => walk(rename_block(body, inside(&known, true), next, refused), &mut nested),
+            IrStmt::Atomic { body, .. } => walk(rename_block(body, inside(&known, false), next, refused), &mut nested),
             IrStmt::Parallel { arms, .. } => {
                 for arm in arms.iter() {
                     known.insert(arm.local_id, Known { ty: arm.call.ty.clone(), outer: false, across_a_loop: false });
                 }
             }
             _ => {}
+        }
+        // A local first bound in a nested block is known here by the type
+        // that block ends with; the checker holds it the same on every
+        // path that binds it. Nothing outside this block bound it, so it
+        // is first bound here too: a later binding of another type renames
+        // its earlier bindings, in the nested block as well, and keeps the
+        // name's own local for a read after this block.
+        for block_ended in ended {
+            for (local, ty) in block_ended {
+                if let std::collections::hash_map::Entry::Vacant(entry) = known.entry(local) {
+                    entry.insert(Known { ty, outer: false, across_a_loop: false });
+                    first_bound_here.insert(local);
+                }
+            }
         }
         // A local a nested block gave another type, read after that block
         // here: which binding the read sees depends on the path taken.
@@ -276,5 +309,6 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
             }
         }
     }
-    retyped
+    let ended = known.into_iter().filter(|(_, k)| !k.outer).map(|(local, k)| (local, k.ty)).collect();
+    Renamed { retyped, ended }
 }

@@ -197,8 +197,9 @@ struct Interpreter<'ir> {
     env: Env,
     test_fallbacks: Option<Box<test_fallbacks::Fallbacks>>,
     /// The `caller:` line of the test this interpreter runs, set only on
-    /// the test's own interpreter and never passed to the agents it calls:
-    /// the calls it lists are the test's own.
+    /// the test's own interpreter and those of its `parallel` arms, and
+    /// never passed to the agents it calls: the calls it lists are the
+    /// test's own.
     test_caller: Option<&'ir corvid_ir::IrTestCaller>,
     types_by_id: HashMap<DefId, &'ir IrType>,
     tools_by_id: HashMap<DefId, &'ir IrTool>,

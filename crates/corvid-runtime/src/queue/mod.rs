@@ -15,6 +15,7 @@ mod checkpoints;
 mod dollar_amount;
 mod durable;
 mod enqueue;
+mod identity;
 mod leases;
 mod loops;
 mod parsers;
@@ -23,6 +24,7 @@ mod schedules;
 mod sqlite_init;
 use audit::insert_job_audit_event;
 pub use dollar_amount::checked_dollar_amount;
+pub(crate) use identity::RecordNames;
 use parsers::*;
 use schedule::*;
 

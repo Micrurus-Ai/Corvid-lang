@@ -160,7 +160,8 @@ fn a_runner_outside_a_job_refuses_to_start() {
 /// Worker tools WT-3: a program with an action taking a `Caller` still gets
 /// a runner. The agents that take a `Caller` are left out of it; a job
 /// naming an action's body is refused as on the interpreter, and one naming
-/// another left-out agent is refused by name.
+/// another left-out agent is refused by name. An agent that takes a search
+/// result before its `Caller` once stopped the whole runner from building.
 const WITH_CALLER: &str = r#"
 identity users:
     provider google
@@ -175,6 +176,18 @@ agent count(n: Int) -> Int:
 
 agent who(by: Caller) -> String:
     return by.id
+
+type Note:
+    text: String
+
+agent scored(found: Ranked<Note>, by: Caller) -> String:
+    return found.item.text + by.id
+
+agent ranked(found: Ranked<Note>) -> String:
+    return found.item.text
+
+agent listed(found: List<Ranked<Note>>) -> Int:
+    return found.length()
 
 action claim(card: Int, by: Caller) -> Int requires permission("cards.edit"):
     return card
@@ -203,6 +216,10 @@ async fn a_program_with_a_caller_action_builds_a_runner_for_its_other_agents() {
         (claim.as_str(), json!([1, forged.clone()]), "ActionNotRunAsAgent"),
         ("who", json!([forged.clone()]), "PayloadType"),
         ("who", json!(["anyone"]), "PayloadType"),
+        // A search result has no JSON form, so it is refused by type, before
+        // the `Caller`, though native code holds it as a record of its own.
+        ("scored", json!([{"item": {"text": "a"}, "score": 0.5}, forged.clone()]), "PayloadType"),
+        ("ranked", json!([{"item": {"text": "a"}, "score": 0.5}]), "PayloadType"),
     ];
     for (task, payload, kind) in cases {
         let job = queue.enqueue(task, payload, 0, 0.0, None, None).expect("enqueue");
@@ -215,5 +232,24 @@ async fn a_program_with_a_caller_action_builds_a_runner_for_its_other_agents() {
             other => panic!("{other:?}"),
         };
         assert_eq!(found, kind, "{task}: {native:?}");
+    }
+    // A list of search results: the interpreter reads `[]` and refuses an
+    // item at `found[0]`; the runner, which would read the item as a record,
+    // refuses the agent by name until it reads one as the interpreter does.
+    for (payload, interpreted_kind) in [(json!([[]]), "success"), (json!([[{"item": {"text": "a"}, "score": 0.5}]]), "PayloadType")] {
+        let job = queue.enqueue("listed", payload.clone(), 0, 0.0, None, None).expect("enqueue");
+        let interpreted = run_interpreted(&ir, &job).await;
+        match &interpreted {
+            JobOutcome::Success { .. } => assert_eq!(interpreted_kind, "success", "{payload}: {interpreted:?}"),
+            JobOutcome::Failure { failure_kind, failure_fingerprint, .. } => {
+                assert_eq!(failure_kind, interpreted_kind, "{payload}: {interpreted:?}");
+                assert!(failure_fingerprint.contains("param `found`: at `[0]`"), "{failure_fingerprint}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let (native, _, _) = run_natively(&built, &queue_path, &job);
+        let JobOutcome::Failure { failure_kind, failure_fingerprint, .. } = &native else { panic!("{native:?}") };
+        assert_eq!(failure_kind, "NativeUnsupported", "{native:?}");
+        assert!(failure_fingerprint.contains("holds a `Ranked<Note>`, which has no JSON form"), "{failure_fingerprint}");
     }
 }

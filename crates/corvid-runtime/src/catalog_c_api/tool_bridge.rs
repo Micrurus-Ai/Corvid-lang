@@ -112,14 +112,19 @@ pub extern "C" fn corvid_clear_tools() {
 /// from `corvid_runtime_init` for every inventoried tool so a linked
 /// `#[tool]` lib self-registers under the unified dispatch model
 /// (`CorvidToolJsonFn` and `CorvidToolFn` are the same fn-pointer type).
+///
+/// A tool an embedding host registered under the same name
+/// ([`corvid_register_tool`]) is kept: the host's own registration wins
+/// over a linked `#[tool]`, whether it was made before the runtime
+/// started or after. Before, a library's runtime starting on its first
+/// call replaced what the host had registered before that call, so the
+/// host's tool never ran; that happened on Windows, where a linked
+/// `#[tool]`'s entry stays in a library that other linkers drop.
 pub(crate) fn register_inventoried_tool(name: &str, dispatch: crate::abi::CorvidToolJsonFn) {
-    registry().lock().unwrap().insert(
-        name.to_string(),
-        ToolRegistration {
-            callback: dispatch,
-            user_data: 0,
-        },
-    );
+    registry().lock().unwrap().entry(name.to_string()).or_insert(ToolRegistration {
+        callback: dispatch,
+        user_data: 0,
+    });
 }
 
 /// Invoke the tool registered under `name`, forwarding the JSON args to
@@ -323,6 +328,33 @@ mod tests {
 
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    unsafe extern "C" fn the_hosts_tool(_args: *const c_char, _len: usize, _user: *mut c_void) -> *mut c_char {
+        CString::new("\"the host's\"").unwrap().into_raw()
+    }
+
+    unsafe extern "C" fn a_linked_tool(_args: *const c_char, _len: usize, _user: *mut c_void) -> *mut c_char {
+        CString::new("\"a linked one\"").unwrap().into_raw()
+    }
+
+    /// A tool the host registered before the runtime started is kept when
+    /// the runtime registers the `#[tool]`s linked into it, and one
+    /// registered after replaces the linked one: the host's wins either
+    /// way.
+    #[test]
+    fn a_tool_the_host_registered_is_not_replaced_by_a_linked_one() {
+        let _guard = test_guard();
+        let before = CString::new("registered_before_start").unwrap();
+        unsafe { corvid_register_tool(before.as_ptr(), Some(the_hosts_tool), ptr::null_mut()) };
+        register_inventoried_tool("registered_before_start", a_linked_tool);
+        assert_eq!(call_registered_host_tool("registered_before_start", &[]).unwrap(), serde_json::json!("the host's"));
+
+        register_inventoried_tool("registered_after_start", a_linked_tool);
+        let after = CString::new("registered_after_start").unwrap();
+        unsafe { corvid_register_tool(after.as_ptr(), Some(the_hosts_tool), ptr::null_mut()) };
+        assert_eq!(call_registered_host_tool("registered_after_start", &[]).unwrap(), serde_json::json!("the host's"));
+    }
+
 
     // A callback that allocates its result through the exported
     // portable allocator — the contract every non-Rust host must

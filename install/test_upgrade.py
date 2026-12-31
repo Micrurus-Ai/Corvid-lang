@@ -325,7 +325,17 @@ mkdir "$7"''',
         subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(external)], check=True)
     elif os.name != "nt":
         link.symlink_to(external, target_is_directory=True)
+    holder = None
+    if WINDOWS:
+        # A folder is held while a program works in it. Removing it fails
+        # inside .NET, which PowerShell reports as an error of its own, and
+        # the uninstaller gave up at once.
+        holder = subprocess.Popen([sys.executable, "-c", "import time; print('here', flush=True); time.sleep(5)"],
+                                  cwd=root / "std", stdout=subprocess.PIPE, text=True)
+        assert holder.stdout.readline().strip() == "here"
     run(extra=["-Uninstall" if WINDOWS else "--uninstall"])
+    if holder:
+        holder.wait()
     assert (external / "source.cor").read_text() == "# user source"
     assert not (root / binary).exists()
     assert not (root / "std").exists()

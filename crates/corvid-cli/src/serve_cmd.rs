@@ -293,6 +293,7 @@ pub(crate) fn cmd_serve(
             let path = data_dir.as_ref().map(|dir| dir.join("answered_calls.sqlite"));
             match corvid_runtime::answered_calls::AnsweredCalls::open(path.as_deref(), kept_ms) {
                 Ok(calls) => {
+                    let calls = calls.saying_still_running_every(switches.still_running_every());
                     // Answers kept past the declared time go when serve starts.
                     if let Err(problem) = calls.sweep(corvid_runtime::tracing::now_ms()) {
                         say!("corvid serve: old answers for retried calls could not be removed: {problem}");

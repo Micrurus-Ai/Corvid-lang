@@ -99,6 +99,10 @@ mod nested_match;
 mod methods_in_arms;
 #[path = "parity/maps_in_arms.rs"]
 mod maps_in_arms;
+#[path = "parity/unwrap_or_of_a_result.rs"]
+mod unwrap_or_of_a_result;
+#[path = "parity/field_compound_order.rs"]
+mod field_compound_order;
 #[path = "parity/shorthand_fields.rs"]
 mod shorthand_fields;
 #[path = "parity/functions_in_arms.rs"]

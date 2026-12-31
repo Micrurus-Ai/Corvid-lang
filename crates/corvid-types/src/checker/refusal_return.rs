@@ -26,6 +26,11 @@ impl<'a> Checker<'a> {
         } else if let Some((page, callee)) = page.and_then(|page| Some((page, self.redirect_page_call(page)?))) {
             self.errors.push(TypeError::new(TypeErrorKind::RefusalPageMovesOn { code: status.code, callee }, page.span()));
         }
+        // The page goes out as text, whatever its source or its confidence:
+        // the same step an ordinary `return` of a page records.
+        if let (Some(got), Some(page)) = (&got, page) {
+            self.record_if_grounded_coercion(got, &Type::String, page.span());
+        }
         match got {
             Some(got) if !got.is_assignable_to(&Type::String) => {
                 self.errors.push(TypeError::new(TypeErrorKind::RefusalPageNotText { got: self.type_name(&got) }, page.map_or(span, Expr::span)));

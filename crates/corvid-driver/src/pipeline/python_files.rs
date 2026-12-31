@@ -110,6 +110,13 @@ pub(super) fn own_file(importing_file: Option<&Path>, module: &str, source_path:
     Some((found.path, shown))
 }
 
+/// The path `module`, imported by `importing_file`, names, whether or not a
+/// file is there and wherever a link there leads. `None` for an installed
+/// module.
+pub(super) fn named_path(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<PathBuf> {
+    find(importing_file, module, project).map(|found| found.named)
+}
+
 /// `None` for an installed module, which Python finds by its name.
 fn find(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<Found> {
     let requested = module.to_string();
@@ -150,7 +157,7 @@ pub fn python_project_root(source_path: &Path) -> PathBuf {
 }
 
 /// The nearest folder with a `corvid.toml`, or the program's own folder.
-fn project_of(source_path: Option<&Path>) -> PathBuf {
+pub(super) fn project_of(source_path: Option<&Path>) -> PathBuf {
     let folder = folder_of(source_path.unwrap_or(Path::new("")));
     let project = folder.ancestors().find(|dir| dir.join("corvid.toml").exists()).map(Path::to_path_buf);
     project.unwrap_or(folder)

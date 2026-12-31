@@ -195,13 +195,44 @@ impl Runtime {
         if self.replay_source()?.is_some() {
             return Ok(Journaled::Off);
         }
-        if let Some(job) = self.durable_job() {
-            return job.lookup(kind, &identity);
+        let place = if let Some(job) = self.durable_job() {
+            job.lookup(kind, &identity)?
+        } else {
+            match self.held_record() {
+                Some(record) => self.held_lookup(record, kind, &identity, &call_named(kind, &identity))?,
+                None => Journaled::Off,
+            }
+        };
+        if matches!(place, Journaled::Record(_)) {
+            self.refuse_a_call_recorded_under_a_shared_name(kind, &identity)?;
         }
-        match self.held_record() {
-            Some(record) => self.held_lookup(record, kind, &identity, &call_named(kind, &identity)),
-            None => Ok(Journaled::Off),
+        Ok(place)
+    }
+
+    /// Refuses to make a Python call whose record has the usual name two
+    /// imports shared in an earlier release. The record holds an answer and
+    /// does not say which import gave it, so it cannot be served; and the
+    /// call may have paid or sent something, so it is not made again.
+    fn refuse_a_call_recorded_under_a_shared_name(&self, kind: &str, identity: &Value) -> Result<(), RuntimeError> {
+        let Some(name) = identity.get("tool").and_then(Value::as_str) else { return Ok(()) };
+        let Some(usual) = crate::python_calls::usual_name(name) else { return Ok(()) };
+        let mut shared = identity.clone();
+        shared["tool"] = Value::String(usual.to_string());
+        // The first such call: a count of its own, so no call's place moves.
+        let counts = std::sync::Mutex::default();
+        let (recorded, holder) = if let Some(job) = self.durable_job() {
+            (job.recorded(&call_label(&counts, kind, &shared).label)?, "job")
+        } else if let Some(record) = self.held_record() {
+            (record.recorded_result(&call_label(&counts, kind, &crate::held_record::fingerprint_form(&shared)).label)?, "request")
+        } else {
+            (None, "")
+        };
+        if recorded.is_none() {
+            return Ok(());
         }
+        Err(RuntimeError::Other(format!(
+            "this {holder} already called `{usual}`, when two imports of this program had that one name, and its record does not say which of them ran. `{name}` is not called, because that could do its work twice. Look at what the call did, then start a new {holder} for what is left"
+        )))
     }
 
     /// Look a call up in the held request's record, and say in the trace
@@ -249,6 +280,62 @@ fn call_named(kind: &str, identity: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::held_record::{CallRecordStore, HeldRecord};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    const SHARED: &str = "python:./pay.charge";
+    const APART: &str = "python:./pay.charge as pay in lib/second.cor";
+
+    /// A runtime that makes no Python call: one that gets as far as the call
+    /// fails with other words.
+    fn runtime() -> Runtime {
+        Runtime::builder().build()
+    }
+
+    /// A job an earlier release left partway journaled both calls under the
+    /// one name. Resumed, it stops, and does not make the call again; a call
+    /// it never made goes on.
+    #[tokio::test]
+    async fn a_job_does_not_repeat_a_call_two_imports_shared_the_name_of() {
+        let queue = Arc::new(crate::queue::DurableQueueRuntime::open_in_memory().unwrap());
+        let job = queue.enqueue("pay", json!({}), 1, 0.0, None, None).unwrap();
+        let label = named_as_before("tool", &json!({ "tool": SHARED, "args": [5] }), 1);
+        queue.record_checkpoint(&job.id, JobCheckpointKind::CallResult, &label, json!({ "result": "paid" }), None).unwrap();
+
+        let resumed = runtime().with_durable_job(queue.clone(), job.id.clone());
+        let refused = resumed.call_tool(APART, vec![json!(5)]).await.unwrap_err().to_string();
+        for says in ["this job already called `python:./pay.charge`", "does not say which", "is not called", "start a new job"] {
+            assert!(refused.contains(says), "{refused}");
+        }
+        let other = resumed.call_tool(APART, vec![json!(6)]).await.unwrap_err().to_string();
+        assert!(!other.contains("already called"), "a call never made is not refused so: {other}");
+    }
+
+    #[derive(Default)]
+    struct Kept(Mutex<HashMap<String, Value>>, AtomicUsize);
+
+    impl CallRecordStore for Kept {
+        fn recorded(&self, _key: &str) -> Result<HashMap<String, Value>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn record(&self, _key: &str, _label: &str, _result: &Value) -> Result<(), String> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// The same for the record of a request held for approval.
+    #[tokio::test]
+    async fn a_held_request_does_not_repeat_a_call_two_imports_shared_the_name_of() {
+        let store = Arc::new(Kept::default());
+        store.0.lock().unwrap().insert(named_as_before("tool", &json!({ "tool": SHARED, "args": [5] }), 1), json!("paid"));
+        let held = runtime().with_held_record(Arc::new(HeldRecord::first_run(store.clone(), "k")));
+        let refused = held.call_tool(APART, vec![json!(5)]).await.unwrap_err().to_string();
+        assert!(refused.contains("this request already called `python:./pay.charge`") && refused.contains("is not called"), "{refused}");
+        assert_eq!(store.1.load(Ordering::SeqCst), 0, "nothing is recorded");
+    }
 
     fn counts() -> std::sync::Mutex<std::collections::HashMap<String, u64>> {
         std::sync::Mutex::default()

@@ -27,29 +27,93 @@ fn build_library(dir: &Path) -> PathBuf {
 /// Take `name` out of the library's export table by renaming its entry in
 /// place to a name of the same length, and say how many entries changed.
 ///
-/// An ELF library's dynamic names and a Windows library's export names are
-/// whole names between NUL bytes, so the last letter of each such `name`
-/// becomes `X`. A macOS library's lookup reads its export trie, where a
-/// name is spelled across the edges from the root, so there the trie is
-/// walked to the name and the last letter of its final edge is changed.
+/// Only the export table is touched. The runtime looks the function up by
+/// a copy of the same name in the library's read-only data, and that copy
+/// can sit between zero bytes too; renaming it as well makes the runtime
+/// look for the renamed name and find it, so the call answers. On Windows
+/// that happened.
+///
+/// A Windows library's export names are read through its export directory,
+/// an ELF library's through the string table of its dynamic symbols, and the
+/// last letter of the name becomes `X`. A macOS library's lookup reads its
+/// export trie, where a name is spelled across the edges from the root, so
+/// there the trie is walked to the name and the last letter of its final
+/// edge is changed.
 fn hide_export(library: &Path, name: &str) -> usize {
     let mut bytes = std::fs::read(library).unwrap();
     let renamed = if cfg!(target_os = "macos") {
         hide_in_export_trie(&mut bytes, &format!("_{name}"))
+    } else if cfg!(windows) {
+        hide_in_pe_export_directory(&mut bytes, name)
     } else {
-        let needle = format!("\0{name}\0");
-        let needle = needle.as_bytes();
-        let mut renamed = 0;
-        let mut at = 0;
-        while let Some(offset) = bytes[at..].windows(needle.len()).position(|w| w == needle) {
-            let start = at + offset;
-            bytes[start + needle.len() - 2] = b'X';
-            renamed += 1;
-            at = start + needle.len();
-        }
-        renamed
+        hide_in_elf_dynamic_names(&mut bytes, name)
     };
     std::fs::write(library, bytes).unwrap();
+    renamed
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> usize {
+    u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> usize {
+    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
+}
+
+/// Rename `name` among the names a PE library's export directory lists.
+fn hide_in_pe_export_directory(bytes: &mut [u8], name: &str) -> usize {
+    let pe = u32_at(bytes, 0x3c);
+    assert_eq!(&bytes[pe..pe + 4], b"PE\0\0", "a PE library");
+    let sections = u16_at(bytes, pe + 6);
+    let optional_size = u16_at(bytes, pe + 20);
+    let optional = pe + 24;
+    // The export directory is the first data directory: at 112 in a 64-bit
+    // optional header, at 96 in a 32-bit one.
+    let directories = optional + if u16_at(bytes, optional) == 0x20b { 112 } else { 96 };
+    let export_rva = u32_at(bytes, directories);
+    let section_table = optional + optional_size;
+    let file_offset = |rva: usize| -> usize {
+        (0..sections)
+            .map(|i| section_table + i * 40)
+            .find_map(|at| {
+                let (size, address, raw) = (u32_at(bytes, at + 8).max(u32_at(bytes, at + 16)), u32_at(bytes, at + 12), u32_at(bytes, at + 20));
+                (address..address + size).contains(&rva).then(|| rva - address + raw)
+            })
+            .expect("the address lies in a section")
+    };
+    let directory = file_offset(export_rva);
+    let names = u32_at(bytes, directory + 24);
+    let name_table = file_offset(u32_at(bytes, directory + 32));
+    let wanted = format!("{name}\0");
+    let found: Vec<usize> = (0..names)
+        .map(|i| file_offset(u32_at(bytes, name_table + i * 4)))
+        .filter(|&at| bytes[at..].starts_with(wanted.as_bytes()))
+        .collect();
+    for &at in &found {
+        bytes[at + name.len() - 1] = b'X';
+    }
+    found.len()
+}
+
+/// Rename `name` in the string table an ELF library's dynamic symbols use.
+fn hide_in_elf_dynamic_names(bytes: &mut [u8], name: &str) -> usize {
+    assert_eq!(&bytes[..4], b"\x7fELF", "an ELF library");
+    let (table, entry_size, entries) = (u64_at(bytes, 0x28), u16_at(bytes, 0x3a), u16_at(bytes, 0x3c));
+    let section = |i: usize| table + i * entry_size;
+    // SHT_DYNSYM is 11; its `sh_link` names its string table.
+    let dynsym = (0..entries).map(section).find(|&at| u32_at(bytes, at + 4) == 11).expect("dynamic symbols");
+    let strings = section(u32_at(bytes, dynsym + 0x28));
+    let (start, size) = (u64_at(bytes, strings + 0x18), u64_at(bytes, strings + 0x20));
+    let needle = format!("\0{name}\0");
+    let needle = needle.as_bytes();
+    let mut renamed = 0;
+    let mut at = start;
+    while let Some(offset) = bytes[at..start + size].windows(needle.len()).position(|w| w == needle) {
+        let found = at + offset;
+        bytes[found + needle.len() - 2] = b'X';
+        renamed += 1;
+        at = found + needle.len() - 1;
+    }
     renamed
 }
 
@@ -157,7 +221,7 @@ fn a_library_without_its_declaring_function_refuses_its_first_call_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let library = build_library(dir.path());
     let renamed = hide_export(&library, corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL);
-    assert!(renamed > 0, "the library's export table names `{}`", corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL);
+    assert_eq!(renamed, 1, "the library's export table names `{}` once", corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL);
     #[cfg(target_os = "macos")]
     {
         // The edit breaks the library's signature; sign it again, as any
@@ -197,7 +261,7 @@ fn a_library_without_its_declaring_function_refuses_its_first_call_by_name() {
 fn a_host_that_calls_the_agent_itself_needs_no_lookup() {
     let dir = tempfile::tempdir().unwrap();
     let library = build_library(dir.path());
-    assert!(hide_export(&library, corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL) > 0);
+    assert_eq!(hide_export(&library, corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL), 1);
     #[cfg(target_os = "macos")]
     {
         let signed = std::process::Command::new("codesign").args(["--force", "--sign", "-"]).arg(&library).status().unwrap();

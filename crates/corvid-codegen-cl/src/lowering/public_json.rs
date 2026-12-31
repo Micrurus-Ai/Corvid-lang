@@ -431,11 +431,7 @@ pub(super) fn lower_encode_by_plan(
     value: ClValue,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
-    let slot = match builder.func.dfg.value_type(value) {
-        I8 => builder.ins().uextend(I64, value),
-        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
-        _ => value,
-    };
+    let slot = value_word(builder, value);
     let (plan, plan_len, table) = json_plan(module, runtime, receiver_ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
@@ -458,11 +454,7 @@ pub(super) fn lower_shown_to_a_model_encode(
     value: ClValue,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
-    let slot = match builder.func.dfg.value_type(value) {
-        I8 => builder.ins().uextend(I64, value),
-        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
-        _ => value,
-    };
+    let slot = value_word(builder, value);
     let (plan, plan_len, table) = json_plan(module, runtime, ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
@@ -488,11 +480,7 @@ pub(super) fn lower_tool_argument_encode(
     revealed: bool,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
-    let slot = match builder.func.dfg.value_type(value) {
-        I8 => builder.ins().uextend(I64, value),
-        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
-        _ => value,
-    };
+    let slot = value_word(builder, value);
     let (plan, plan_len, table) = json_plan(module, runtime, param_ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
@@ -543,11 +531,7 @@ fn call_encoder(
     value: ClValue,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
-    let slot = match builder.func.dfg.value_type(value) {
-        I8 => builder.ins().uextend(I64, value),
-        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
-        _ => value,
-    };
+    let slot = value_word(builder, value);
     let (plan, plan_len, table) = json_plan(module, runtime, ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
@@ -636,4 +620,14 @@ pub(super) fn json_plan(
     let entry = (plan_id, text.len() as i64, table_id);
     runtime.json_decode_plans.borrow_mut().insert(target.clone(), entry);
     Ok(entry)
+}
+
+/// A value as the one word the runtime reads any value from: a `Bool`
+/// widened, a `Float`'s bits, and any other value as it is.
+pub(in crate::lowering) fn value_word(builder: &mut FunctionBuilder, value: ClValue) -> ClValue {
+    match builder.func.dfg.value_type(value) {
+        I8 => builder.ins().uextend(I64, value),
+        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
+        _ => value,
+    }
 }
