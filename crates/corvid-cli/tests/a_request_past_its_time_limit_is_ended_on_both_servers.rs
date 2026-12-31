@@ -630,16 +630,29 @@ fn freeze_held_runs(server: u32, deciding: &std::sync::atomic::AtomicBool, froze
     }
 }
 
+/// Whether the store of kept answers holds `key`, which a call keeps before
+/// it does anything else.
+fn key_is_held(store: &std::path::Path, key: &str) -> bool {
+    rusqlite::Connection::open(store)
+        .ok()
+        .and_then(|store| store.query_row("select seen_ms from answered_calls where key = ?1", [key], |row| row.get::<_, Option<i64>>(0)).ok().flatten())
+        .is_some()
+}
+
 #[cfg(unix)]
-/// While `calling`, freeze each process the server starts after `before`
-/// that has lived half a second, with the processes it starts: the runner
-/// of a slow call, which then cannot stop itself at its limit.
-fn freeze_new_runners(server: u32, before: &[u32], calling: &std::sync::atomic::AtomicBool, frozen: &std::sync::Mutex<Vec<u32>>) {
-    let mut first_seen = std::collections::HashMap::<u32, Instant>::new();
+/// While `calling`, freeze each process the server starts after `before`,
+/// with the processes it starts, once `started` says the call has begun:
+/// the runner of a slow call, which then cannot stop itself at its limit.
+/// A runner frozen before it kept the call's key has run nothing under it,
+/// and a retry is then right to run. A time to live was no sign of that: on
+/// a busy machine half a second was too short.
+fn freeze_new_runners(server: u32, before: &[u32], started: impl Fn() -> bool, calling: &std::sync::atomic::AtomicBool, frozen: &std::sync::Mutex<Vec<u32>>) {
+    while calling.load(std::sync::atomic::Ordering::Acquire) && !started() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     while calling.load(std::sync::atomic::Ordering::Acquire) {
         for runner in children_of(server).into_iter().filter(|pid| !before.contains(pid)) {
-            let seen = *first_seen.entry(runner).or_insert_with(Instant::now);
-            if seen.elapsed() >= Duration::from_millis(500) && !frozen.lock().unwrap().contains(&runner) {
+            if !frozen.lock().unwrap().contains(&runner) {
                 let family: Vec<u32> = std::iter::once(runner).chain(children_of(runner)).collect();
                 for pid in family {
                     let _ = Command::new("kill").args(["-STOP", &pid.to_string()]).status();
@@ -778,7 +791,8 @@ fn a_runner_the_built_server_stops_leaves_its_late_answer_for_a_retry() {
     let freezer = {
         let (frozen, calling, server_pid) = (frozen.clone(), calling.clone(), desk.child.id());
         let before = children_of(server_pid);
-        std::thread::spawn(move || freeze_new_runners(server_pid, &before, &calling, &frozen))
+        let store = desk.dir.path().join("state").join("answered_calls.sqlite");
+        std::thread::spawn(move || freeze_new_runners(server_pid, &before, || key_is_held(&store, "frozen-1"), &calling, &frozen))
     };
     let answered = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
     calling.store(false, std::sync::atomic::Ordering::Release);
@@ -813,13 +827,7 @@ fn a_keyed_call_whose_server_crashed_tells_its_retry_it_stopped_part_way() {
         }
         write!(stream, "{head}\r\n{body}").unwrap();
         let heard = Instant::now() + Duration::from_secs(10);
-        let running = || -> bool {
-            rusqlite::Connection::open(&store)
-                .ok()
-                .and_then(|store| store.query_row("select seen_ms from answered_calls where key = 'crash-1'", [], |row| row.get::<_, Option<i64>>(0)).ok().flatten())
-                .is_some()
-        };
-        while !running() {
+        while !key_is_held(&store, "crash-1") {
             assert!(Instant::now() < heard, "{server:?}: the call was never heard running");
             std::thread::sleep(Duration::from_millis(50));
         }
