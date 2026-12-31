@@ -603,7 +603,7 @@ async fn an_answer_from_the_cache_is_in_a_held_requests_record() {
     use crate::granted_approval::GrantedApprover;
     use crate::held_record::{HeldRecord, RecordsInMemory};
     let server = |says: &str| {
-        let adapter = crate::llm::mock::MockAdapter::new("m").reply("summarize", serde_json::json!(says));
+        let adapter = crate::llm::mock::MockAdapter::new("m").reply_with_confidence("summarize", serde_json::json!(says), Default::default(), 0.4);
         Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("m").build()
     };
     let ask = || LlmRequest {
@@ -628,5 +628,39 @@ async fn an_answer_from_the_cache_is_in_a_held_requests_record() {
     let after = server("three chairs").with_held_record(std::sync::Arc::new(HeldRecord::approved_run(store, "k", granted.clone())));
     let served = after.call_llm_cacheable(ask(), true).await.expect("the record holds the answer the reviewer was shown");
     assert_eq!(served.value, "two chairs");
+    assert_eq!(served.confidence, Some(0.4), "as sure as the model was, so a step that asks a person below 0.9 still does");
     assert_eq!(granted.work_changed(), None);
+}
+
+/// A durable job that runs again is given each answer as sure as the model
+/// was, whole and streamed. The confidence was not kept, so an answer given
+/// at 0.4 came back as certain, and a step that asks a person below 0.9 went
+/// on without asking.
+#[tokio::test]
+async fn an_answer_a_job_kept_is_as_sure_as_it_was() {
+    use futures::StreamExt;
+    let queue = std::sync::Arc::new(crate::queue::DurableQueueRuntime::open_in_memory().unwrap());
+    let job = queue.enqueue("main", serde_json::json!([]), 0, 0.0, None, None).unwrap().id;
+    let attempt = || {
+        let adapter = crate::llm::mock::MockAdapter::new("m").reply_with_confidence("judge", serde_json::json!("fine"), Default::default(), 0.4);
+        Runtime::builder().llm(std::sync::Arc::new(adapter)).default_model("m").build().with_durable_job(queue.clone(), job.clone())
+    };
+    let ask = |rendered: &str| LlmRequest {
+        output_type: None,
+        cache_point: None,
+        declared_in: None,
+        prompt: "judge".into(),
+        model: "m".into(),
+        rendered: rendered.into(),
+        args: vec![],
+        output_schema: None,
+        sampling: Default::default(),
+        messages: vec![],
+    };
+    for attempt in [attempt(), attempt()] {
+        assert_eq!(attempt.call_llm(ask("whole")).await.unwrap().confidence, Some(0.4));
+        let chunks: Vec<_> = attempt.call_llm_stream(ask("streamed")).await.unwrap().collect().await;
+        let least = chunks.into_iter().filter_map(|chunk| chunk.unwrap().confidence).reduce(f64::min);
+        assert_eq!(least, Some(0.4));
+    }
 }

@@ -24,6 +24,11 @@ fn answer_for_the_record(resp: &LlmResponse) -> serde_json::Value {
     if let Some(model) = &resp.answered_by {
         answer["answered_by"] = serde_json::json!(model);
     }
+    // How sure the model was goes on with its answer: a step that asks a
+    // person below a confidence asks again when the run is run again.
+    if let Some(confidence) = resp.confidence {
+        answer["confidence"] = serde_json::json!(confidence);
+    }
     answer
 }
 
@@ -1358,7 +1363,10 @@ impl Runtime {
                         device: None,
                     });
                 }
-                return Ok(Box::pin(futures::stream::iter(rechunk(&text, &bounds).into_iter().map(Ok))));
+                let mut chunks = rechunk(&text, &bounds);
+                let confidence = recorded["confidence"].as_f64();
+                chunks.iter_mut().for_each(|chunk| chunk.confidence = confidence);
+                return Ok(Box::pin(futures::stream::iter(chunks.into_iter().map(Ok))));
             }
             super::job_journal::Journaled::Record(label) => Some(label),
             super::job_journal::Journaled::Off => None,
@@ -1374,6 +1382,7 @@ impl Runtime {
             prompt_bytes: req.rendered.len() as u64,
             text: String::new(),
             bounds: Vec::new(),
+            confidence: None,
             finished: false,
         };
         let accumulate = futures::stream::unfold(
@@ -1386,6 +1395,7 @@ impl Runtime {
                     Some(Ok(chunk)) => {
                         rec.text.push_str(&chunk.delta);
                         rec.bounds.push(rec.text.len() as u64);
+                        rec.confidence = rec.confidence.into_iter().chain(chunk.confidence).reduce(f64::min);
                         if chunk.done {
                             rec.finished = true;
                             // The provider reports usage on the last
@@ -1393,7 +1403,7 @@ impl Runtime {
                             // records zero tokens, as a whole call does.
                             let usage = chunk.usage.unwrap_or_default();
                             if let Some(label) = &journal_label {
-                                if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": usage, "chunk_boundaries": rec.bounds })) {
+                                if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": usage, "chunk_boundaries": rec.bounds, "confidence": rec.confidence })) {
                                     return Some((Err(error), (inner, rec, journal_label)));
                                 }
                             }
@@ -1430,7 +1440,7 @@ impl Runtime {
                         // record what we have.
                         rec.finished = true;
                         if let Some(label) = &journal_label {
-                            if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": rec.bounds })) {
+                            if let Err(error) = rec.runtime.journal_record(label, &serde_json::json!({ "response": rec.text, "usage": crate::llm::TokenUsage::default(), "chunk_boundaries": rec.bounds, "confidence": rec.confidence })) {
                                 return Some((Err(error), (inner, rec, journal_label)));
                             }
                         }
@@ -1691,7 +1701,7 @@ impl Runtime {
             if let Some(model) = &answered_by {
                 actual_model = model.clone();
             }
-            LlmResponse { answered_by, ..LlmResponse::new(recorded["response"].clone(), usage) }
+            LlmResponse { answered_by, confidence: recorded["confidence"].as_f64(), ..LlmResponse::new(recorded["response"].clone(), usage) }
         } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
@@ -2561,6 +2571,8 @@ struct StreamRecording {
     prompt_bytes: u64,
     text: String,
     bounds: Vec<u64>,
+    /// The least confidence a chunk came with, when any did.
+    confidence: Option<f64>,
     /// Set when the stream ended or failed, each of which records (or,
     /// for a failure, deliberately does not record) its own result.
     finished: bool,
