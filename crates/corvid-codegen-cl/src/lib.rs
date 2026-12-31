@@ -40,9 +40,9 @@ pub mod grounded_use;
 pub use grounded_use::{GroundedUse, WrittenIn};
 pub mod untrusted;
 pub use untrusted::untainted_operation;
-pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
+pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use, unsupported_grounded_number_uses};
 pub mod grounded_option;
-pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
+pub use grounded_option::{grounded_option, unsupported_grounded_option_use, unsupported_grounded_option_uses};
 mod list_transform_loop;
 mod shown_rows;
 mod rule_rounds;
@@ -67,7 +67,7 @@ pub use time_methods::is_native_time_method;
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_list_slice, native_list_sort, native_local_compound, native_record_assignment};
 
-pub use lowering::{native_form_call, native_json_encodable_type, native_public_json_type, native_runtime_call_types};
+pub use lowering::{native_form_call, native_declared_call_types, native_json_encodable_type, native_to_json_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod conflict_record;
 mod ranked_record;
@@ -80,11 +80,16 @@ mod route_parameter_record;
 mod regex_match_record;
 mod model_outputs_record;
 mod text_chunk_record;
+mod refused_record;
 mod scalar_compound;
 pub mod retyped_locals;
 pub use scalar_compound::{native_field_compound, native_scalar_compound};
 mod map_support;
 mod native_tables;
+pub mod native_program;
+mod written_types;
+pub use native_program::{rewrite_types, rewritten_for_native, NativeProgram};
+pub use written_types::WrittenTypes;
 pub use map_support::{grounded_map_read, native_map_refusal, native_map_remove, native_string_map, native_string_map_lookup};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
@@ -99,13 +104,86 @@ use corvid_ir::IrFile;
 use cranelift_module::{DataDescription, Linkage, Module};
 use std::path::{Path, PathBuf};
 
+/// What a build was made for. A build for tests marks what it makes, and
+/// only what carries the mark honours a test switch
+/// (`corvid_runtime::test_switches`); a plain build is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BuiltFor {
+    /// `corvid build --for-tests`.
+    pub tests: bool,
+    /// What is built is started only by a command that says which test
+    /// switches are on itself (`corvid run`'s own binary), so it keeps
+    /// that line to itself, as a server's runners do.
+    pub started_by_one_that_says_the_line: bool,
+    /// The settings file the build put beside what it makes, which what it
+    /// makes holds itself to when it starts.
+    pub settings: CarriedSettings,
+    /// The entry program of a built server whose program has no routes
+    /// and no actions: it answers the server's ready and contract checks
+    /// where it starts, and never runs its entry agent for one.
+    pub answers_server_checks: bool,
+}
+
+/// The `corvid.toml` a build put beside a program, recorded in the
+/// program, so a later build that replaces the file is not read as this
+/// program's settings: its prices count its budget
+/// (`corvid_runtime::ffi_bridge::build_mark`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CarriedSettings {
+    /// Nothing is recorded or checked: a library, or a binary that a
+    /// command builds and runs at once.
+    #[default]
+    Unchecked,
+    /// The project had no `corvid.toml`, so none is beside the program.
+    NoFile,
+    /// The SHA-256 of the file, in lowercase hex.
+    File([u8; 64]),
+}
+
+impl CarriedSettings {
+    /// The file whose SHA-256 is `hex`, as `sha256_hex` writes it.
+    pub fn file(hex: &str) -> Self {
+        let mut held = [0u8; 64];
+        held.copy_from_slice(&hex.as_bytes()[..64]);
+        Self::File(held)
+    }
+
+    /// What the program is told at its start, or nothing to check.
+    pub(crate) fn recorded(&self) -> Option<String> {
+        match self {
+            Self::Unchecked => None,
+            Self::NoFile => Some(String::new()),
+            Self::File(hex) => Some(String::from_utf8_lossy(hex).into_owned()),
+        }
+    }
+}
+
+impl BuiltFor {
+    /// A build for tests, for a test that calls a build function
+    /// directly. Nothing in the environment asks for one.
+    pub fn for_tests() -> Self {
+        Self { tests: true, ..Self::default() }
+    }
+}
+
+/// The tables a built program checks before it starts, every one the
+/// program declares, and what the migrations beside it must hold: the same
+/// facts a built server and a job runner check (`corvid_runtime::tables`).
+#[derive(Clone, Copy, Debug)]
+pub struct StartTables<'a> {
+    pub checked: &'a [corvid_runtime::tables::DeclaredTable],
+    pub declared: &'a corvid_runtime::tables::DeclaredSchemas,
+}
+
 /// What a compiled object's `main` runs, if it has one.
 #[derive(Clone, Copy, Debug)]
 pub enum ObjectEntry<'a> {
-    /// No `main`: a library, called through its exported agents.
-    Library,
-    /// A `main` that runs this agent with its command-line arguments.
-    Agent(&'a str),
+    /// No `main`: a library, called through its exported agents, which
+    /// checks these tables at its first call when it has any.
+    Library(Option<StartTables<'a>>),
+    /// A `main` that runs this agent with its command-line arguments,
+    /// after checking these tables, as `corvid run` does, when it has any.
+    Agent(&'a str, Option<StartTables<'a>>),
     /// A `main` that runs whichever agent its durable job names, with the
     /// job's arguments (native durable jobs ND-2), after checking these
     /// tables, every one the program declares, as `corvid jobs run` does.
@@ -133,10 +211,10 @@ pub fn compile_to_object(
     tools_via_registry: bool,
 ) -> Result<(), CodegenError> {
     let entry = match entry_agent_name {
-        Some(name) => ObjectEntry::Agent(name),
-        None => ObjectEntry::Library,
+        Some(name) => ObjectEntry::Agent(name, None),
+        None => ObjectEntry::Library(None),
     };
-    compile_object(ir, module_name, object_path, entry, embedded_descriptor, embedded_attestation, tools_via_registry)
+    compile_object(ir, module_name, object_path, entry, embedded_descriptor, embedded_attestation, tools_via_registry, BuiltFor::default())
 }
 
 /// [`compile_to_object`] for any [`ObjectEntry`].
@@ -148,6 +226,7 @@ fn compile_object(
     embedded_descriptor: Option<&[u8]>,
     embedded_attestation: Option<&[u8]>,
     tools_via_registry: bool,
+    built_for: BuiltFor,
 ) -> Result<(), CodegenError> {
     // A job runner runs the agents the program declares, as the
     // interpreter's executor sees them: its table is read from the program
@@ -162,18 +241,13 @@ fn compile_object(
     let route_runner = match entry {
         ObjectEntry::RouteRunner(facts) => Some((
             route_runner::runner_routes(ir).map_err(|refused| {
-                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.join("; ")), span_zero())
+                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.iter().map(|refusal| refusal.reason.as_str()).collect::<Vec<_>>().join("; ")), span_zero())
             })?,
             facts,
         )),
         _ => None,
     };
     let ir = runner_program.as_ref().unwrap_or(ir);
-    // A library's host calls it with no runtime start of its own to check
-    // Python first, so a library that imports Python is not built yet.
-    if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some() && matches!(entry, ObjectEntry::Library)) {
-        return Err(CodegenError::not_supported("a library that imports Python (build a program or a server)", tool.span));
-    }
     // An action that takes a `Caller` holds it against its `requires` on
     // entry. In a built program a caller comes only from where it is
     // verified: a route runner's server, or nowhere at all in a program
@@ -181,7 +255,7 @@ fn compile_object(
     // below, as `corvid run` refuses it). A library's catalog calls any
     // agent by name with arguments its host writes, so a host could name
     // any caller; a library keeps the refusal.
-    for action in ir.actions.iter().filter(|_| matches!(entry, ObjectEntry::Library)) {
+    for action in ir.actions.iter().filter(|_| matches!(entry, ObjectEntry::Library(_))) {
         if let Some(agent) = ir.agents.iter().find(|agent| agent.id == action.agent) {
             if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
                 return Err(CodegenError::not_supported(
@@ -214,70 +288,12 @@ fn compile_object(
     // pair for Borrowed parameters.
     // `JsonError` becomes an ordinary record before ownership analysis,
     // so its values are reference counted like any record's.
-    // A program with connectors embeds their dispatch specs, the
-    // projection the interpreter's runtime gets (native dispatch N1). It
-    // reads the program as checked, before the rewrites below: a spec
-    // says whether its operation returns a `Response`, which the rewrite
-    // turns into a record.
-    let connector_specs = corvid_runtime::connectors::connector_calls_json(ir);
-    // A program that imports Python embeds its calls the same way, read
-    // from the program as checked: what a declared return type makes of
-    // Python's answer. Each project file is named from the project, with
-    // its checksum, so the binary holds no machine's path and refuses a
-    // file changed after the build.
-    let python_calls = match ir.sources.as_ref() {
-        Some(sources) => corvid_runtime::python_calls::python_calls_json(ir, &sources.project),
-        None => corvid_runtime::python_calls::python_calls_json(ir, ir.root_dir.as_deref().unwrap_or(std::path::Path::new("."))),
-    }
-    .map_err(|reason| CodegenError::not_supported(reason, span_zero()))?;
-    // Which parameters are callers is read from the program as checked: the
-    // passes below give a `Caller` a record of its own, which no longer
-    // reads as one.
-    let caller_params = route_parameter_record::caller_parameters(ir);
-    // The tables the program reaches, described as the interpreter
-    // describes them, before a pass below changes a record's field types.
-    let tables = native_tables::NativeTables::of(ir);
-    let mut ir = ir.clone();
-    // A record named from an imported file becomes the record it is in the
-    // merged program, first, so every pass and every lowering below reads
-    // one spelling of a record.
-    imported_record::represent_imported_records_as_records(&mut ir);
-    json_error_record::represent_json_error_as_record(&mut ir);
-    // `Response<Body>` becomes a record per body type, after `JsonError`
-    // so a body holding one already names its record (native dispatch N4).
-    response_record::represent_responses_as_records(&mut ir);
-    // An `Upload<Format>` becomes one record for every format.
-    upload_record::represent_uploads_as_records(&mut ir);
-    regex_match_record::represent_regex_match_as_record(&mut ir);
-    // A model's `Outputs` becomes a record per model (native local models
-    // NL-2c).
-    model_outputs_record::represent_model_outputs_as_records(&mut ir);
-    text_chunk_record::represent_text_chunk_as_record(&mut ir);
-    // A caught `Failure` and its `FailureKind` (failure values FV-2).
-    failure_record::represent_failure_as_record(&mut ir);
-    // A `Conflict<Row>` becomes a sum type per row type.
-    conflict_record::represent_conflicts_as_sum_types(&mut ir);
-    // A search result `Ranked<Row>` becomes a record per row type.
-    ranked_record::represent_ranked_as_records(&mut ir);
-    route_parameter_record::represent_route_parameters_as_records(&mut ir);
-    // `total += price` on a `Decimal` or time local becomes the rebinding
-    // `total = total + price`, and `bill.amount += price` on such a field
-    // becomes `bill.amount = bill.amount + price`; ownership and lowering
-    // already handle both.
-    // A destructuring statement becomes the value bound once and a `let`
-    // per name it binds, read from it with the checker's types, before
-    // the renaming below and ownership see it.
-    destructure_lets::expand(&mut ir);
-    scalar_compound::rewrite_scalar_compound_assignments(&mut ir);
-    // A local bound again with a value native code holds differently
-    // becomes a local of its own, so every pass below sees one type per
-    // local.
-    retyped_locals::rename(&mut ir).map_err(|refused| CodegenError::not_supported(refused.message(), refused.span))?;
+    let NativeProgram { file: ir, connector_specs, python_calls, caller_params, tables } = native_program::rewritten_for_native(ir)?;
     let (ir_analyzed, _summaries) = ownership::analyze(ir);
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), python_calls, job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, tables)?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), python_calls, job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, tables, built_for)?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
@@ -315,6 +331,30 @@ pub fn build_native_to_disk(
     bin_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> Result<PathBuf, CodegenError> {
+    build_native_to_disk_with(ir, module_name, bin_path, extra_tool_libs, BuiltFor::default())
+}
+
+/// [`build_native_to_disk`], for what `built_for` says.
+pub fn build_native_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
+    build_program_to_disk_with(ir, module_name, bin_path, extra_tool_libs, None, built_for)
+}
+
+/// [`build_native_to_disk_with`], for a program that checks `start` before
+/// it runs its entry agent, as `corvid run` checks them.
+pub fn build_program_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    start: Option<StartTables<'_>>,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
     let entry = pick_entry_agent(ir)?;
     lowering::check_entry_boundary(entry, &ir.types)?;
     let out_bin = link::binary_path_for(
@@ -331,7 +371,7 @@ pub fn build_native_to_disk(
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
     // Native binary: tools are linked in via `extra_tool_libs`, so
     // dispatch calls the typed `__corvid_tool_<name>` wrapper directly.
-    compile_to_object(ir, module_name, &object_path, Some(&entry.name), None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::Agent(&entry.name, start), None, None, false, built_for)?;
     link::link_binary(&object_path, &entry.name, &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }
@@ -349,6 +389,19 @@ pub fn build_job_runner_to_disk(
     checked_tables: &[corvid_runtime::tables::DeclaredTable],
     declared_schemas: &corvid_runtime::tables::DeclaredSchemas,
 ) -> Result<PathBuf, CodegenError> {
+    build_job_runner_to_disk_with(ir, module_name, bin_path, extra_tool_libs, checked_tables, declared_schemas, BuiltFor::default())
+}
+
+/// [`build_job_runner_to_disk`], for what `built_for` says.
+pub fn build_job_runner_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    checked_tables: &[corvid_runtime::tables::DeclaredTable],
+    declared_schemas: &corvid_runtime::tables::DeclaredSchemas,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
     let out_bin = link::binary_path_for(
         bin_path.parent().unwrap_or(Path::new(".")),
         bin_path.file_stem().and_then(|s| s.to_str()).unwrap_or("jobs"),
@@ -358,7 +411,7 @@ pub fn build_job_runner_to_disk(
         .tempdir()
         .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
-    compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner(checked_tables, declared_schemas), None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner(checked_tables, declared_schemas), None, None, false, built_for)?;
     link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }
@@ -374,6 +427,18 @@ pub fn build_route_runner_to_disk(
     extra_tool_libs: &[&Path],
     facts: &route_runner::RunnerFacts,
 ) -> Result<PathBuf, CodegenError> {
+    build_route_runner_to_disk_with(ir, module_name, bin_path, extra_tool_libs, facts, BuiltFor::default())
+}
+
+/// [`build_route_runner_to_disk`], for what `built_for` says.
+pub fn build_route_runner_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    facts: &route_runner::RunnerFacts,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
     let out_bin = link::binary_path_for(
         bin_path.parent().unwrap_or(Path::new(".")),
         bin_path.file_stem().and_then(|s| s.to_str()).unwrap_or("routes"),
@@ -383,7 +448,7 @@ pub fn build_route_runner_to_disk(
         .tempdir()
         .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
-    compile_object(ir, module_name, &object_path, ObjectEntry::RouteRunner(facts), None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::RouteRunner(facts), None, None, false, built_for)?;
     link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }
@@ -397,15 +462,39 @@ pub fn build_library_to_disk(
     embedded_descriptor: Option<&[u8]>,
     embedded_attestation: Option<&[u8]>,
 ) -> Result<PathBuf, CodegenError> {
-    cdylib::build_library_to_disk(
-        ir,
-        module_name,
-        output_path,
-        target,
-        extra_tool_libs,
-        embedded_descriptor,
-        embedded_attestation,
-    )
+    build_library_to_disk_with(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, BuiltFor::default())
+}
+
+/// [`build_library_to_disk`], for what `built_for` says.
+#[allow(clippy::too_many_arguments)]
+pub fn build_library_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    output_path: &Path,
+    target: BuildTarget,
+    extra_tool_libs: &[&Path],
+    embedded_descriptor: Option<&[u8]>,
+    embedded_attestation: Option<&[u8]>,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
+    build_checked_library_to_disk_with(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, None, built_for)
+}
+
+/// [`build_library_to_disk_with`], for a library that checks `start` at
+/// its first call, as a built program checks them before it starts.
+#[allow(clippy::too_many_arguments)]
+pub fn build_checked_library_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    output_path: &Path,
+    target: BuildTarget,
+    extra_tool_libs: &[&Path],
+    embedded_descriptor: Option<&[u8]>,
+    embedded_attestation: Option<&[u8]>,
+    start: Option<StartTables<'_>>,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
+    cdylib::build_library_to_disk(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, start, built_for)
 }
 
 fn define_embedded_attestation(
@@ -465,31 +554,17 @@ pub fn native_entry_refusal(ir: &IrFile) -> Option<String> {
 }
 
 fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
-    entry_agent(ir).ok_or_else(|| CodegenError::no_entry_agent(no_entry_agent_message(&ir.own_agent_names())))
-}
-
-/// The agent a built program starts with: the only agent, or the one named
-/// `main`. The native scan asks it too, so both judge the same agent.
-pub fn entry_agent(ir: &IrFile) -> Option<&corvid_ir::IrAgent> {
-    match ir.agents.as_slice() {
-        [only] => Some(only),
-        agents => agents.iter().find(|agent| agent.name == "main"),
-    }
-}
-
-/// What a build says when a program has several agents and none is named
-/// `main`. `own` is the program's own agents (`IrFile::own_agent_names`):
-/// the ones a person wrote in its file, never an imported module's or the
-/// compiler's.
-fn no_entry_agent_message(own: &[String]) -> String {
-    if own.is_empty() {
-        "this program has no agent of its own for a built program to start with; write an agent named `main`".to_string()
-    } else {
-        format!(
-            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: {}",
-            own.join(", ")
+    ir.entry_agent().ok_or_else(|| {
+        CodegenError::no_entry_agent(
+            ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Build).unwrap_or_default(),
         )
-    }
+    })
+}
+
+/// The agent a built program starts with: [`IrFile::entry_agent`], the
+/// rule `corvid run` follows too.
+pub fn entry_agent(ir: &IrFile) -> Option<&corvid_ir::IrAgent> {
+    ir.entry_agent()
 }
 
 /// Build-time fingerprint of the sources this native backend is built

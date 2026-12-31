@@ -558,20 +558,21 @@ pub(crate) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             "`TraceId` - `replay` expressions are not compiled to native code yet; use the interpreter (`corvid run --target interpreter`)",
             span,
         )),
-        Type::DbHandle => Err(CodegenError::not_supported(
-            "`DbHandle` - the executing SQLite surface (`db_open` / `db_query` / `db_execute` from std/db.cor) runs on the interpreter only: a database handle is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
-            span,
-        )),
-        Type::JsonValue => Err(CodegenError::not_supported(
-            "`JsonValue` - the executing JSON surface (`json_parse` / `json_get_*` from std/json.cor) runs on the interpreter only: a JSON value is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
-            span,
-        )),
-        Type::JsonBuilder => Err(CodegenError::not_supported(
-            "`JsonBuilder` - the JSON builder surface (`json_object_new` / `json_object_set_*` / `json_object_finish` from std/json.cor) runs on the interpreter only: a JSON builder is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
-            span,
-        )),
+        // std:db in a built program — the runtime's reference-counted
+        // handle object.
+        Type::DbHandle => Ok(I64),
+        // std:json's reads and `db_query_rows` in a built program — the
+        // runtime's reference-counted JSON value.
+        Type::JsonValue => Ok(I64),
+        // std:json's builder in a built program — the runtime's
+        // reference-counted builder object.
+        Type::JsonBuilder => Ok(I64),
         Type::JsonError => Err(CodegenError::cranelift(
             "internal compiler error: `JsonError` reached native lowering; `compile_to_object` represents it as a record first",
+            span,
+        )),
+        Type::Refused => Err(CodegenError::cranelift(
+            "internal compiler error: `Refused` reached native lowering; `compile_to_object` represents it as a record first",
             span,
         )),
         Type::RegexMatch => Err(CodegenError::cranelift(
@@ -628,8 +629,9 @@ pub(super) fn define_agent(
     // A run-time error in this agent is given a line when its spans are
     // offsets into the root file: not an imported module's agent, and
     // not one the compiler lifted out of another.
-    runtime.line_known.set(!runtime.module_agents.contains(&agent.name) && !agent.name.starts_with("__corvid_"));
-    *runtime.current_agent.borrow_mut() = agent.name.clone();
+    let written = !agent.name.starts_with("__corvid_");
+    runtime.line_known.set(written && !runtime.agent_modules.contains_key(&agent.id));
+    runtime.current_agent.set(written.then_some(agent.id));
     // Whether a stop in this agent is held is answered for it alone.
     let _within = runtime.outage_plan.within(agent.id);
     let mut ctx = Context::new();
@@ -728,10 +730,11 @@ pub(super) fn define_agent(
         // A refined parameter is checked when the call starts, as on the
         // interpreter (parameter refinements PR-2). In a library the body's
         // first statement tests the slot, so the failure may be held (LF-3c).
+        // A stop is placed at the agent, where the interpreter places it.
         let holds = runtime.outage_plan.checks_parameters_on_entry(agent);
         for (i, p) in agent.params.iter().enumerate() {
             let block_arg = builder.block_params(entry)[i];
-            super::expr::hold_parameter_refinement(&mut builder, module, runtime, &agent.name, p, block_arg, holds, p.span)?;
+            super::expr::hold_parameter_refinement(&mut builder, module, runtime, &agent.name, p, block_arg, holds, agent.span)?;
         }
 
         // A refcounted local first bound inside a loop but needed after

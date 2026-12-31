@@ -21,7 +21,7 @@ fall_back_to = ["anthropic_deep"]
 - **A declared fallback keeps the model's needs.** Each must keep what the model declares: capability, output format, privacy tier, jurisdiction, structured output, tool calling, embeddings, context window, input kinds and tasks. One that does not, that names no model, or that names the model itself is refused when `corvid.toml` is read, with the reason ("`backup` is not in the jurisdiction `EU`"). It is never skipped silently when a call fails.
 - **The author's order.** The candidates are tried in the order written, not cheapest first, because the author may prefer a dearer but closer model.
 - **Same provider allowed.** A fallback may share the primary's provider (another model of the same provider during a model's outage). The old rule refused it only because no one had chosen it.
-- Each move is still traced as `llm.provider_failover`, and the call is priced as the model that answered.
+- Each move is still traced as `llm.provider_failover`, and the call is priced as the model that answered. Since 2026-12-29 the interpreter charges its budget at that price too, as native code did, and `@budget` and the contract's bound count the dearest model a call can reach.
 
 ## Across the tiers
 

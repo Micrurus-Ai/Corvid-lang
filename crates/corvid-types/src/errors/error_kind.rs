@@ -46,16 +46,16 @@ pub enum TypeErrorKind {
     ConditionalSides { then_type: String, else_type: String },
 
     /// A name is read where some path to the read gave it no value: it is
-    /// bound in only one side of an `if`, in only some arms of a `match`,
-    /// only in a loop body (which may run zero times), or in a `while true`
+    /// bound in only one side of an `if`, only in a loop body (which may
+    /// run zero times), or in a `while true`
     /// loop only on some paths to a `break`. `path` says which path leaves it
     /// without one, and `before` what to give it a value before. A branch
     /// that ends with `return`, `break` or `continue` does not count, since
     /// nothing after it runs on that path.
     LocalMayHaveNoValue { name: String, path: String, before: String },
 
-    /// A name that held a value before an `if`, an `else`, a loop or a
-    /// match arm is given a value of another type inside it. When that
+    /// A name that held a value before an `if`, an `else` or a loop is
+    /// given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
     /// the name still holds the first value, so code reading it as the new
     /// type would get the old one. Inside such a block such a name keeps
@@ -65,27 +65,11 @@ pub enum TypeErrorKind {
     /// allowed, since nothing can skip the first binding.
     LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
 
-    /// A name that the arms of a `match` bind with different types
-    /// (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after
-    /// the `match`, or in a later arm when the earlier arms whose guard can
-    /// fail (`Ok(v) if v > 0`) bound it with different types. There it
-    /// could hold either value. Inside each arm that binds it, the name is
-    /// that arm's own and has that arm's type.
-    LocalTypeDependsOnArm { name: String, types: String },
-
     /// A name first bound in a loop body is read after the loop, and a
     /// `break` or `continue` in the body left it holding a value of
     /// another type than the body's end gives it. After the loop it could
     /// hold either. Bound again after the loop, it holds one type.
     LocalTypeDependsOnLoopExit { name: String, types: String },
-
-    /// A `match` arm reads a name that only an earlier arm's pattern gives
-    /// a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can
-    /// run when that pattern did not match (with `Err(...)`), so the name
-    /// would have no value. It is allowed where every value this arm takes
-    /// passed through an earlier arm whose pattern binds the name and whose
-    /// guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`).
-    LocalMayHaveNoValueInArm { name: String },
 
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
@@ -94,6 +78,11 @@ pub enum TypeErrorKind {
         /// Optional context for where the mismatch was detected.
         context: String,
     },
+
+    /// A value of one type where another type of the same name is required:
+    /// two files each declare a type called `name`. `expected_in` and
+    /// `got_in` say where each is declared ("`./items`", "this file").
+    TypeOfTheSameName { name: String, expected_in: String, got_in: String, context: String },
 
     /// A field that doesn't exist on the given struct.
     /// `nearest` is a declared field within two edits of `field`, for the
@@ -133,6 +122,11 @@ pub enum TypeErrorKind {
     /// Result<T, String>`, the retired convention `T.from_json`
     /// replaced. The runtime no longer decodes JSON for it.
     RetiredJsonDecoderTool { tool: String, replacement: String },
+
+    /// `Type.field.check(value)` on a field whose rule cannot be asked:
+    /// it declares no rule, or it holds a `Secret`, which a refusal would
+    /// show.
+    RuleCannotBeAsked { slot: String, why: String, hint: String },
 
     /// A regex method (`find_regex`, `replace_regex`, ...) whose
     /// pattern is not a string literal, so the compiler cannot check it.
@@ -348,6 +342,11 @@ pub enum TypeErrorKind {
     /// their owner opted to expose.
     ImportedDeclIsPrivate { alias: String, name: String },
 
+    /// `import "./store" use Shelf` where `Shelf` is a table of that file.
+    /// A table is private to the file that declares it, so no other file
+    /// names it; `module` is the import as written.
+    ImportedNameIsATable { module: String, name: String },
+
     /// `alias.Name` references a name that isn't declared in the
     /// imported file at all (publicly or privately).
     UnknownImportMember { alias: String, name: String },
@@ -487,9 +486,9 @@ pub enum TypeErrorKind {
     /// status a returned error cannot be answered with: one below `400`,
     /// above `599`, or `401` or `407`.
     VariantStatusNotAllowed { type_name: String, variant: String, status: u64 },
-    /// An action input named `corvid_csrf` or `corvid_form`, the hidden
-    /// fields that carry a form's CSRF token and its own number: the two
-    /// would collide in a form.
+    /// An action input named `corvid_csrf`, `corvid_form` or `corvid_back`,
+    /// the hidden fields that carry a form's CSRF token, its own number and
+    /// the page it came from: the two would collide in a form.
     ActionInputReservedName { action: String, name: String, carries: &'static str },
     /// `by.token("...")` names a provider the identity block does not
     /// declare with `keep_token: scopes(...)`, or does
@@ -841,6 +840,16 @@ pub enum TypeErrorKind {
     /// whole number from 1 to 256.
     /// `owner` is "server `api`" or "action `summarize_archive`".
     RunsAtOnceInvalid { owner: String, count: i64 },
+    /// A request's `timeout:` on a server, a route or an action is not
+    /// from 1 to 3600 seconds. `owner` is "server `shop`", "route `GET
+    /// /stock`" or "action `summarize`".
+    RequestTimeoutInvalid { owner: String, seconds: u64 },
+    /// An action with no `timeout:` of its own, in a program whose servers
+    /// declare different ones: which applies would depend on the server a
+    /// caller reached.
+    /// `undeclared` names the servers that declare no `timeout:` at all,
+    /// when some do and some do not.
+    ActionTimeLimitDiffersByServer { action: String, servers: Vec<String>, undeclared: Vec<String> },
     /// `retries answered for:` outside 1 minute to 720 hours.
     RetriesAnsweredInvalid { server: String, message: String },
     /// A server's `page language:` that is not a language tag Corvid
@@ -1028,12 +1037,10 @@ impl TypeErrorKind {
             Self::ImpossibleConflictCase { .. } => "E0210",
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
-            Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
+            Self::TypeMismatch { .. } | Self::ConditionalSides { .. } | Self::TypeOfTheSameName { .. } => "E0208",
             Self::LocalMayHaveNoValue { .. } => "E0275",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
-            Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
-            Self::LocalMayHaveNoValueInArm { .. } => "E0274",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1043,6 +1050,7 @@ impl TypeErrorKind {
             Self::ModuleHasNoVariant { .. } => "E0266",
             Self::NoJsonForm { .. } => "E0407",
             Self::RetiredJsonDecoderTool { .. } => "E0409",
+            Self::RuleCannotBeAsked { .. } => "E0410",
             Self::RegexPatternNotLiteral { .. } => "E0501",
             Self::InvalidRegexPattern { .. } => "E0502",
             Self::InvalidRegexReplacement { .. } => "E0503",
@@ -1097,6 +1105,7 @@ impl TypeErrorKind {
             Self::UnknownImportAlias { .. } => "E0304",
             Self::ImportedDeclIsPrivate { .. } => "E0305",
             Self::UnknownImportMember { .. } => "E0306",
+            Self::ImportedNameIsATable { .. } => "E0309",
             Self::YieldOutsideAgent { .. } => "E0902",
             Self::LoopFlowOutsideLoop { .. } => "E0221",
             Self::AliasCycle { .. } => "E0222",
@@ -1202,6 +1211,8 @@ impl TypeErrorKind {
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
             Self::RunRetentionInvalid { .. } => "E0730",
             Self::RunsAtOnceInvalid { .. } => "E0731",
+            Self::RequestTimeoutInvalid { .. } => "E0750",
+            Self::ActionTimeLimitDiffersByServer { .. } => "E0751",
             Self::RetriesAnsweredInvalid { .. } => "E0733",
             Self::PageLanguageNotATag { .. } => "E0743",
             Self::WebhookVerificationInvalid { .. } => "E0718",
@@ -1269,6 +1280,10 @@ impl TypeErrorKind {
             } => {
                 format!("wrong number of arguments to `{callee}`: expected {expected}, got {got}")
             }
+            Self::TypeOfTheSameName { name, expected_in, got_in, context } => {
+                let place = if context.is_empty() { String::new() } else { format!(" in {context}") };
+                format!("type mismatch{place}: expected the `{name}` that {expected_in} declares, got the `{name}` that {got_in} declares")
+            }
             Self::ConditionalSides { then_type, else_type } => {
                 format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
             }
@@ -1277,12 +1292,6 @@ impl TypeErrorKind {
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
-            }
-            Self::LocalTypeDependsOnArm { name, types } => {
-                format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
-            }
-            Self::LocalMayHaveNoValueInArm { name } => {
-                format!("`{name}` may have no value here: only an earlier arm's pattern gives it one, and this arm can run when that pattern did not match")
             }
             Self::LocalTypeDependsOnLoopExit { name, types } => {
                 format!("a `break` or `continue` in the loop above leaves `{name}` with the types {types}, so here it could hold either")
@@ -1323,6 +1332,7 @@ impl TypeErrorKind {
             Self::RetiredJsonDecoderTool { tool, .. } => format!(
                 "tool `{tool}` follows the retired `decode_<Type>_from_json` convention; the runtime no longer decodes JSON for it"
             ),
+            Self::RuleCannotBeAsked { slot, why, .. } => format!("`{slot}.check(...)` cannot ask a rule: {why}"),
             Self::RegexPatternNotLiteral { method } => format!(
                 "the pattern passed to `{method}` must be a string literal, so the compiler can check it"
             ),
@@ -1451,6 +1461,22 @@ impl TypeErrorKind {
             Self::RunsAtOnceInvalid { owner, count } => {
                 format!("{owner}'s `runs at once: {count}` is not from 1 to 256")
             }
+            Self::RequestTimeoutInvalid { owner, seconds } => {
+                format!("{owner}'s `timeout: {seconds}s` is not from 1 to 3600 seconds")
+            }
+            Self::ActionTimeLimitDiffersByServer { action, servers, undeclared } => {
+                let named = |names: &[String]| names.iter().map(|server| format!("`{server}`")).collect::<Vec<_>>().join(", ");
+                if undeclared.is_empty() {
+                    format!("action `{action}` is answered by servers {}, which declare different `timeout:`s, and declares none of its own", named(servers))
+                } else {
+                    let (them, verb) = if undeclared.len() == 1 { ("server", "declares") } else { ("servers", "declare") };
+                    format!(
+                        "action `{action}` is answered by servers {}; {them} {} {verb} no `timeout:` while another does, so its limit would depend on the server, and the action declares none of its own",
+                        named(servers),
+                        named(undeclared)
+                    )
+                }
+            }
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
             ),
@@ -1510,6 +1536,9 @@ impl TypeErrorKind {
                     "declaration `{name}` in the module imported as `{alias}` is private; \
                      mark it with `public` in the imported file to make it importable"
                 )
+            }
+            Self::ImportedNameIsATable { module, name } => {
+                format!("`{name}` is a table of `{module}`, and a table is private to the file that declares it")
             }
             Self::UnknownImportMember { alias, name } => {
                 format!("the module imported as `{alias}` has no declaration named `{name}`")
@@ -2069,6 +2098,9 @@ impl TypeErrorKind {
                 "`{callee}` takes {expected} argument{}",
                 if *expected == 1 { "" } else { "s" }
             )),
+            Self::TypeOfTheSameName { name, .. } => Some(format!(
+                "these are two types with one name, and a value of one is never a value of the other. Declare `{name}` in one file, mark it `public`, and import it where the other is declared"
+            )),
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
@@ -2077,12 +2109,6 @@ impl TypeErrorKind {
             )),
             Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
                 "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
-            )),
-            Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
-                "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
-            )),
-            Self::LocalMayHaveNoValueInArm { name } => Some(format!(
-                "bind `{name}` in this arm's own pattern, such as `Ok({name})`, or give it a value before the `match`"
             )),
             Self::LocalTypeDependsOnLoopExit { name, .. } => Some(format!(
                 "give the value bound after the `break` or `continue` its own name, or bind `{name}` again after the loop before reading it"
@@ -2149,6 +2175,9 @@ impl TypeErrorKind {
                 "check the declaration of `{struct_name}` for the correct field name (you wrote `{field}`)"
             )),
             Self::InvalidQualifiedApproval => Some("use `approve alias.member(args)` with the same import alias and function as the call".into()),
+            Self::NotCallable { got } if got == "Refused" => Some(
+                "only `check` makes a `Refused`: ask a field's rule with `Type.field.check(value)?`, where the field says your rule and your words, such as `code: String where is_code else \"Write a code such as JP-0007\"`".into(),
+            ),
             Self::NotCallable { .. } => Some(
                 "only tools, agents, prompts, and imported functions can be called".into(),
             ),
@@ -2157,6 +2186,7 @@ impl TypeErrorKind {
             }
             Self::NoJsonForm { hint, .. } => Some(hint.clone()),
             Self::RetiredJsonDecoderTool { replacement, .. } => Some(replacement.clone()),
+            Self::RuleCannotBeAsked { hint, .. } => Some(hint.clone()),
             Self::RegexPatternNotLiteral { .. } => Some(
                 "write the pattern inline, such as `text.find_regex(\"[0-9]+\")`; to search for text computed at run time, use `contains`, which needs no escaping".into(),
             ),
@@ -2219,6 +2249,16 @@ impl TypeErrorKind {
             ),
             Self::PageLanguageNotATag { .. } => Some(
                 "write the language the pages are written in as a BCP 47 tag, such as `page language: \"en\"`, `\"fr\"`, `\"pt-BR\"` or `\"sw\"`".into(),
+            ),
+            Self::ActionTimeLimitDiffersByServer { undeclared, .. } if !undeclared.is_empty() => Some(format!(
+                "add the `timeout:` line to {}, the same as the other server's, or write the action's own limit among its first lines, such as `timeout: 30s`",
+                undeclared.iter().map(|server| format!("server `{server}`")).collect::<Vec<_>>().join(" and ")
+            )),
+            Self::ActionTimeLimitDiffersByServer { .. } => Some(
+                "write the action's own limit among its first lines, such as `timeout: 30s`, or declare the same `timeout:` in every server".into(),
+            ),
+            Self::RequestTimeoutInvalid { .. } => Some(
+                "write how long a request may run, from 1 to 3600 seconds, such as `timeout: 30s`, or `timeout: none` for no limit; work that takes longer belongs in a durable action (`Prefer: respond-async`) or a job".into(),
             ),
             Self::RunsAtOnceInvalid { .. } => Some(
                 "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),
@@ -2288,6 +2328,9 @@ impl TypeErrorKind {
             Self::ImportedDeclIsPrivate { name, .. } => Some(format!(
                 "in the imported file, add `public` before `{name}`'s declaration to export it"
             )),
+            Self::ImportedNameIsATable { module, .. } => Some(format!(
+                "take the name out of the `use` list; this file reaches the rows through an agent `{module}` exports"
+            )),
             Self::UnknownImportMember { .. } => Some(
                 "check the imported file's top-level declarations for the name you meant".into(),
             ),
@@ -2303,8 +2346,14 @@ impl TypeErrorKind {
             Self::ModelFieldInvalid { .. } => Some(
                 "sampling ranges: temperature 0..=2, top_p 0..=1, max_tokens a positive integer".into(),
             ),
+            // A Python function runs outside Corvid, so what its import
+            // declares (`effects: pure`) is its author's word, which the
+            // compiler cannot check: said, since the author wrote `pure`.
+            Self::FnBodyNotPure { what, .. } if what.starts_with("a call to Python function") => Some(
+                "a calc runs only Corvid code, which the compiler can check changes nothing; what a Python import declares, `effects: pure` included, is not checked. Call the Python function in an agent and pass its result into the calc as a parameter".into(),
+            ),
             Self::FnBodyNotPure { .. } => Some(
-                "move the effectful call into an agent, or pass its result into the fn as a parameter".into(),
+                "move the effectful call into an agent, or pass its result into the calc as a parameter".into(),
             ),
             Self::AnnotationInvalid { .. } => Some(
                 "see `@retry(max_attempts: N, backoff: linear|exponential MS)` and `@idempotency(key: param_name)`".into(),

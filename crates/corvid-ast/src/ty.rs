@@ -884,6 +884,15 @@ pub fn rule_refusal(slot: &str, rule: &Refinement, measured: Measured) -> (Strin
     }
 }
 
+/// What a server's log adds when a value the program built broke the rule
+/// of the field at `slot` (`Person.name`) and stopped a request: the line
+/// to write so the caller is answered instead
+/// (`docs/proposals/ask-a-rule-before-storing.md`). The one copy, for
+/// every server that logs such a stop.
+pub fn ask_the_rule_first(slot: &str) -> String {
+    format!("to answer the caller instead, ask the rule first: `{slot}.check(...)`")
+}
+
 /// [`rule_refusal`] for an argument of a call to `callable` that breaks
 /// the rule of its parameter `param`:
 /// `` `limit`: Ask for 1 to 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`) ``,

@@ -171,22 +171,42 @@ fn refused_page(
     back: &str,
     types: &Types<'_>,
 ) -> Option<String> {
-    let refused = refused_fields(json);
+    let mut refused = refused_fields(json);
     if refused.is_empty() {
         return None;
     }
     let given = corvid_text::form_values(posted).ok()?;
     let own = posted_form(forms, &given, target);
     let button = own.and_then(|form| form.label.as_deref()).unwrap_or(button);
-    let fields: Vec<FormField<'_>> = match input {
-        FormInput::Record(record) => types.get(record_id(record)?)?.fields.iter().map(FormField::from).collect(),
-        FormInput::Parameters(params) => params,
+    let (given, fields): (_, Vec<FormField<'_>>) = match input {
+        // What was typed is read as the servers read it: a record's field
+        // under its JSON key, which is what its control sends it as.
+        FormInput::Record(record) => {
+            let declared = &types.get(record_id(record)?)?.fields;
+            (corvid_public_json::request_names::under_their_keys(&given, declared).into_owned(), declared.iter().map(FormField::from).collect())
+        }
+        FormInput::Parameters(params) => (given, params),
     };
+    // Each refusal is shown at the control its path is of. One the program
+    // returned (`Type.field.check`) names a field by its Corvid name, so a
+    // path that is no control's is that field's.
+    for one in &mut refused {
+        let at = |path_of: fn(&FormField<'_>) -> String| fields.iter().find(|field| path_of(field) == one.path).map(|field| field.sent_as.to_string());
+        let control = at(|field| corvid_public_json::request_names::path_in_request_text(field.sent_as)).or_else(|| at(|field| field.name.to_string()));
+        if let Some(control) = control {
+            one.path = control;
+        }
+    }
     // Under a field, the sentence alone: the label is drawn just above it.
     let under: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.message.clone())).collect();
-    // In the list at the top, which links to each field, the label and the sentence.
-    let listed: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.listed())).collect();
-    let form = refused_form(target, &fields, &given, &under, button, own.map(|form| form.number), types)?;
+    // In the list at the top, the label and the sentence, linked to the
+    // field when the form draws one of that name. A refusal that names no
+    // field of the form (the whole request, or a field the program refused
+    // that the form does not hold) is listed with no link to follow.
+    let drawn = |path: &str| fields.iter().any(|field| field.sent_as == path);
+    let listed: Vec<(String, String)> =
+        refused.iter().map(|field| (if drawn(&field.path) { field.path.clone() } else { String::new() }, field.listed())).collect();
+    let form = refused_form(target, &fields, &given, &under, button, own.map(|form| form.number), Some(back), types)?;
     Some(browser_answers::refused_form_page(name, &form, &listed, back))
 }
 
@@ -231,6 +251,23 @@ mod tests {
         assert_eq!(name("corvid_form=1&ticket=7"), "Ask for a refund");
         assert_eq!(name("corvid_form=2&ticket=7"), A_ROUTE_FORM);
         assert_eq!(name("ticket=7"), A_ROUTE_FORM);
+    }
+
+    /// A form drawn again says the page it first came from, so that once
+    /// it is corrected and accepted the person goes back there. Before, it
+    /// said nothing, and the way back was the address the form is posted
+    /// to, which answered `405`.
+    #[test]
+    fn a_form_drawn_again_says_the_page_it_came_from() {
+        let types = Types::new();
+        let refusal = serde_json::json!({ "refused": [{ "path": "name", "label": "Name", "message": "Fill this in." }] });
+        let name = || FormInput::Parameters(vec![FormField::parameter("name", &Type::String, None)]);
+        let page = refused_form_page_among(&[], "add_item", "/actions/add_item", name(), "name=", &refusal, "/list?room=Hall&x=\"y\"", &types).expect("a page");
+        assert!(page.contains("<input type=\"hidden\" name=\"corvid_back\" value=\"/list?room=Hall&amp;x=&quot;y&quot;\">"), "{page}");
+        // Refused a second time, it says the same page: the way back it is
+        // given is the one read from the first (`browser_answers::back_of`).
+        assert_eq!(page.matches("name=\"corvid_back\"").count(), 1, "{page}");
+        assert!(page.contains("<a href=\"/list?room=Hall&amp;x=&quot;y&quot;\">Back</a>"), "{page}");
     }
 
     /// A page reads each entry's `path`, `label` and `message` as they

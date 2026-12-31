@@ -1433,7 +1433,7 @@ agent refund_bot(ticket: Ticket) -> Decision:
         let said = err.to_string();
         assert_eq!(
             said,
-            "this program declares a server, and `corvid serve` runs it. To run one agent by itself, name it with `--agent`. Its agents: greeting, home"
+            "this program declares a server. Serve it with:\n    corvid serve\n`corvid run` starts with an agent named `main`, and this program has none. Its agents: greeting, home"
         );
 
         let err = run_with_runtime(&path, Some("nobody"), vec![], &rt).await.unwrap_err();
@@ -1450,7 +1450,7 @@ agent refund_bot(ticket: Ticket) -> Decision:
         let err = run_with_runtime(&path, None, vec![], &rt).await.unwrap_err();
         assert_eq!(
             err.to_string(),
-            "this program has several agents and none is named `main`. To run one, name it with `--agent`. Its agents: a, b"
+            "this program has several agents and none is named `main`, so `corvid run` has no agent to start with. Name one of them `main`. Its agents: a, b"
         );
     }
 
@@ -1474,9 +1474,9 @@ agent refund_bot(ticket: Ticket) -> Decision:
         let rt = Runtime::builder().build();
         let err = run_with_runtime(&path, None, vec![], &rt).await.unwrap_err();
         match err {
-            RunError::NeedsArgs { agent, expected } => {
+            RunError::NeedsArgs { agent, params } => {
                 assert_eq!(agent, "needs");
-                assert_eq!(expected, 1);
+                assert_eq!(params, ["n"]);
             }
             other => panic!("expected NeedsArgs, got {other:?}"),
         }
@@ -1966,15 +1966,21 @@ agent load(id: String) -> String:
         }
     }
 
-    /// A prompt that takes an image is refused by name: native code does
-    /// not yet send an image part, and would otherwise write the image's
-    /// JSON into the prompt's text, so the model never saw the picture.
+    /// A prompt that takes an image is built: native code sends the picture
+    /// as an image part, as the interpreter does, from a plain prompt, from
+    /// one that asks an ensemble and from one that streams its answer.
     #[test]
-    fn native_ability_refuses_a_prompt_that_takes_an_image() {
+    fn native_ability_builds_every_prompt_that_takes_an_image() {
         let source = "import \"std:io\" use PromptImage, io_read_image\n\ntype Caption:\n    label: String\n\nprompt describe(photo: PromptImage) -> Caption:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe(photo).label\n        Err(message) -> message\n";
         let ir = compile_to_ir(source).expect("compile");
-        let reason = native_ability(&ir).expect_err("a build refuses it").to_string();
-        assert_eq!(reason, "prompt `describe` declares an image parameter (`PromptImage`), which runs on the interpreter for now");
+        native_ability(&ir).expect("a prompt that takes an image builds");
+        let asked_of_several = source.replace("    \"Please describe {photo}.\"\n", "    ensemble [a, b] vote majority\n    \"Please describe {photo}.\"\n").replace("type Caption:", "model a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\ntype Caption:");
+        assert!(asked_of_several.contains("ensemble [a, b]"), "{asked_of_several}");
+        let ir = compile_to_ir(&asked_of_several).expect("compile");
+        native_ability(&ir).expect("an ensemble that takes an image builds");
+        let streamed = "import \"std:io\" use PromptImage, io_read_image\n\nprompt describe(photo: PromptImage) -> Stream<String>:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe_all(photo)\n        Err(message) -> message\n\nagent describe_all(photo: PromptImage) -> String:\n    text = \"\"\n    for piece in describe(photo):\n        text = text + piece\n    return text\n";
+        let ir = compile_to_ir(streamed).expect("compile");
+        native_ability(&ir).expect("a streamed prompt that takes an image builds");
     }
 
     /// A standard function that runs on the interpreter only is refused by
@@ -1985,16 +1991,8 @@ agent load(id: String) -> String:
     fn native_ability_names_the_standard_module_a_build_cannot_run() {
         let cases = [
             (
-                "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"notes\", \"today.txt\")\n",
-                "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
-            ),
-            (
-                "import \"std:db\" use db_open\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> \"opened\"\n        Err(reason) -> reason\n",
-                "program calls `db_open` from std:db, which runs on the interpreter only - `corvid run` and `corvid serve` run it; in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
-            ),
-            (
-                "import \"std:json\" use json_parse\n\nagent main() -> String:\n    return match json_parse(\"{}\"):\n        Ok(value) -> \"parsed\"\n        Err(reason) -> reason\n",
-                "program calls `json_parse` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively",
+                "import \"std:cache\" use cache_get\n\nagent main() -> String:\n    return match cache_get(\"notes\", \"today\"):\n        Ok(found) -> \"looked\"\n        Err(reason) -> reason\n",
+                "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
         ];
         let mut wrong = Vec::new();
@@ -2006,6 +2004,9 @@ agent load(id: String) -> String:
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+        // std:json's builder, refused by name until it ran natively, builds.
+        let builder = "import \"std:json\" use json_object_new, json_object_set_int, json_object_finish\n\nagent main() -> String:\n    builder = json_object_new()\n    json_object_set_int(builder, \"id\", 1)\n    return json_object_finish(builder)\n";
+        native_ability(&compile_to_ir(builder).expect("compile")).expect("the JSON builder builds");
     }
 
     /// Every standard function a build refuses is refused by its module's
@@ -2027,20 +2028,20 @@ agent load(id: String) -> String:
         // The modules a build refuses today; a module that becomes native
         // leaves this list on purpose.
         refused.dedup();
-        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:path", "std:rag"]);
+        assert_eq!(refused, ["std:browser", "std:cache", "std:rag"]);
     }
 
     /// A standard tool's refusal is placed at its call, in its agent.
     #[test]
     fn a_standard_refusal_is_placed_at_its_call() {
-        let source = "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"a\", \"b\")\n";
+        let source = "import \"std:cache\" use cache_get\n\nagent main() -> String:\n    return match cache_get(\"a\", \"b\"):\n        Ok(found) -> \"looked\"\n        Err(reason) -> reason\n";
         let ir = compile_to_ir(source).expect("compile");
         let refusal = crate::native_ability::native_refusal(&ir, false).expect_err("a build refuses it");
         assert_eq!(
             refusal.reason.to_string(),
-            "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
+            "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
         );
-        assert_eq!(refusal.agent.as_deref(), Some("main"));
+        assert_eq!(refusal.agent_name(&ir), Some("main"));
         assert!(refusal.span.is_some());
     }
 

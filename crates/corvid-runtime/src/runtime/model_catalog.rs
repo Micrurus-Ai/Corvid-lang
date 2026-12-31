@@ -66,11 +66,16 @@ impl Runtime {
     /// deployment's `corvid.toml` catalog. An entry of the same name in
     /// `corvid.toml` overrides the declaration; one that gives no price
     /// keeps the declared price, as a call is priced.
-    fn routing_catalog(&self) -> ModelCatalog {
+    pub(super) fn routing_catalog(&self) -> ModelCatalog {
         let mut merged = self.declared_routing.read().unwrap().clone();
         for name in self.model_catalog.names() {
             let Some(configured) = self.model_catalog.get(&name) else { continue };
             let mut entry = configured.clone();
+            // The declaration names the model as its provider knows it; a
+            // `corvid.toml` entry of the same name is the program's name.
+            if let Some(declared) = merged.get(&name) {
+                entry.image_token_ceiling = declared.image_token_ceiling.or(entry.image_token_ceiling);
+            }
             if let (false, Some(declared)) = (entry.priced, merged.get(&name)) {
                 entry.cost_per_token_in = declared.cost_per_token_in;
                 entry.cost_per_token_out = declared.cost_per_token_out;
@@ -136,26 +141,25 @@ impl Runtime {
 
     /// Prices a contract's cost bounds as this runtime charges a call: its
     /// effective prices, a `corvid.toml` override included, and its default
-    /// model (model prices MP-4b). Every server that publishes a contract
-    /// prices it here, so what it advertises is what it charges.
+    /// model (model prices MP-4b), and the models a failed call moves to.
+    /// Every server that publishes a contract prices it here when it starts,
+    /// with the `corvid.toml` it runs with, which need not be the one the
+    /// program was checked with: so what it advertises is what it charges.
     pub fn price_contract(&self, pricing: &mut corvid_abi::contract_cost::ContractPricing) {
-        use corvid_abi::contract_cost::{ModelPrices, PricedBy};
+        use corvid_abi::contract_cost::PricedBy;
         let default_model = self.default_model().to_string();
         if !default_model.is_empty() {
             pricing.set_default_model(&default_model, self.model_provider_name(&default_model).map(str::to_string));
         }
+        self.model_catalog.price_contract(pricing);
         for model in pricing.model_names() {
             if let Some(prices) = self.model_prices(&model) {
                 let priced_by = if self.model_price_is_configured(&model) { PricedBy::Configured } else { PricedBy::Declared };
-                let prices = ModelPrices {
-                    input_per_million: prices.input_per_million,
-                    output_per_million: prices.output_per_million,
-                    cache_read_per_million: prices.cache_read_per_million,
-                    cache_write_per_million: prices.cache_write_per_million,
-                    batch_per_million: prices.batch_per_million,
-                };
-                pricing.configure(&model, self.model_provider_name(&model).map(str::to_string), prices, priced_by);
+                pricing.configure(&model, self.model_provider_name(&model).map(str::to_string), prices.into(), priced_by);
             }
+            // An image on this model counts at this runtime's own ceiling,
+            // the one its estimate and its check after a call use.
+            pricing.set_image_tokens(&model, self.image_token_ceiling(&model));
         }
     }
 
@@ -178,7 +182,7 @@ impl Runtime {
     pub fn select_cheapest_model_for_capability(
         &self,
         required_capability: &str,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<crate::models::PromptSize>,
         completion_tokens: u64,
     ) -> Result<ModelSelection, RuntimeError> {
         if let Some(err) = &self.model_catalog_error {
@@ -195,7 +199,7 @@ impl Runtime {
         &self,
         required_capability: Option<&str>,
         required_output_format: Option<&str>,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<crate::models::PromptSize>,
         completion_tokens: u64,
     ) -> Result<ModelSelection, RuntimeError> {
         if let Some(err) = &self.model_catalog_error {
@@ -219,7 +223,7 @@ impl Runtime {
         prompt: &str,
         required_capability: Option<&str>,
         required_output_format: Option<&str>,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<crate::models::PromptSize>,
         completion_tokens: u64,
     ) -> Result<String, RuntimeError> {
         let selection = self.select_cheapest_model_for_requirements(
@@ -248,13 +252,23 @@ impl Runtime {
     pub fn describe_named_model(
         &self,
         model_name: &str,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<crate::models::PromptSize>,
         completion_tokens: u64,
     ) -> Result<ModelSelection, RuntimeError> {
         if let Some(err) = &self.model_catalog_error {
             return Err(err.clone());
         }
-        let mut selection = self.routing_catalog().describe_named_model(model_name, prompt_tokens, completion_tokens);
+        let prompt_tokens: crate::models::PromptSize = prompt_tokens.into();
+        let catalog = self.routing_catalog();
+        let mut selection = catalog.describe_named_model(model_name, prompt_tokens, completion_tokens);
+        let prompt_tokens = match catalog.get(model_name) {
+            Some(model) => model.estimated_prompt_tokens(prompt_tokens),
+            // A model named as its provider knows it, with no entry.
+            None => {
+                let per_image = self.image_token_ceiling(model_name).unwrap_or(0);
+                prompt_tokens.text_tokens.saturating_add(prompt_tokens.images.saturating_mul(per_image))
+            }
+        };
         // What the call costs comes from the one place every reader asks,
         // so the budget, the ledger and the routing reports agree (model
         // prices MP-1): the catalog alone does not hold declared prices.
@@ -280,7 +294,7 @@ impl Runtime {
         prompt: &str,
         model_name: &str,
         required_output_format: Option<&str>,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<crate::models::PromptSize>,
         completion_tokens: u64,
         arm_index: Option<usize>,
         stage_index: Option<usize>,
@@ -529,6 +543,7 @@ fn routing_candidate(declaration: &ModelDeclaration) -> Option<crate::models::Re
     }
     let routing = &declaration.routing;
     let mut model = crate::models::RegisteredModel::new(declaration.name.clone()).provider(provider.clone());
+    model.image_token_ceiling = corvid_ast::declared_image_token_ceiling(&declaration.name, Some(provider), declaration.model_id.as_deref());
     model.capability = routing.capability.clone();
     model.output_format = routing.output_format.clone();
     model.privacy_tier = routing.privacy_tier.clone();

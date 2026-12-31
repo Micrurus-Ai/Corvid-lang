@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub(super) struct Notice {
-    /// What the recorded answers said when they had none: the question
-    /// asked and the line to paste.
+    /// What the recorded answers said: when they had no answer, the
+    /// question asked and the line to paste; when the prompt's type
+    /// refused the answer they had, the reason and the line to correct.
     message: String,
     expected: AtomicBool,
 }
@@ -23,7 +24,7 @@ pub(super) struct Notice {
 impl Drop for Notice {
     fn drop(&mut self) {
         if !self.expected.load(Ordering::Relaxed) {
-            eprintln!("corvid: answered by a `try ... else` fallback: {}", self.message);
+            eprintln!("{}", corvid_runtime::llm::recorded::fallback_notice(&self.message));
         }
     }
 }

@@ -140,21 +140,30 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Register deterministic mock tool handlers from
-    /// `CORVID_TEST_MOCK_TOOLS`.
+    /// Register the tool stand-ins the run honours (`switches`, decided
+    /// by [`crate::test_switches::decide`]). This reads no test switch
+    /// from the environment itself.
     ///
-    /// The env var is a JSON object whose keys are tool names. Each value may
-    /// be either a single JSON response or an array of responses consumed in
-    /// FIFO order by that tool.
-    pub fn env_mock_tools_from_env(mut self) -> Self {
-        let Some(map) = std::env::var("CORVID_TEST_MOCK_TOOLS")
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw).ok())
-        else {
-            return self;
-        };
-
-        self.register_mock_tool_responses(map);
+    /// `CORVID_TEST_MOCK_TOOLS` is a JSON object whose keys are tool
+    /// names. Each value may be either a single JSON response or an array
+    /// of responses consumed in FIFO order by that tool. A value that is
+    /// not such an object replaces no tool, and standard error says so.
+    ///
+    /// `CORVID_TEST_MOCK_INT_TOOLS` is `name:value;name:value`: each named
+    /// tool returns its number whatever it is given.
+    pub fn tool_stand_ins(mut self, switches: &crate::test_switches::Honoured) -> Self {
+        if let Some(raw) = switches.tool_answers() {
+            match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw) {
+                Ok(map) => self.register_mock_tool_responses(map),
+                Err(_) => say!(
+                    "corvid: `{}` is not a JSON object of tool names, so it replaces no tool",
+                    crate::test_switches::TOOL_ANSWERS
+                ),
+            }
+        }
+        for (name, number) in switches.tool_numbers() {
+            self.tools.register(name, move |_| async move { Ok(serde_json::json!(number)) });
+        }
         self
     }
 
@@ -237,10 +246,12 @@ impl RuntimeBuilder {
     }
 
     /// Install the certificate authorities `[http] trust` names, read and
-    /// checked by [`crate::http_trust::HttpTrust::load`]. The client
-    /// `build()` makes trusts them besides the built-in roots. A client
-    /// given with [`Self::http_client`] is the caller's own and keeps its
-    /// own roots.
+    /// checked by [`crate::http_trust::HttpTrust::load`]. Every client
+    /// `build()` makes or is given an adapter for trusts them besides the
+    /// built-in roots: connectors, model providers, the embedder, MCP
+    /// servers over HTTP, and the models the program declares later. It
+    /// may be given before or after them. A client given with
+    /// [`Self::http_client`] is the caller's own and keeps its own roots.
     pub fn http_trust(mut self, trust: crate::http_trust::HttpTrust) -> Self {
         self.http_trust = trust;
         self
@@ -414,9 +425,17 @@ impl RuntimeBuilder {
         // the interpreter and in a built program alike. Read whether or not
         // calls are installed yet: the interpreter may install them later
         // (`install_python_calls`), and it is used only when one is made.
+        // A library reads no model catalog of its own, so its own file is the
+        // `corvid.toml` its build carried beside it.
+        let beside_library = crate::library_folder::library_folder().map(|folder| folder.join("corvid.toml"));
+        let own_file = self.model_catalog_file.as_deref().or(beside_library.as_deref());
+        // A built program's runtime is given its own `corvid.toml` beside
+        // the binary, and a library's is beside the library; that folder is
+        // where a bundled Python is opened from.
+        let built_program = own_file.and_then(std::path::Path::parent);
         let python_library = crate::python_library::declared_in(
-            crate::python_library::config_file(configured_catalog_file(), self.model_catalog_file.as_deref(), self.model_catalog_root.as_deref())
-                .as_deref(),
+            crate::python_library::config_file(configured_catalog_file(), own_file, self.model_catalog_root.as_deref()).as_deref(),
+            built_program,
         );
         // Where the configuration lives is named, never discovered from the
         // working directory (config location CL-1): `CORVID_CONFIG` names a
@@ -501,6 +520,19 @@ impl RuntimeBuilder {
         //   `write_text*`. Reads pass through. Trace emission uses
         //   `JsonlTraceWriter` directly and is unaffected.
         let mut llms = self.llms;
+        // Every client the runtime makes trusts the authorities `[http]
+        // trust` names, however the builder was put together: the model
+        // providers registered before `http_trust` was given, the
+        // embedder, and the MCP servers over HTTP. A client a test gives
+        // with `http_client` is its own. With no authority named, each was
+        // made with the built-in roots already, so none is made again.
+        let mut rag_embedder = self.rag_embedder;
+        let mut mcp = self.mcp;
+        if !self.http_trust.is_built_in_only() {
+            llms.trust_all(&self.http_trust);
+            rag_embedder = rag_embedder.map(|embedder| embedder.trusting(&self.http_trust).unwrap_or(embedder));
+            mcp = mcp.trusting(&self.http_trust);
+        }
         // Every client, including a test's override, checks redirect
         // destinations against the same egress policy as first requests.
         let mut http = self.http_client_override.unwrap_or_else(|| HttpClient::trusting(&self.http_trust));
@@ -549,6 +581,7 @@ impl RuntimeBuilder {
             model_catalog,
             model_catalog_error,
             run_progress: None,
+            request_stop: None,
             change_log: None,
             declared_prices: Default::default(),
             declared_routing: Default::default(),
@@ -562,10 +595,11 @@ impl RuntimeBuilder {
             data_keys: crate::data_keys::DataKeys::default(),
             http,
             http_policy: self.http_policy,
+            http_trust: self.http_trust,
             io,
             io_policy: self.io_policy,
-            rag_embedder: self.rag_embedder,
-            mcp: self.mcp,
+            rag_embedder,
+            mcp,
             db_registry,
             table_databases: crate::tables::TableDatabases::default(),
             secrets: SecretRuntime::new(),
@@ -585,6 +619,9 @@ impl RuntimeBuilder {
             // ordinary run has no durable job, which is exactly what
             // makes protocol execution refuse outside one.
             durable_job: None,
+            // Bound by a worker for the job it runs
+            // (`Runtime::with_job_lease`), never at build time.
+            job_lease: None,
             // Bound by a server for a request that can wait for approval
             // (`Runtime::with_held_record`), never at build time.
             held_record: None,

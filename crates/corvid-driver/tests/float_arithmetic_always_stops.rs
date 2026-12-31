@@ -88,10 +88,9 @@ async fn the_stop_names_the_operation_its_values_and_the_line_on_both_engines() 
         let output = Command::new(&binary).arg(which.to_string()).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "case {which} must stop");
-        assert!(
-            stderr.lines().any(|shown| shown == format!("corvid: runtime error: {sentence}, at line {line}")),
-            "case {which}: expected `{sentence}, at line {line}` in:\n{stderr}"
-        );
+        let mut said = stderr.lines();
+        assert_eq!(said.next(), Some(format!("error: arithmetic error: {sentence}").as_str()), "case {which}: {stderr}");
+        assert!(said.next().is_some_and(|place| place.trim_start().starts_with("--> ") && place.contains(&format!(":{line}:"))), "case {which}: expected line {line} in:\n{stderr}");
         let error = run_ir_with_runtime(&ir, None, vec![corvid_vm::Value::Int(which)], &Runtime::builder().build())
             .await
             .expect_err("the interpreter stops too");

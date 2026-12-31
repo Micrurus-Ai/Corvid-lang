@@ -1,6 +1,6 @@
 //! `choice` declares a type with several options. `type` with a `|`
 //! before each option, the spelling before it, compiles for the period
-//! `docs/stability.md` gives with the warning `W0216`.
+//! `docs/stability.md` gives with the warning `W0217`.
 
 use corvid_driver::analyze_with_config_at_path;
 use std::path::Path;
@@ -20,7 +20,7 @@ fn a_type_with_options_is_accepted_with_a_warning_that_says_what_to_write() {
     let found = warnings(&source);
     assert_eq!(found.len(), 1, "{found:?}");
     let (code, at, said) = &found[0];
-    assert_eq!((*code, *at), ("W0216", "type"));
+    assert_eq!((*code, *at), ("W0217", "type"));
     assert!(said.contains("write `choice Status:`"), "{said}");
     assert!(said.contains("`Open` on a line of its own"), "{said}");
     assert!(said.contains("corvid upgrade apply"), "{said}");

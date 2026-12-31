@@ -106,9 +106,22 @@ const SECRETS: [(&str, &str); 3] = [
     ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
 ];
 
+/// A port nothing listens on. The server's public address names it, since
+/// a live page's socket is opened from that origin and no other.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
 fn start_served(dir: &Path) -> (Guard, u16) {
+    let port = free_port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
-    command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir).env("CORVID_SERVE_DATA_DIR", dir.join("state")).envs(SECRETS).stderr(Stdio::inherit());
+    command
+        .args(["serve", "main.cor", "--listen", &format!("127.0.0.1:{port}")])
+        .current_dir(dir)
+        .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
+        .env("CORVID_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
+        .envs(SECRETS)
+        .stderr(Stdio::inherit());
     let (child, port) = serve_support::serve_on_its_own_port(&mut command);
     (Guard(child), port)
 }
@@ -119,8 +132,10 @@ fn server_binary(dir: &Path) -> PathBuf {
 
 fn start_built(dir: &Path) -> (Guard, u16) {
     corvid(dir, &["build", "main.cor", "--target=server"]);
+    let port = free_port();
     let mut command = Command::new(server_binary(dir));
-    command.env("CORVID_PORT", "0")
+    command.env("CORVID_PORT", port.to_string())
+        .env("CORVID_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
         .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
         .envs(SECRETS)
         .current_dir(dir)
@@ -268,6 +283,12 @@ fn session(dir: &Path, port: u16) -> (Vec<u16>, Vec<String>, u16) {
     // A call without its CSRF token is refused as the endpoint refuses it.
     send(&mut calling, r#"{"type":"call","call":4,"action":"place","input":{"json":{"card":21,"board":"b3"}}}"#);
     frames.push(frame(&mut calling));
+    // A call that says two things, and a form with a field nobody
+    // declared, are refused as a request that sends either is.
+    send(&mut calling, &format!(r#"{{"type":"call","call":5,"action":"place","input":{{"json":{{"card":21,"card":22,"board":"b3"}}}},"csrf":"{token}"}}"#));
+    frames.push(frame(&mut calling));
+    send(&mut calling, &format!(r#"{{"type":"call","call":6,"action":"place","input":{{"form":"card=21&board=b3&extra=1"}},"csrf":"{token}"}}"#));
+    frames.push(frame(&mut calling));
     // A socket whose session ends is closed, before any frame of cy's
     // card could reach it.
     serve_support::revoke_sessions(&dir.join("state"), "ana");
@@ -305,6 +326,8 @@ fn a_built_server_serves_a_live_route_as_corvid_serve_does() {
     assert!(served.1[16].contains("\"form_error\":\"That card is already on a board.\""), "{:?}", served.1);
     assert!(served.1[17].contains("unknown_action"), "{:?}", served.1);
     assert!(served.1[18].contains("\"call\":4") && served.1[18].contains("\"status\":403"), "{:?}", served.1);
+    assert!(served.1[19].contains("\"call\":5") && served.1[19].contains("\"status\":400") && served.1[19].contains("`card`: Give one value here."), "{:?}", served.1);
+    assert!(served.1[20].contains("\"call\":6") && served.1[20].contains("\"status\":400") && served.1[20].contains("`extra`: This is not a field"), "{:?}", served.1);
     assert_eq!(served.2, 1008, "corvid serve closes a socket whose session ended");
     assert_eq!(built.2, served.2, "the built server closes it as corvid serve does");
 }
@@ -312,7 +335,7 @@ fn a_built_server_serves_a_live_route_as_corvid_serve_does() {
 /// What the built handler prints for a live evaluation of
 /// `/boards/b1/cards`, the route table's first entry, asked `ask`.
 fn evaluated(dir: &Path, ask: &str) -> serde_json::Value {
-    let handler = dir.join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" });
+    let handler = dir.join("target").join("bin").join(if cfg!(windows) { "main-routes.exe" } else { "main-routes" });
     let mut child = Command::new(handler)
         .env("CORVID_ROUTE", "0")
         .env("CORVID_ROUTE_PATH", r#"{"board":"b1"}"#)

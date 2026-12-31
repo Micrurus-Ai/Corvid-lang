@@ -75,7 +75,7 @@ pub(super) fn stopped_response(route: &str) -> Response {
 /// cancelled, whether it stopped at a call or part-way through its stream:
 /// the person stopped it, and nothing failed.
 pub(super) fn log_stopped(route: &str) {
-    eprintln!("corvid serve: {route}: stopped, because the person who started the run cancelled it");
+    say!("corvid serve: {route}: stopped, because the person who started the run cancelled it");
 }
 
 /// Whether a run's stream that ended `ended` was stopped by the person who
@@ -409,8 +409,13 @@ pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
     }
 }
 
+/// A run's answers are one caller's whether or not the caller is signed
+/// in: an action anyone may call gives its receipt to whoever called it.
+/// The rule every answer follows (`super::answer_headers`) covers a
+/// signed-in caller; this marks the rest, as a built server marks its
+/// run receipts.
 pub(super) fn private(headers: &mut HeaderMap) {
-    headers.insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
+    headers.insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static(corvid_runtime::answer_headers::PRIVATE));
 }
 
 fn refusal(status: StatusCode, error: &str, detail: String) -> Response {

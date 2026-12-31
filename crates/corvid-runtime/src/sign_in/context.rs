@@ -65,6 +65,18 @@ pub struct DevSignIn {
     pub store: Option<std::path::PathBuf>,
 }
 
+impl DevSignIn {
+    /// Where the users made on the page and their sessions outlive the
+    /// server: [`DevSignIn::store`], unless the server keeps nothing past
+    /// its run (`CORVID_SERVE_STATE=memory`). A built server in that state
+    /// still opens a file, in a directory it removes when it stops, so its
+    /// processes share what the page makes; nothing of it is kept. The page
+    /// and the warning a server starts with both say where from here.
+    pub fn kept_after_stop(&self) -> Option<&std::path::Path> {
+        self.store.as_deref().filter(|_| !crate::data_dir::keeps_nothing())
+    }
+}
+
 /// Everything the auth routes read at request time.
 pub struct AuthContext {
     pub auth: Arc<SessionAuthRuntime>,
@@ -119,6 +131,21 @@ pub fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 impl AuthContext {
+    /// The app's sign-in links: the `/auth/<provider>/login` route of each
+    /// provider that has its credentials, by name in order. Under
+    /// `--dev-sign-in` the providers without credentials are one link, to
+    /// the development sign-in page itself: sending a person by way of
+    /// `/auth/google/login` looked as if they were being sent to Google.
+    /// Both servers offer these, so a signed-out browser is sent to the
+    /// same place on either.
+    pub fn sign_in_ways(&self) -> Vec<String> {
+        let mut ways = crate::browser_answers::sign_in_ways(self.providers.keys());
+        if self.dev_sign_in.as_ref().is_some_and(|dev| !dev.providers.is_empty()) {
+            ways.push(crate::sign_in::dev::DEV_SIGN_IN_PATH.to_string());
+        }
+        ways
+    }
+
     /// Build the auth context from a declared identity block, reading
     /// client credentials + configuration from the process environment.
     /// Uses the production HTTP gateway + JWKS fetcher. When `data_dir`
@@ -136,10 +163,15 @@ impl AuthContext {
         identity: &IdentityDecl,
         data_dir: Option<&std::path::Path>,
         dev_sign_in: bool,
+        trust: &crate::http_trust::HttpTrust,
     ) -> Result<Self, String> {
+        // Every call to the identity provider (discovery, its signing
+        // keys, the token and userinfo endpoints) trusts what `[http]
+        // trust` names besides the built-in roots.
         let gateway: Arc<dyn ProviderGateway + Send + Sync> =
-            Arc::new(HttpProviderGateway::new()?);
-        let jwks_fetcher: Arc<dyn JwksFetcher> = Arc::new(ReqwestJwksFetcher::default());
+            Arc::new(HttpProviderGateway::new(trust)?);
+        let jwks_fetcher: Arc<dyn JwksFetcher> =
+            Arc::new(ReqwestJwksFetcher::new(trust).map_err(|e| format!("failed to build the signing-key client: {e}"))?);
         let dev_store = data_dir.filter(|_| dev_sign_in).map(|dir| crate::route_policy::sessions_store_in(dir, true));
         let auth = Arc::new(match (&dev_store, data_dir) {
             (Some(store), _) => SessionAuthRuntime::open(store)
@@ -151,7 +183,7 @@ impl AuthContext {
         });
         let mut context = Self::build(identity, auth, gateway, jwks_fetcher, &|key| {
             std::env::var(key).ok()
-        }, dev_sign_in)?;
+        }, dev_sign_in, trust)?;
         if let Some(dev) = context.dev_sign_in.as_mut() {
             dev.store = dev_store;
         }
@@ -174,6 +206,7 @@ impl AuthContext {
         jwks_fetcher: Arc<dyn JwksFetcher>,
         env: &dyn Fn(&str) -> Option<String>,
         dev_sign_in: bool,
+        trust: &crate::http_trust::HttpTrust,
     ) -> Result<Self, String> {
         let provisioning = identity.provisioning.as_ref().ok_or_else(|| {
             // The checker (E5210) guarantees this is present; a serve that
@@ -219,7 +252,7 @@ impl AuthContext {
                     providers.insert(config.provider_name.clone(), *config);
                 }
                 ResolvedProvider::NeedsDiscovery(needs) => {
-                    let config = discover_oidc_provider(&needs)?;
+                    let config = discover_oidc_provider(&needs, trust)?;
                     providers.insert(config.provider_name.clone(), config);
                 }
             }
@@ -367,11 +400,13 @@ fn cookie_settings(identity: &IdentityDecl) -> CookieSettings {
 /// discovery failure refuses to start rather than surfacing mid-login.
 fn discover_oidc_provider(
     needs: &super::provider::DiscoveryNeeded,
+    trust: &crate::http_trust::HttpTrust,
 ) -> Result<OAuthProviderConfig, String> {
-    let client = reqwest::blocking::Client::builder()
+    let client = trust
+        .blocking_client_builder()
         .user_agent("corvid-serve")
         .build()
-        .map_err(|e| format!("failed to build discovery client: {e}"))?;
+        .map_err(|e| format!("failed to build discovery client: {}", crate::library_error::message(&e)))?;
     let doc: serde_json::Value = client
         .get(&needs.discovery_url)
         .header(reqwest::header::ACCEPT, "application/json")
@@ -380,8 +415,8 @@ fn discover_oidc_provider(
         .and_then(|r| r.json())
         .map_err(|e| {
             format!(
-                "OIDC discovery failed for `{}` ({}): {e}",
-                needs.provider_name, needs.discovery_url
+                "OIDC discovery failed for `{}` ({}): {}",
+                needs.provider_name, crate::http_redact::printable_address(&needs.discovery_url), crate::library_error::message(&e)
             )
         })?;
     let field = |key: &str| -> Result<String, String> {
@@ -556,7 +591,7 @@ mod tests {
         let reader = move |key: &str| map.get(key).cloned();
         let auth = Arc::new(SessionAuthRuntime::open_in_memory().unwrap());
         let jwks = Arc::new(crate::jwt_verify::mock_idp::MockIdp::new("i", "a").fetcher());
-        AuthContext::build(id, auth, Arc::new(NullGateway), jwks, &reader, false)
+        AuthContext::build(id, auth, Arc::new(NullGateway), jwks, &reader, false, &crate::http_trust::HttpTrust::built_in_only())
     }
 
     #[test]

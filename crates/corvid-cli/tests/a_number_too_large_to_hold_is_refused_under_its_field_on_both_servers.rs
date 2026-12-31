@@ -212,3 +212,46 @@ fn corvid_act_refuses_a_number_too_large_to_hold_under_its_field() {
     assert_ne!(code, Some(0), "{stderr}");
     assert!(stderr.contains("is not JSON"), "{stderr}");
 }
+
+/// What each server says of a body that is not JSON: one plain sentence,
+/// the same on both, where it was the JSON reader's own words ("key must
+/// be a string at line 1 column 2", "EOF while parsing a value at line 1
+/// column 13", "expected value at line 1 column 1").
+fn told_it_is_not_json(sent: &str, sentence: &str) {
+    let (served, built) = (served(), built());
+    for place in PLACES {
+        let answer = ask_both(&served, &built, "POST", place, sent);
+        assert_eq!(answer.status, 400, "POST {place} {sent}: {answer:?}");
+        assert_eq!(json(&answer), serde_json::json!({ "error": "invalid_json", "detail": sentence }), "POST {place} {sent}");
+    }
+}
+
+#[test]
+fn a_body_that_is_not_json_is_told_so_in_one_plain_sentence_on_both_servers() {
+    told_it_is_not_json("{level:1.5}", "The body is not JSON: it stops being JSON at line 1, column 2.");
+    told_it_is_not_json("{\"level\":1.5,", "The body is not JSON: it ends early, at line 1, column 13.");
+    told_it_is_not_json("hello", "The body is not JSON: it stops being JSON at line 1, column 1.");
+    // Over two lines, the place is the line and the column on it.
+    told_it_is_not_json("{\"level\":1.5,\n \"count\":}", "The body is not JSON: it stops being JSON at line 2, column 10.");
+}
+
+/// A body of nothing but spaces, where JSON is wanted.
+#[test]
+fn a_body_of_spaces_is_told_nothing_was_sent_on_both_servers() {
+    told_it_is_not_json("  ", "The body is not JSON: nothing was sent.");
+}
+
+/// `corvid act --json` says it once, on one line, after the flag's name.
+#[test]
+fn corvid_act_says_once_that_its_json_is_not_json() {
+    let dir = project();
+    let output = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .args(["act", "--file", "main.cor", "--json", "{\"level\":1.5,", "by_parameters"])
+        .current_dir(dir.path())
+        .output()
+        .expect("corvid act runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(0), "{stderr}");
+    let said: Vec<&str> = stderr.lines().filter(|line| !line.trim().is_empty()).collect();
+    assert_eq!(said, ["error: `--json` is not JSON: it ends early, at line 1, column 13"], "{stderr}");
+}

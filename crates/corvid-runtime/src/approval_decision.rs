@@ -107,12 +107,13 @@ impl BegunDecision {
         self.queue.approve_begun_at(&self.id, &self.tenant_id, actor, Some(reason), now_ms(), &self.decider).map(|_| ())
     }
 
-    /// Record the decision as denied, after its request ran to its end
-    /// without needing the approval. Kept begun if the record fails, as
-    /// for [`Self::approve_after_running`].
-    pub fn deny_after_running(&mut self, actor: &ApprovalActorContext, reason: &str) -> Result<(), RuntimeError> {
+    /// Record the decision as not needed, after its request ran to its
+    /// end without reaching the call it was held for. This is the one
+    /// place that ending is written, for every server. Kept begun if the
+    /// record fails, as for [`Self::approve_after_running`].
+    pub fn close_as_not_needed(&mut self, actor: &ApprovalActorContext) -> Result<(), RuntimeError> {
         self.give_back = false;
-        self.deny_now(actor, reason)
+        self.queue.close_begun_as_not_needed_at(&self.id, &self.tenant_id, actor, now_ms(), &self.decider).map(|_| ())
     }
 
     /// Record the decision as denied; nothing ran. If the record fails
@@ -138,7 +139,7 @@ impl Drop for BegunDecision {
         if let Err(e) = self.queue.give_back_decision(&self.id, &self.decider) {
             // The row stays under this decider's name, so the approval
             // reads as interrupted and a denial closes it.
-            eprintln!("could not give back the decision on approval `{}`: {e}", self.id);
+            say!("could not give back the decision on approval `{}`: {e}", self.id);
         }
     }
 }

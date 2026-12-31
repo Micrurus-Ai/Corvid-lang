@@ -7,6 +7,29 @@
 use crate::llm::LlmMessage;
 use crate::RuntimeError;
 
+/// The messages a repair retry sends, given the messages its first request
+/// sent, the prompt's `rendered` text and the `retry` text. Both engines
+/// retry by this one rule:
+///
+/// - a prompt that sends an image: the first request's messages, image
+///   included, followed by one user message holding only what the retry
+///   adds (the refused answer and why), never the prompt's text again;
+/// - any other prompt: no messages, so its retry is its retry text alone.
+///
+/// A replay matches a model call by its prompt, model, text, arguments and
+/// reply schema, not its messages, so a trace recorded before a retry kept
+/// its image still replays.
+pub fn retry_messages(first: &[LlmMessage], rendered: &str, retry: &str) -> Vec<LlmMessage> {
+    if first.iter().all(|message| message.images.is_empty()) {
+        return Vec::new();
+    }
+    let mut sent = first.to_vec();
+    if let Some(suffix) = retry.strip_prefix(rendered).map(str::trim).filter(|suffix| !suffix.is_empty()) {
+        sent.push(LlmMessage { role: "user".to_string(), content: suffix.to_string(), images: Vec::new() });
+    }
+    sent
+}
+
 /// The three segments of a prompt request: the declaration's system
 /// messages, the spliced history, and the current turn. Kept apart so
 /// history can be dropped oldest-first without touching the other two.
@@ -18,6 +41,40 @@ pub struct MessageSegments {
 }
 
 impl MessageSegments {
+    /// Attach a prompt's images to the turn's last user message, or to a
+    /// new user message with no text when the turn has none. The
+    /// interpreter and native code both attach them here, so a picture is
+    /// sent the same way on either engine.
+    pub fn attach_images(&mut self, images: Vec<crate::llm::PromptImage>) {
+        if images.is_empty() {
+            return;
+        }
+        if let Some(user) = self.turn.iter_mut().rev().find(|message| message.role == "user") {
+            user.images = images;
+        } else {
+            self.turn.push(LlmMessage { role: "user".into(), content: String::new(), images });
+        }
+    }
+
+    /// The conversation a streamed answer's `escalate_to` sends the
+    /// stronger model: this one with what the `continuation`
+    /// (`Runtime::stream_continuation`) adds to `rendered`, as one more
+    /// user message. A prompt with no conversation stays without one, so
+    /// the stronger model is sent the continuation's text alone. The
+    /// interpreter and native code both continue a conversation here: the
+    /// interpreter's `build_message_segments` calls this with the text it
+    /// was handed, which is the prompt's own text or a continuation of it.
+    pub fn continued(&self, rendered: &str, continuation: &str) -> MessageSegments {
+        let mut continued = self.clone();
+        if self.is_empty() {
+            return continued;
+        }
+        if let Some(suffix) = continuation.strip_prefix(rendered).map(str::trim).filter(|suffix| !suffix.is_empty()) {
+            continued.turn.push(LlmMessage { role: "user".to_string(), content: suffix.to_string(), images: Vec::new() });
+        }
+        continued
+    }
+
     pub fn is_empty(&self) -> bool {
         self.system.is_empty() && self.history.is_empty() && self.turn.is_empty()
     }

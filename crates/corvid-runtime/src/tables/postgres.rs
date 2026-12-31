@@ -79,7 +79,7 @@ impl PostgresTables {
 pub fn connection_config(url: &str, tls: bool) -> Result<tokio_postgres::Config, RuntimeError> {
     let mut config: tokio_postgres::Config = url
         .parse()
-        .map_err(|e: tokio_postgres::Error| RuntimeError::Other(format!("the Postgres connection string is not valid: {e}")))?;
+        .map_err(|e: tokio_postgres::Error| RuntimeError::Other(format!("the Postgres connection string is not valid: {}", crate::library_error::message(&e))))?;
     if tls {
         config.ssl_mode(tokio_postgres::config::SslMode::Require);
     }
@@ -87,18 +87,46 @@ pub fn connection_config(url: &str, tls: bool) -> Result<tokio_postgres::Config,
 }
 
 fn connect_error(error: tokio_postgres::Error, tls: bool) -> RuntimeError {
-    let hint = if tls {
+    RuntimeError::Other(connect_failure(&error, tls))
+}
+
+/// What a person reads when a Postgres database cannot be connected to,
+/// from a server and from `corvid migrate` alike: what the server answered
+/// when it refused (`password authentication failed for user "app"`), or
+/// each cause under a failure to reach it (`Connection refused`). The
+/// driver's own text for the first is "db error" and leaves out the second.
+/// Every cause is made into text by the one function that does it, so an
+/// address in it never shows a password.
+pub fn connect_failure(error: &tokio_postgres::Error, tls: bool) -> String {
+    let cause = match error.as_db_error() {
+        Some(refused) => format!("the server refused: {}", crate::library_error::message(&refused.message())),
+        None => {
+            let mut causes = vec![crate::library_error::message(error)];
+            let mut under = std::error::Error::source(error);
+            while let Some(cause) = under {
+                let said = crate::library_error::message(&cause);
+                // A driver may already have put the cause in its own text.
+                if !causes.iter().any(|earlier| earlier.contains(&said)) {
+                    causes.push(said);
+                }
+                under = cause.source();
+            }
+            causes.join(": ")
+        }
+    };
+    // A server that answered was reached, and its certificate verified.
+    let hint = if tls && error.as_db_error().is_none() {
         "; the `database` block says `tls: required`, so the server's certificate must verify against the standard web roots"
     } else {
         ""
     };
-    RuntimeError::Other(format!("cannot connect to the Postgres database: {error}{hint}"))
+    format!("cannot connect to the Postgres database: {cause}{hint}")
 }
 
 /// A failed statement. The SQL is Corvid's own and every value is a
 /// bound parameter, so the message names the cause, never the values.
 fn statement_error(error: tokio_postgres::Error) -> RuntimeError {
-    let detail = error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string());
+    let detail = crate::library_error::message(&error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string()));
     let missing = error.as_db_error().is_some_and(|db| db.code() == &tokio_postgres::error::SqlState::UNDEFINED_TABLE);
     if missing {
         // `named` in the parent module turns this into the migration hint.
@@ -206,5 +234,28 @@ mod tls_tests {
         assert_eq!(connection_config("postgres://u@db.example/app?sslmode=disable", false).unwrap().get_ssl_mode(), SslMode::Disable);
         let error = connection_config("postgres://u:hunter2@db.example:notaport/app", true).unwrap_err().to_string();
         assert!(!error.contains("hunter2"), "a password is never quoted: {error}");
+    }
+
+    /// A database nobody answers for is named with the cause, and a server
+    /// that refuses is quoted: the driver's text for each is "error
+    /// connecting to server" and "db error".
+    #[tokio::test]
+    async fn a_failed_connection_says_why() {
+        use super::connect_failure;
+        // Nothing listens on port 1.
+        let config = connection_config("postgres://app:fake-password-for-a-test@127.0.0.1:1/shop", false).unwrap();
+        let Err(error) = config.connect(tokio_postgres::NoTls).await else { panic!("nothing answers there") };
+        let said = connect_failure(&error, false);
+        assert!(said.starts_with("cannot connect to the Postgres database: ") && said.to_lowercase().contains("refused"), "{said}");
+        assert!(!said.contains("fake-password-for-a-test"), "the password is not shown");
+
+        let Ok(url) = std::env::var("CORVID_TEST_POSTGRES_URL") else {
+            eprintln!("skipping: set CORVID_TEST_POSTGRES_URL to test what a server that refuses is told as");
+            return;
+        };
+        let mut config = connection_config(&url, false).unwrap();
+        config.dbname("corvid_no_such_database");
+        let Err(error) = config.connect(tokio_postgres::NoTls).await else { panic!("there is no such database") };
+        assert_eq!(connect_failure(&error, true), "cannot connect to the Postgres database: the server refused: database \"corvid_no_such_database\" does not exist");
     }
 }

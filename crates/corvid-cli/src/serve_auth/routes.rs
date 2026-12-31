@@ -43,9 +43,8 @@ async fn login(
     State(ctx): State<Arc<AuthContext>>,
     Path(provider): Path<String>,
     Query(query): Query<ReturnQuery>,
-    headers: HeaderMap,
 ) -> Response {
-    response(corvid_runtime::sign_in::dev::login(&ctx, &provider, host(&headers), query.next.as_deref()))
+    response(corvid_runtime::sign_in::dev::login(&ctx, &provider, query.next.as_deref()))
 }
 
 /// The page a sign-in started from, `?next=/orders/7`.
@@ -63,9 +62,8 @@ async fn callback(
     Query(query): Query<CallbackQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let host = host(&headers).map(str::to_string);
     let cookie = cookie_header(&headers).map(str::to_string);
-    match tokio::task::spawn_blocking(move || answers::callback(&ctx, &provider, query, host.as_deref(), cookie.as_deref())).await {
+    match tokio::task::spawn_blocking(move || answers::callback(&ctx, &provider, query, cookie.as_deref())).await {
         Ok(answer) => response(answer),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "login error").into_response(),
     }
@@ -79,10 +77,6 @@ async fn logout(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Resp
 /// `GET /auth/session`.
 async fn session(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Response {
     response(answers::session(&ctx, cookie_header(&headers)))
-}
-
-fn host(headers: &HeaderMap) -> Option<&str> {
-    headers.get(header::HOST).and_then(|value| value.to_str().ok())
 }
 
 fn cookie_header(headers: &HeaderMap) -> Option<&str> {

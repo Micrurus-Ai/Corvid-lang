@@ -68,6 +68,17 @@ struct EnsembleCall<'a> {
     calibrated: bool,
     required_output_format: Option<&'a str>,
     completion_tokens: u64,
+    /// How many images the prompt sends: each member's choice counts them
+    /// at that model's ceiling, as the interpreter's does.
+    image_count: u64,
+}
+
+/// An ensemble's answer with its confidence and tokens, by the rule both
+/// tiers use ([`crate::ensemble::ensemble_measure`]).
+struct VotedAnswer {
+    answer: crate::ffi_bridge::typed_json::NativeAnswer,
+    confidence: f64,
+    tokens: u64,
 }
 
 /// Why an ensemble gave no answer.
@@ -77,7 +88,7 @@ enum EnsembleFailure {
     /// A member's call failed; an outage when the error is one.
     Call(crate::RuntimeError),
     /// A member's answer did not fit the prompt's type.
-    Unusable(String),
+    Unusable(String, Option<crate::llm::recorded::RecordedSource>),
 }
 
 /// Ask an ensemble's members and answer with the vote's winner, as the
@@ -93,7 +104,8 @@ fn ensemble_answer(
     call: &EnsembleCall<'_>,
     decode: &dyn Fn(serde_json::Value) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, String>,
     shown: &dyn Fn(&crate::ffi_bridge::typed_json::NativeAnswer) -> Result<String, String>,
-) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, EnsembleFailure> {
+    answer_tokens: &dyn Fn(crate::llm::TokenUsage, &crate::ffi_bridge::typed_json::NativeAnswer) -> u64,
+) -> Result<VotedAnswer, EnsembleFailure> {
     use crate::ffi_bridge::typed_json::NativeAnswer;
     let runtime = state.corvid_runtime();
     let select = |member: &EnsembleMember| {
@@ -102,7 +114,7 @@ fn ensemble_answer(
                 call.prompt,
                 &member.model,
                 call.required_output_format,
-                crate::estimate_tokens(call.rendered),
+                crate::PromptSize::new(crate::estimate_tokens(call.rendered), call.image_count),
                 call.completion_tokens,
                 None,
                 None,
@@ -150,18 +162,22 @@ fn ensemble_answer(
 
     let discard = |answers: Vec<NativeAnswer>| answers.into_iter().for_each(NativeAnswer::discard);
     // One member's response: charged, decoded, and its correctness
-    // recorded; answers the decoded value and its text for the vote.
-    let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String), EnsembleFailure> {
+    // recorded; answers the decoded value, its text for the vote, its
+    // confidence (the model's, never above the prompt's) and its tokens.
+    let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String, f64, u64), EnsembleFailure> {
         if let Some(declared) = call.declared {
-            charge_declared_when_unpriced(state, model, declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
+            charge_declared_when_unpriced(state, response.charged_model(model), declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
-        let answer = decode(response.value).map_err(EnsembleFailure::Unusable)?;
+        let recorded_from = response.recorded_from.clone();
+        let usage = response.usage;
+        let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
+        let answer = decode(response.value).map_err(|reason| EnsembleFailure::Unusable(reason, recorded_from))?;
         if let (true, Some(observed)) = (call.calibrated, response.calibration) {
-            let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
             runtime.record_calibration(call.prompt, model, confidence, observed.actual_correct);
         }
+        let tokens = answer_tokens(usage, &answer);
         match shown(&answer) {
-            Ok(text) => Ok((answer, text)),
+            Ok(text) => Ok((answer, text, confidence, tokens)),
             Err(reason) => {
                 answer.discard();
                 Err(EnsembleFailure::Stop(reason))
@@ -170,12 +186,14 @@ fn ensemble_answer(
     };
     let mut answers: Vec<NativeAnswer> = Vec::with_capacity(plan.members.len());
     let mut results: Vec<String> = Vec::with_capacity(plan.members.len());
+    let mut measures: Vec<(f64, u64)> = Vec::with_capacity(plan.members.len());
     for (member, response) in plan.members.iter().zip(asked) {
         let taken = response.map_err(EnsembleFailure::Call).and_then(|response| take(&member.model, response));
         match taken {
-            Ok((answer, text)) => {
+            Ok((answer, text, confidence, used)) => {
                 answers.push(answer);
                 results.push(text);
+                measures.push((confidence, used));
             }
             Err(failure) => {
                 discard(answers);
@@ -187,6 +205,7 @@ fn ensemble_answer(
     let (vote, weights) = runtime.ensemble_vote(call.prompt, &members, &results, plan.weighted);
     let disagreed = vote.agreement_rate < 1.0 - f64::EPSILON;
     let mut escalated_to = None;
+    let mut escalated = None;
     let winner = match (&plan.escalation, disagreed) {
         (Some(escalation), true) => {
             // The members disagreed: the configured model decides.
@@ -196,12 +215,13 @@ fn ensemble_answer(
                 super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_llm_cacheable(request, cacheable).await })
                     .map_err(EnsembleFailure::Call)
                     .and_then(|response| take(&model, response))
-                    .map(|(answer, _)| (answer, model))
+                    .map(|(answer, _, decided_confidence, used)| (answer, model, decided_confidence, used))
             });
             match decided {
-                Ok((answer, model)) => {
+                Ok((answer, model, decided_confidence, used)) => {
                     discard(answers);
                     escalated_to = Some(model);
+                    escalated = Some((decided_confidence, used));
                     answer
                 }
                 Err(failure) => {
@@ -218,7 +238,8 @@ fn ensemble_answer(
         }
     };
     runtime.record_ensemble_vote(call.prompt, members, results, &vote, weights, escalated_to);
-    Ok(winner)
+    let measure = crate::ensemble::ensemble_measure(&measures, vote.agreement_rate, escalated);
+    Ok(VotedAnswer { answer: winner, confidence: measure.confidence, tokens: measure.tokens })
 }
 
 /// One stage of a `progressive:` prompt, as the compiler writes it: the
@@ -267,7 +288,8 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
 
 /// Select the model for one call of a prompt with a `requires:` or an
 /// `output_format:` and no route, as the interpreter selects it: the
-/// cheapest model that qualifies, recorded as `ModelSelected`. An empty
+/// cheapest model that qualifies, each counting the prompt's `images` at
+/// its own ceiling, recorded as `ModelSelected`. An empty
 /// requirement is none. Answers the model's name, which the caller owns;
 /// a selection that cannot be made stops the program with the reason, or
 /// is held for a library's host, and answers an empty name.
@@ -281,6 +303,7 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
     output_format: CorvidString,
     rendered: CorvidString,
     prompt_max_tokens: i64,
+    images: i64,
 ) -> CorvidString {
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) };
     let capability = unsafe { borrow_corvid_string(&capability) };
@@ -293,7 +316,7 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
         prompt_name,
         capability,
         output_format,
-        crate::estimate_tokens(rendered),
+        crate::PromptSize::new(crate::estimate_tokens(rendered), u64::try_from(images).unwrap_or(0)),
         completion,
     );
     match selected {
@@ -419,6 +442,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // interpreter shows it.
     place: *const u8,
     place_len: i64,
+    // The prompt's image parameters, as a JSON array of `[position, name]`
+    // pairs; empty when it takes none. Each is sent as an image part on the
+    // user's message, as on the interpreter.
+    image_params: CorvidString,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
@@ -477,8 +504,19 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // The conversation: the system messages, the history an argument
     // holds, and the turn.
     let history_index = usize::try_from(history_arg).ok();
+    // The images the prompt's image parameters hold, read and checked as
+    // the interpreter reads them; one that is not an image stops the call.
+    let images = match unsafe { super::prompt_conversation::images_of(&prompt_name, &image_params, &llm_args) } {
+        Ok(images) => images,
+        Err(message) => {
+            fail(message, None, payload);
+            return 0;
+        }
+    };
+    // What a route's model is estimated at counts each image at its ceiling.
+    let image_count = images.len() as u64;
     let conversation = unsafe {
-        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
+        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered, images)
     };
     // A conversation with a history is recorded as its role-labeled text.
     let rendered = if history_index.is_some() { conversation.concat() } else { rendered };
@@ -492,6 +530,21 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let cache_point = match cache_prefix_bytes {
         -2 => Some(crate::llm::CachePoint::AfterSystem),
         bytes => usize::try_from(bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes }),
+    };
+    // An answer's tokens, as the interpreter counts them: the provider's
+    // count, or an estimate from the answer's text. One rule for a single
+    // answer and for each of an ensemble's.
+    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
+        if usage.completion_tokens > 0 {
+            u64::from(usage.completion_tokens)
+        } else if usage.total_tokens > 0 {
+            u64::from(usage.total_tokens)
+        } else {
+            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
+                .map(|json| json.to_string())
+                .unwrap_or_default();
+            crate::estimate_tokens(&text)
+        }
     };
     // An `ensemble` asks every member at once and votes, as the
     // interpreter does; it is the whole call.
@@ -514,15 +567,24 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             calibrated: calibrated != 0,
             required_output_format: (!required_output_format.is_empty()).then_some(required_output_format),
             completion_tokens: u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE),
+            image_count,
         };
         let shown = |answer: &crate::ffi_bridge::typed_json::NativeAnswer| unsafe {
             crate::ffi_bridge::typed_json::judged_text(answer, plan, plan_len, typeinfos)
         };
-        let outcome = ensemble_answer(state, &members, &call, &decode, &shown);
+        let outcome = ensemble_answer(state, &members, &call, &decode, &shown, &answer_tokens);
         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
         return match outcome {
-            Ok(answer) => {
-                unsafe { payload.write(answer.bits) };
+            Ok(voted) => {
+                // The ensemble's confidence and tokens, which a stream's
+                // `min_confidence` and `max_tokens` are held to.
+                if !answer_facts.is_null() {
+                    unsafe {
+                        answer_facts.write(voted.confidence);
+                        answer_facts.add(1).write(voted.tokens as f64);
+                    }
+                }
+                unsafe { payload.write(voted.answer.bits) };
                 0
             }
             Err(EnsembleFailure::Stop(message)) => fail(prompt_failure(&prompt_name, &message), None, payload),
@@ -531,10 +593,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 unsafe { payload.write(0) };
                 0
             }
-            Err(EnsembleFailure::Unusable(reason)) => {
-                let unusable = format!("unusable reply: {reason}");
-                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
-                fail(format!("corvid: {unusable}"), Some(caught), payload)
+            Err(EnsembleFailure::Unusable(reason, recorded_from)) => {
+                let (stop, caught) = refused_reply(&prompt_name, &reason, recorded_from.as_ref());
+                fail(stop, Some(caught), payload)
             }
         };
     }
@@ -558,7 +619,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             &prompt_name,
             &model,
             (!required_output_format.is_empty()).then_some(required_output_format),
-            crate::estimate_tokens(&rendered),
+            crate::PromptSize::new(crate::estimate_tokens(&rendered), image_count),
             completion,
             arm,
             None,
@@ -584,6 +645,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let is_progressive = !stages.is_empty();
     let stages: &[ProgressiveStage] = if is_progressive { &stages } else { &single };
     let mut last_failure = String::new();
+    // Where the last refused reply was read from, when it was a recorded
+    // answer: the stop after the last retry names its line.
+    let mut last_recorded_from: Option<crate::llm::recorded::RecordedSource> = None;
     'stages: for (stage_index, stage) in stages.iter().enumerate() {
     let model = stage.model.clone();
     let sampling = crate::llm::SamplingParams { temperature: stage.temperature, top_p: stage.top_p, max_tokens: stage.max_tokens };
@@ -594,7 +658,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             &prompt_name,
             &model,
             (!required_output_format.is_empty()).then_some(required_output_format),
-            crate::estimate_tokens(&rendered),
+            crate::PromptSize::new(crate::estimate_tokens(&rendered), image_count),
             completion,
             None,
             Some(stage_index),
@@ -662,10 +726,19 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         // interpreter.
         let through_cache = cacheable != 0 && attempt == 0;
         // Every attempt marks the same cache point, as on the interpreter.
-        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &stage_messages } else { &[] };
+        // A retry sends what the one rule both engines retry by says
+        // (`conversation::retry_messages`): a prompt with an image keeps it.
+        let retry_messages;
+        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 {
+            &stage_messages
+        } else {
+            retry_messages = crate::conversation::retry_messages(&stage_messages, &rendered, &attempt_rendered);
+            &retry_messages
+        };
         let reply_confidence;
         let reply_calibration;
         let reply_usage;
+        let reply_recorded_from;
         let asked = if let (Some(request), Some(called)) = (function_request.as_ref(), called.as_mut()) {
             let span = (usize::try_from(call_start).unwrap_or(0), usize::try_from(call_end).unwrap_or(0));
             let ask = |conversation: &crate::prompt_functions::Conversation<'_>| super::outage::within_deadline(&state.tokio_handle(), conversation.ask());
@@ -705,13 +778,14 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 reply_confidence = response.confidence.unwrap_or(1.0);
                 reply_calibration = response.calibration;
                 reply_usage = response.usage;
+                reply_recorded_from = response.recorded_from.clone();
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
                     // broken configuration is a deployment bug, not a
                     // provider outage, so no `try` takes it, as on the
                     // interpreter.
-                    if let Err(e) = charge_declared_when_unpriced(state, &model, declared) {
+                    if let Err(e) = charge_declared_when_unpriced(state, response.charged_model(&model), declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                         return fail(prompt_failure(&prompt_name, &e), None, payload);
                     }
@@ -756,6 +830,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Judge, &feedback);
                             refused = Some((reply, crate::RefusedBy::Judge, feedback.clone()));
                             last_failure = feedback;
+                            // A judge's refusal is not a mistake in the file.
+                            last_recorded_from = None;
                             continue;
                         }
                         Ok(_) => {}
@@ -805,18 +881,6 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // confidence, never above what the prompt declares,
                     // and the provider's count of the answer's tokens, or
                     // an estimate from the answer's text.
-                    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
-                        if usage.completion_tokens > 0 {
-                            u64::from(usage.completion_tokens)
-                        } else if usage.total_tokens > 0 {
-                            u64::from(usage.total_tokens)
-                        } else {
-                            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
-                                .map(|json| json.to_string())
-                                .unwrap_or_default();
-                            crate::estimate_tokens(&text)
-                        }
-                    };
                     let mut confidence = effect_confidence.min(reply_confidence);
                     let mut tokens = answer_tokens(reply_usage, &answer);
                     // `escalate_to`: an answer below the prompt's floor is
@@ -838,7 +902,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                                 &prompt_name,
                                 &to.model,
                                 (!required_output_format.is_empty()).then_some(required_output_format),
-                                crate::estimate_tokens(&continuation),
+                                crate::PromptSize::new(crate::estimate_tokens(&continuation), image_count),
                                 completion,
                                 None,
                                 None,
@@ -854,7 +918,26 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             }
                         };
                         let stronger_sampling = crate::llm::SamplingParams { temperature: to.temperature, top_p: to.top_p, max_tokens: to.max_tokens };
-                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), reply_type.as_deref(), false, false, cache_point, &[], stronger_sampling) {
+                        // The conversation goes with the continuation, image
+                        // included, fitted to the stronger model's window,
+                        // as on the interpreter.
+                        let stronger_reserve = stronger_sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+                        let stronger_window = windows.get(runtime.answering_model(&stronger)).copied();
+                        let (continuation, continued_messages) =
+                            match super::prompt_conversation::as_sent_to_model(&conversation.continued(&rendered, &continuation), &prompt_name, &continuation, stronger_window, stronger_reserve) {
+                                Ok(sent) => sent,
+                                Err(super::prompt_conversation::ConversationRefusal::InvalidRole(message)) => {
+                                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                    return fail(message, None, payload);
+                                }
+                                Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
+                                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                    super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
+                                    unsafe { payload.write(0) };
+                                    return 0;
+                                }
+                            };
+                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), reply_type.as_deref(), false, false, cache_point, &continued_messages, stronger_sampling) {
                             Ok(response) => response,
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
@@ -864,13 +947,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             }
                         };
                         confidence = effect_confidence.min(response.confidence.unwrap_or(1.0));
+                        let recorded_from = response.recorded_from.clone();
                         answer = match decode(response.value) {
                             Ok(answer) => answer,
                             Err(reason) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                                let unusable = format!("unusable reply: {reason}");
-                                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
-                                return fail(format!("corvid: {unusable}"), Some(caught), payload);
+                                let (stop, caught) = refused_reply(&prompt_name, &reason, recorded_from.as_ref());
+                                return fail(stop, Some(caught), payload);
                             }
                         };
                         // The upgraded answer carries both answers' tokens.
@@ -889,6 +972,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Type, &feedback);
                 refused = Some((reply, crate::RefusedBy::Type, feedback.clone()));
                 last_failure = feedback;
+                last_recorded_from = reply_recorded_from.clone();
             }
         }
     }
@@ -899,9 +983,29 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
     // A reply that never fits its type is an unusable reply: an outage
     // on both tiers.
-    let unusable = format!("unusable reply: {last_failure}");
-    let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
-    fail(format!("corvid: {unusable}"), Some(caught), payload)
+    let (stop, caught) = refused_reply(&prompt_name, &last_failure, last_recorded_from.as_ref());
+    fail(stop, Some(caught), payload)
+}
+
+/// The stop, and the outage a `try` may take, for a reply `prompt_name`'s
+/// type refused for `reason`, as the interpreter says it
+/// (`naming_the_recorded_answer`). A reply read from the project's
+/// recorded answers (`recorded_from`) is a mistake in the project's own
+/// file: the stop names the file and the line to correct, and a fallback
+/// that answers in its place says so. A model's reply is the model's
+/// mistake, and a fallback takes it without a word.
+fn refused_reply(prompt_name: &str, reason: &str, recorded_from: Option<&crate::llm::recorded::RecordedSource>) -> (String, super::outage::Caught) {
+    let Some(source) = recorded_from else {
+        let unusable = format!("unusable reply: {reason}");
+        let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name, &unusable);
+        return (format!("corvid: {unusable}"), caught);
+    };
+    let reason = reason.strip_prefix(&format!("prompt `{prompt_name}`: ")).unwrap_or(reason);
+    let said = source.refused(prompt_name, reason);
+    let unusable = format!("unusable reply: {said}");
+    let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name, &unusable)
+        .said_by_fallback(crate::llm::recorded::fallback_notice(&said));
+    (format!("corvid: {unusable}"), caught)
 }
 
 /// Charges a call `declared` when its model's price charges nothing for

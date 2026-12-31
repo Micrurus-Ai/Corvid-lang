@@ -51,14 +51,11 @@ pub(in crate::lowering) const WEAK_BOX_TYPEINFO_SYMBOL: &str = "corvid_typeinfo_
 /// for string-less programs.
 pub(in crate::lowering) const STRING_TYPEINFO_SYMBOL: &str = "corvid_typeinfo_String";
 
-// Entry-agent helpers (argv decoding, result printing,
-// arity reporting, atexit). Called from the codegen-emitted `main`.
+// Entry-agent helpers (result printing, atexit). Called from the
+// codegen-emitted `main`; its arguments are read by the runtime's
+// `corvid_entry_argument`.
 
 pub(in crate::lowering) const ENTRY_INIT_SYMBOL: &str = "corvid_init";
-pub(in crate::lowering) const ENTRY_ARITY_MISMATCH_SYMBOL: &str = "corvid_arity_mismatch";
-pub(in crate::lowering) const PARSE_I64_SYMBOL: &str = "corvid_parse_i64";
-pub(in crate::lowering) const PARSE_F64_SYMBOL: &str = "corvid_parse_f64";
-pub(in crate::lowering) const PARSE_BOOL_SYMBOL: &str = "corvid_parse_bool";
 pub(in crate::lowering) const STRING_FROM_CSTR_SYMBOL: &str = "corvid_string_from_cstr";
 pub(in crate::lowering) const PRINT_I64_SYMBOL: &str = "corvid_print_i64";
 pub(in crate::lowering) const PRINT_BOOL_SYMBOL: &str = "corvid_print_bool";
@@ -103,8 +100,8 @@ pub(in crate::lowering) const PROMPT_CALL_TYPED_SYMBOL: &str = "corvid_prompt_ca
 /// args, temperature, top_p, max_tokens, prompt max_tokens, confidence
 /// floor, declared confidence, cache prefix,
 /// message roles, message count, messages, history argument, context
-/// windows, schema, item plan, plan length, typeinfos) -> Stream`: opens a
-/// streamed prompt's answer.
+/// windows, schema, item plan, plan length, typeinfos, image parameters)
+/// -> Stream`: opens a streamed prompt's answer.
 pub(in crate::lowering) const PROMPT_STREAM_OPEN_SYMBOL: &str = "corvid_prompt_stream_open";
 
 /// `corvid_stream_of_answer(prompt, answer, confidence, tokens, prompt
@@ -127,8 +124,9 @@ pub(in crate::lowering) const STREAM_NEXT_SYMBOL: &str = "corvid_stream_next";
 pub(in crate::lowering) const PROMPT_ROLLOUT_VARIANT_SYMBOL: &str = "corvid_prompt_rollout_variant";
 
 /// `corvid_prompt_select_by_requirements(prompt, capability,
-/// output_format, rendered, max_tokens) -> String`: the cheapest model
-/// that meets a prompt's requirements; the runtime records the selection.
+/// output_format, rendered, max_tokens, images) -> String`: the cheapest
+/// model that meets a prompt's requirements, each counting the prompt's
+/// images at its own ceiling; the runtime records the selection.
 pub(in crate::lowering) const PROMPT_SELECT_BY_REQUIREMENTS_SYMBOL: &str = "corvid_prompt_select_by_requirements";
 
 pub(in crate::lowering) const CITATION_CHECK_SYMBOL: &str =

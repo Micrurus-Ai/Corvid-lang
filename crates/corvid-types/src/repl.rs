@@ -75,6 +75,7 @@ fn type_ref(
         Type::RegexMatch => named_type("RegexMatch", span),
         Type::Segment => named_type("Segment", span),
         Type::TextChunk => named_type("TextChunk", span),
+        Type::Refused => named_type("Refused", span),
         Type::Embedding(of) => generic_type("Embedding", vec![named_type(of.model.clone(), span)], span),
         Type::ModelOutputs(outputs) => TypeRef::Qualified {
             alias: Ident::new(outputs.model.clone(), span),

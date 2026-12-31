@@ -10,6 +10,7 @@ use super::{
     program_warnings, typecheck_driver_file, Diagnostic, PythonFiles,
 };
 pub use corvid_codegen_cl::BuildTarget;
+use corvid_codegen_cl::route_runner::ServerRefusal;
 use corvid_ir::IrFile;
 use corvid_resolve::Resolved;
 use corvid_syntax::{lex, parse_file};
@@ -19,21 +20,26 @@ use std::path::{Path, PathBuf};
 mod models_beside;
 pub(crate) use models_beside::place_models_beside;
 mod python_beside;
+mod python_bundle;
 pub use python_beside::PythonNeeds;
-pub(crate) use python_beside::{place_python_beside, python_calls_fingerprint, undeclared_python};
+pub(crate) use python_beside::{bundled_for_the_built_program, place_python_beside, python_calls_fingerprint, undeclared_python};
 mod answers_beside;
 mod trust_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
+mod server_libraries;
 mod server_render;
+mod shared_server_build;
 mod live_socket_render;
+mod python_host_render;
+mod server_start_render;
 mod run_receipts_render;
 pub use catalog_descriptor::build_catalog_descriptor_for_source;
 use catalog_descriptor::emit_catalog_descriptor;
 use claim_coverage::validate_signed_claim_coverage;
 use server_render::{
-    render_axum_server_source, render_server_cargo_toml, server_binary_path_for, server_package_name,
+    render_axum_server_source, render_server_cargo_toml, HandlerFile, server_binary_path_for, server_package_name,
 };
 
 /// What a failed native build says. A program with no agent to start with
@@ -41,7 +47,7 @@ use server_render::{
 /// generator's and is named as one.
 fn native_build_failure(error: corvid_codegen_cl::CodegenError) -> anyhow::Error {
     match error.kind {
-        corvid_codegen_cl::CodegenErrorKind::NoEntryAgent(_) => anyhow::anyhow!("{error}"),
+        corvid_codegen_cl::CodegenErrorKind::NoEntryAgent(_) => crate::refused::refused(error.to_string()),
         _ => anyhow::anyhow!("native codegen failed: {error}"),
     }
 }
@@ -58,7 +64,52 @@ pub fn build_native_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<NativeBuildOutput> {
-    build_native_entry(source_path, extra_tool_libs, NativeProduct::Entry)
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::Entry, &NativeBuildOptions::default())
+}
+
+/// What a native build is given beyond its source and tools: today, the
+/// standalone Python a site with no network already downloaded.
+#[derive(Debug, Clone, Default)]
+pub struct NativeBuildOptions {
+    /// The file `corvid build --python-from` names: the standalone Python
+    /// `[python] bundle` declares, checked against the same pin as a
+    /// download. Refused when `corvid.toml` declares no bundle.
+    pub python_from: Option<PathBuf>,
+    /// `corvid build --for-tests`: the build is for tests, so what it
+    /// makes may be started with a test switch set
+    /// (`corvid_runtime::test_switches`). Not built yet: the mark this
+    /// puts in what is built, and the cache keys that tell a test build
+    /// from a plain one. Until then every built program reads the
+    /// switches, whatever this says.
+    pub for_tests: bool,
+}
+
+impl NativeBuildOptions {
+    /// The options of a build for tests, for a test that calls a build
+    /// function directly. Nothing in the environment asks for a test
+    /// build: a test asks here, or with `corvid build --for-tests`
+    /// (`corvid_test_paths::corvid_build_for_tests`).
+    pub fn for_tests() -> Self {
+        Self { for_tests: true, ..Self::default() }
+    }
+}
+
+/// [`build_native_to_disk`], with `options`.
+pub fn build_native_to_disk_with(
+    source_path: &Path,
+    extra_tool_libs: &[&Path],
+    options: &NativeBuildOptions,
+) -> anyhow::Result<NativeBuildOutput> {
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::Entry, options)
+}
+
+/// [`build_job_runner_to_disk`], with `options`.
+pub fn build_job_runner_to_disk_with(
+    source_path: &Path,
+    extra_tool_libs: &[&Path],
+    options: &NativeBuildOptions,
+) -> anyhow::Result<NativeBuildOutput> {
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::JobRunner, options)
 }
 
 /// Build `source_path` into a job runner (native durable jobs ND-2): one
@@ -72,7 +123,7 @@ pub fn build_job_runner_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<NativeBuildOutput> {
-    build_native_entry(source_path, extra_tool_libs, NativeProduct::JobRunner)
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::JobRunner, &NativeBuildOptions::default())
 }
 
 /// Which native binary a build produces.
@@ -90,11 +141,17 @@ fn build_native_entry(
     source_path: &Path,
     extra_tool_libs: &[&Path],
     product: NativeProduct,
+    options: &NativeBuildOptions,
 ) -> anyhow::Result<NativeBuildOutput> {
     let source = std::fs::read_to_string(source_path)
         .map_err(|e| anyhow::anyhow!("cannot read `{}`: {}", source_path.display(), e))?;
 
     let config = load_corvid_config_for(source_path);
+    // A standalone Python given for a project that bundles none is refused
+    // before anything is compiled, never ignored.
+    if let Some(refusal) = python_beside::python_from_without_bundle(config.as_ref(), options.python_from.as_deref()) {
+        anyhow::bail!(refusal);
+    }
     // Compiled as `corvid check` checks it, so the build shows the same
     // warnings, whether it builds or stops.
     let (checked, ir) = compile_checked_at_path(&source, source_path, config.as_ref());
@@ -103,7 +160,7 @@ fn build_native_entry(
         Err(diagnostics) => Ok(NativeBuildOutput {
             source,
             output_path: None,
-            server_routes: Vec::new(),
+            server_routes: Vec::new(), start_route_lines: Vec::new(),
             checks_tables: false,
             checks_python: false,
             diagnostics,
@@ -121,7 +178,7 @@ fn build_native_entry(
             let (durable, assistant_tools) = if serves_routes && !ir.actions.is_empty() {
                 match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
                     Ok(contract) => (contract.durable_action_names(), corvid_abi::assistant_tools::offered(&contract)),
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), start_route_lines: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 Default::default()
@@ -138,7 +195,11 @@ fn build_native_entry(
                 // A request that waits for approval is held as its
                 // arguments, an upload by its checksum with its file kept;
                 // one that cannot be held is refused.
-                let unheld: Vec<String> = durable.into_iter().chain(corvid_runtime::held_requests::unholdable_entry_points(&ir)).collect();
+                let unheld: Vec<ServerRefusal> = durable
+                    .into_iter()
+                    .chain(corvid_runtime::held_requests::unholdable_entry_points(&ir))
+                    .map(ServerRefusal::served_by_corvid_serve)
+                    .collect();
                 let routes = match corvid_codegen_cl::route_runner::runner_routes(&ir) {
                     Ok(routes) if unheld.is_empty() => Ok(routes),
                     Ok(_) => Err(unheld),
@@ -150,16 +211,18 @@ fn build_native_entry(
                         return Ok(NativeBuildOutput {
                             source,
                             output_path: None,
-                            server_routes: Vec::new(),
+                            server_routes: Vec::new(), start_route_lines: Vec::new(),
                             checks_tables: false,
                             checks_python: false,
                             diagnostics: refused
                                 .into_iter()
-                                .map(|reason| Diagnostic {
+                                .map(|refusal| Diagnostic {
                                     origin: None,
                                     span: corvid_ast::Span::new(0, 0),
-                                    message: format!("`{}` cannot be built as a server yet: {reason}", source_path.display()),
-                                    hint: Some("serve it with `corvid serve`, which runs every route and action".into()),
+                                    message: format!("`{}` cannot be built as a server yet: {}", source_path.display(), refusal.reason),
+                                    hint: refusal
+                                        .runs_under_corvid_serve
+                                        .then(|| "serve it with `corvid serve`, which runs it as written".into()),
                                     code: "E1002",
                                 })
                                 .collect(),
@@ -170,6 +233,11 @@ fn build_native_entry(
             } else {
                 Vec::new()
             };
+            if product == NativeProduct::Entry {
+                if let Some(no_entry) = ir.no_entry_agent_sentence(Some(source_path), corvid_ir::StartedBy::Build) {
+                    return Err(crate::refused::refused(no_entry));
+                }
+            }
             if product == NativeProduct::ServerEntry && !serves_routes {
                 // The wrapper launches the CLI entry point. Synthetic handlers
                 // take HTTP context supplied only by the source-backed router.
@@ -203,30 +271,24 @@ fn build_native_entry(
             } else {
                 crate::native_ability::native_refusal(judged, tools_supplied)
             };
-            // The message says where, and the diagnostic points there.
-            if let Err((reason, place)) = refusal.map_err(|refusal| (refusal.describe(judged, source_path, &source), refusal.location(judged, &source))) {
+            if let Err(refusal) = refusal {
                 return Ok(NativeBuildOutput {
-                    source,
                     output_path: None,
-                    server_routes: Vec::new(),
+                    server_routes: Vec::new(), start_route_lines: Vec::new(),
                     checks_tables: false,
                     checks_python: false,
-                    diagnostics: vec![Diagnostic {
-                        origin: place.as_ref().and_then(|located| Some((located.module.clone()?, located.source.clone()))),
-                        span: place.map_or(corvid_ast::Span::new(0, 0), |located| located.span),
-                        message: format!("`{}` cannot be built as native code yet: {reason}", source_path.display()),
-                        hint: Some(
-                            "run it with `corvid run`, serve it with `corvid serve`, or package it with `corvid build --target web`".into(),
-                        ),
-                        code: "E1001",
-                    }],
+                    diagnostics: vec![native_refusal_diagnostic(&refusal, judged, source_path, &source)],
+                    source,
                     warnings,
                 });
             }
             // A program that imports Python declares which Python it runs,
             // and this `corvid` has the plugin to put beside it, or the
             // build stops here, before anything is compiled.
-            let python = python_beside::PythonBuild::of(source_path, &ir, config.as_ref(), python_beside::installed_plugin)?;
+            let python = python_beside::PythonBuild::of(source_path, &ir, config.as_ref(), options.python_from.as_deref(), python_beside::installed_plugin)?;
+            if let Some(warning) = python_beside::unused_bundle(&ir, config.as_ref()) {
+                eprintln!("{warning}");
+            }
             let bin_dir = native_output_dir_for(source_path);
             let stem = source_path
                 .file_stem()
@@ -235,7 +297,11 @@ fn build_native_entry(
                 .to_string();
             let requested = match product {
                 NativeProduct::JobRunner => bin_dir.join(format!("{stem}-jobs")),
-                NativeProduct::Entry | NativeProduct::ServerEntry => bin_dir.join(&stem),
+                // A server's route runner has a name of its own, so a plain
+                // build of the same program never replaces it, nor it the
+                // program.
+                NativeProduct::ServerEntry => bin_dir.join(format!("{stem}-routes")),
+                NativeProduct::Entry => bin_dir.join(&stem),
             };
             // Production users pass `--with-tools-lib` to the CLI;
             // this path is the one hit by that flow and by tool-free
@@ -245,7 +311,9 @@ fn build_native_entry(
             // error that surfaces the missing tool by name.
             // A job runner checks them before it reads its job, as `corvid
             // jobs run` checks them before it takes work.
-            let checks_at_start = matches!(product, NativeProduct::JobRunner) || (matches!(product, NativeProduct::ServerEntry) && serves_routes);
+            // A plain program checks them before its entry agent runs, as
+            // `corvid run` checks them before it runs the program.
+            let checks_at_start = matches!(product, NativeProduct::JobRunner | NativeProduct::Entry) || (matches!(product, NativeProduct::ServerEntry) && serves_routes);
             let checked = if checks_at_start { declared_tables(&ir, &source, source_path) } else { Vec::new() };
             // What the migrations beside the built program must hold, from
             // the same function `corvid serve` asks. The program compiled
@@ -254,13 +322,19 @@ fn build_native_entry(
             let declared_schemas = if checks_at_start {
                 match crate::declared_schemas(&source, source_path) {
                     Ok(declared) => declared,
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), start_route_lines: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 corvid_runtime::tables::DeclaredSchemas::default()
             };
+            // A build for tests marks what it makes; only that honours a
+            // test switch (`corvid_runtime::test_switches`).
+            // The settings it carries, read once: what is recorded in the
+            // program is what is put beside it.
+            let settings = settings_to_carry(source_path)?;
+            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, settings: settings.recorded(), ..Default::default() };
             let produced = match product {
-                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas),
+                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas, built_for),
                 NativeProduct::ServerEntry if serves_routes => {
                     // Its signed-in routes are checked by the roles the
                     // program's `identity` block declares.
@@ -272,14 +346,21 @@ fn build_native_entry(
                     // The server asks its runner about these before it
                     // listens: the tables `corvid serve` checks at start.
                     let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone(), retries_answered_ms: ir.servers.iter().find_map(|server| server.retries_answered_ms), assistant_tools: assistant_tools.clone() };
-                    corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &facts)
+                    corvid_codegen_cl::build_route_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &facts, built_for)
                 }
-                NativeProduct::Entry | NativeProduct::ServerEntry => {
-                    corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
+                NativeProduct::Entry => {
+                    let start = corvid_codegen_cl::StartTables { checked: &checked, declared: &declared_schemas };
+                    corvid_codegen_cl::build_program_to_disk_with(&ir, &stem, &requested, extra_tool_libs, Some(start), built_for)
+                }
+                NativeProduct::ServerEntry => {
+                    // Its server asks it whether it is ready, and for its
+                    // contract, as it asks a route runner.
+                    let built_for = corvid_codegen_cl::BuiltFor { answers_server_checks: true, ..built_for };
+                    corvid_codegen_cl::build_native_to_disk_with(&ir, &stem, &requested, extra_tool_libs, built_for)
                 }
             }
             .map_err(native_build_failure)?;
-            carry_config_beside(source_path, &produced)?;
+            settings.put_beside(&produced)?;
             // And the certificate authorities that `corvid.toml` trusts.
             for placed in trust_beside::place_trust_beside(source_path, &produced)? {
                 eprintln!("placed certificate authority `{}` beside the binary", placed.display());
@@ -300,10 +381,18 @@ fn build_native_entry(
                     eprintln!("placed Python file `{}` beside the binary", file.display());
                 }
                 eprintln!("placed the Python plugin `{}` beside the binary", placed.plugin.display());
+                if let Some(bundle) = &placed.bundle {
+                    eprintln!("placed the standalone Python `{}` beside the binary", bundle.display());
+                }
+                // A bundle is checked against the program here, by the
+                // program's own start check, so an import it cannot serve
+                // stops the build, not the machine it is copied to.
+                python.check_bundle(&produced)?;
                 for line in python.needs.lines() {
                     eprintln!("{line}");
                 }
             }
+            let start_route_lines = if serves_routes { crate::start_routes::start_route_lines(&ir, signs_in(&server_routes, &source)) } else { Vec::new() };
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),
@@ -312,10 +401,24 @@ fn build_native_entry(
                 // server asks once before it listens.
                 checks_python: python.is_some() && serves_routes,
                 server_routes,
+                start_route_lines,
                 diagnostics: Vec::new(),
                 warnings,
             })
         }
+    }
+}
+
+/// The diagnostic a native build stops with for `refusal`: the message
+/// says where it is, and the diagnostic points there.
+fn native_refusal_diagnostic(refusal: &crate::native_ability::NativeRefusal, ir: &corvid_ir::IrFile, source_path: &std::path::Path, source: &str) -> Diagnostic {
+    let place = refusal.location(ir, source);
+    Diagnostic {
+        origin: place.as_ref().and_then(|located| Some((located.module.clone()?, located.source.clone()))),
+        span: place.map_or(corvid_ast::Span::new(0, 0), |located| located.span),
+        message: format!("`{}` cannot be built as native code yet: {}", source_path.display(), refusal.describe(ir, source_path, source)),
+        hint: Some("run it with `corvid run`, serve it with `corvid serve`, or package it with `corvid build --target web`".into()),
+        code: "E1001",
     }
 }
 
@@ -325,6 +428,9 @@ pub struct NativeBuildOutput {
     /// The routes a server build's route runner serves, by position;
     /// empty for any other build.
     pub server_routes: Vec<corvid_codegen_cl::route_runner::RunnerRoute>,
+    /// The routes the built server lists as it starts, in the words
+    /// `corvid serve` lists them (`crate::start_routes`).
+    pub start_route_lines: Vec<String>,
     /// Whether a server build's runner checks the program's tables before
     /// the server listens: it serves routes and declares a table.
     pub checks_tables: bool,
@@ -418,6 +524,21 @@ pub fn build_target_to_disk(
     extra_tool_libs: &[&Path],
     signing: Option<SigningRequest>,
 ) -> anyhow::Result<TargetBuildOutput> {
+    build_target_to_disk_with(source_path, target, emit_header, emit_abi_descriptor, extra_tool_libs, signing, &NativeBuildOptions::default())
+}
+
+/// [`build_target_to_disk`], with `options`: a build for tests marks the
+/// program or library it makes.
+pub fn build_target_to_disk_with(
+    source_path: &Path,
+    target: BuildTarget,
+    emit_header: bool,
+    emit_abi_descriptor: bool,
+    extra_tool_libs: &[&Path],
+    signing: Option<SigningRequest>,
+    options: &NativeBuildOptions,
+) -> anyhow::Result<TargetBuildOutput> {
+    let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, ..Default::default() };
     if signing.is_some() && !matches!(target, BuildTarget::Cdylib) {
         return Err(anyhow::anyhow!(
             "signing is only supported for cdylib targets — descriptor attestations are bound to the embedded cdylib descriptor symbol"
@@ -445,6 +566,27 @@ pub fn build_target_to_disk(
                 .unwrap_or("program")
                 .to_string();
             let requested = out_dir.join(&stem);
+            // A shared library that imports Python declares which Python it
+            // runs and has the plugin to put beside it, as a program does,
+            // or the build stops here. A static library is linked into its
+            // host's own executable, so it has no file of its own to keep
+            // its Python beside, and is refused by name.
+            let python = match target {
+                // A library carrying its own Python is not built yet: refused
+                // by name, never placed where the library would not look.
+                BuildTarget::Cdylib if config.as_ref().is_some_and(|config| config.python.bundle.is_some()) && frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => return Err(crate::refused::refused(format!(
+                    "`{}` imports Python and its `corvid.toml` declares `[python] bundle`, and a library cannot carry its own Python yet. \
+                     Declare the Python it opens with `[python] library` instead, or build a program or a server, which can carry it",
+                    source_path.display()
+                ))),
+                BuildTarget::Cdylib => python_beside::PythonBuild::of(source_path, &frontend.ir, config.as_ref(), None, python_beside::installed_plugin)?,
+                BuildTarget::Staticlib if frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => return Err(crate::refused::refused(format!(
+                    "`{}` imports Python, and a static library cannot call Python yet: it has no file of its own to keep its Python \
+                     files and plugin beside. Build it with `--target cdylib`",
+                    source_path.display()
+                ))),
+                _ => None,
+            };
             let catalog_descriptor = if matches!(target, BuildTarget::Cdylib) {
                 Some(emit_catalog_descriptor(source_path, &frontend)?)
             } else {
@@ -478,14 +620,22 @@ pub fn build_target_to_disk(
             };
             let signed = attestation_bytes.is_some();
             let produced = match target {
-                BuildTarget::Native => corvid_codegen_cl::build_native_to_disk(
-                    &frontend.ir,
-                    &stem,
-                    &requested,
-                    extra_tool_libs,
-                ),
+                BuildTarget::Native => {
+                    // The program checks its tables before it starts, as a
+                    // program `corvid build` makes does.
+                    let checked = declared_tables(&frontend.ir, &source, source_path);
+                    let declared = crate::declared_schemas(&source, source_path)
+                        .map_err(|diagnostics| anyhow::anyhow!("{}", crate::render_all_pretty(&diagnostics, source_path, &source)))?;
+                    let start = corvid_codegen_cl::StartTables { checked: &checked, declared: &declared };
+                    corvid_codegen_cl::build_program_to_disk_with(&frontend.ir, &stem, &requested, extra_tool_libs, Some(start), built_for)
+                }
                 BuildTarget::Cdylib | BuildTarget::Staticlib => {
-                    corvid_codegen_cl::build_library_to_disk(
+                    // Its calls check its tables until they are ready, as a
+                    // built program checks them before it starts.
+                    let checked = declared_tables(&frontend.ir, &source, source_path);
+                    let declared = crate::declared_schemas(&source, source_path)
+                        .map_err(|diagnostics| anyhow::anyhow!("{}", crate::render_all_pretty(&diagnostics, source_path, &source)))?;
+                    corvid_codegen_cl::build_checked_library_to_disk_with(
                         &frontend.ir,
                         &stem,
                         &requested,
@@ -495,6 +645,8 @@ pub fn build_target_to_disk(
                             .as_ref()
                             .map(|descriptor| descriptor.embedded_bytes.as_slice()),
                         attestation_bytes.as_deref(),
+                        Some(corvid_codegen_cl::StartTables { checked: &checked, declared: &declared }),
+                        built_for,
                     )
                 }
             }
@@ -503,6 +655,20 @@ pub fn build_target_to_disk(
             // beside its own file when it starts (NL-2b, NL-5).
             for placed in place_models_beside(source_path, &frontend.ir, &produced)? {
                 eprintln!("placed model `{}` beside `{}`", placed.display(), produced.display());
+            }
+            // And its Python: the project's files, the plugin and the
+            // `corvid.toml` that says which Python, all beside the library,
+            // where its first call looks for them.
+            if let Some(python) = &python {
+                let placed = python.place_beside_library(&produced)?;
+                carry_config_beside(source_path, &produced)?;
+                for file in &placed.files {
+                    eprintln!("placed Python file `{}` beside the library", file.display());
+                }
+                eprintln!("placed the Python plugin `{}` beside the library", placed.plugin.display());
+                for line in python.needs.library_lines() {
+                    eprintln!("{line}");
+                }
             }
 
             let header_path = if emit_header {
@@ -655,7 +821,7 @@ pub fn build_wasm_with_component_locations(
 
 /// Every table the program declares, as the runtime describes it: the
 /// tables `corvid serve` checks before it listens
-/// (`serve_cmd::missing_tables`), and a built server's runner and a job
+/// (`tables_at_start`), and a built server's runner and a job
 /// runner check the same.
 pub fn declared_tables(ir: &corvid_ir::IrFile, source: &str, source_path: &Path) -> Vec<corvid_runtime::tables::DeclaredTable> {
     crate::program_tables(ir, source, source_path)
@@ -677,29 +843,79 @@ fn server_build_cargo() -> std::ffi::OsString {
 /// Rust program around the compiled handlers with cargo, so it needs Rust;
 /// a plain `corvid build` and the built server itself do not. The refusal
 /// says so, with the line that installs Rust, before any work is done.
-pub fn server_build_toolchain_status() -> Result<(), String> {
-    let found = std::process::Command::new(server_build_cargo())
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if found {
-        Ok(())
-    } else {
-        Err(SERVER_BUILD_NEEDS_RUST.to_string())
+pub fn server_build_toolchain_status() -> Result<(), ServerToolchainMissing> {
+    toolchain_status_of(&server_build_cargo())
+}
+
+/// Why a server build cannot run here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerToolchainMissing {
+    /// cargo cannot be started: Rust is not installed.
+    NotInstalled,
+    /// cargo is there and did not run; the first line it said.
+    DidNotRun(String),
+}
+
+impl std::fmt::Display for ServerToolchainMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotInstalled => f.write_str(SERVER_BUILD_NEEDS_RUST),
+            Self::DidNotRun(said) => write!(f, "{SERVER_BUILD_CARGO_FAILED} `cargo --version` said: {said}"),
+        }
     }
 }
 
+/// [`server_build_toolchain_status`] for the cargo `cargo` names. A cargo
+/// that cannot be started is not installed. One that starts and fails,
+/// such as rustup's with no toolchain chosen for this home folder, is
+/// there: it is refused in its own words, never called missing.
+fn toolchain_status_of(cargo: &std::ffi::OsStr) -> Result<(), ServerToolchainMissing> {
+    let ran = std::process::Command::new(cargo)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output();
+    match ran {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let said = said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("nothing");
+            Err(ServerToolchainMissing::DidNotRun(said.to_string()))
+        }
+        Err(_) => Err(ServerToolchainMissing::NotInstalled),
+    }
+}
+
+/// What a server build is told when cargo is there and does not run.
+pub const SERVER_BUILD_CARGO_FAILED: &str = "`corvid build --target server` compiles a small Rust program around your handlers with cargo, and cargo is installed here but did not run. With rustup, `rustup default stable` chooses a toolchain for this home folder; then build again.";
+
 /// What a server build without Rust is told, and what `corvid doctor` says.
 pub const SERVER_BUILD_NEEDS_RUST: &str = "`corvid build --target server` needs Rust: it compiles a small Rust program around your handlers with cargo, which is not installed here. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` (or see https://rustup.rs), then build again. The first server build also downloads Rust libraries from crates.io. A plain `corvid build`, and the built server once made, need no Rust.";
+
+/// Whether a built server signs people in: a program with routes and an
+/// `identity` block does, through its runner.
+fn signs_in(server_routes: &[corvid_codegen_cl::route_runner::RunnerRoute], source: &str) -> bool {
+    !server_routes.is_empty() && crate::declared_identity(source).is_some()
+}
 
 pub fn build_server_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<ServerBuildOutput> {
-    server_build_toolchain_status().map_err(anyhow::Error::msg)?;
-    let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry)?;
+    build_server_to_disk_with(source_path, extra_tool_libs, &NativeBuildOptions::default())
+}
+
+/// [`build_server_to_disk`], with `options`.
+pub fn build_server_to_disk_with(
+    source_path: &Path,
+    extra_tool_libs: &[&Path],
+    options: &NativeBuildOptions,
+) -> anyhow::Result<ServerBuildOutput> {
+    server_build_toolchain_status().map_err(|missing| anyhow::Error::msg(missing.to_string()))?;
+    // Refused here, before any work, when the shared folder cannot be used.
+    let shared_build_folder = shared_server_build::cargo_arguments()?;
+    let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry, options)?;
     let Some(handler_path) = native.output_path else {
         return Ok(ServerBuildOutput {
             source: native.source,
@@ -721,7 +937,7 @@ pub fn build_server_to_disk(
     std::fs::create_dir_all(source_rs.parent().expect("server source dir"))?;
     // A program with routes and an `identity` block signs people in through
     // its runner.
-    let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
+    let signs_in = signs_in(&native.server_routes, &native.source);
     // A program whose `identity` block declares `delegation: up_to` lets a
     // person grant an assistant some of their actions (`/__delegations`).
     let grants = signs_in && crate::declared_identity(&native.source).is_some_and(|identity| identity.delegation.is_some());
@@ -767,11 +983,11 @@ pub fn build_server_to_disk(
             for script in &project.scripts {
                 let route = format!("/target/wasm/{}", script.name);
                 if answers(&route) {
-                    anyhow::bail!("{}", crate::project_event_scripts::asset_route_taken(&route));
+                    return Err(crate::refused::refused(crate::project_event_scripts::asset_route_taken(&route)));
                 }
                 let copy = assets.join(script.name);
                 std::fs::write(&copy, &script.bytes)?;
-                scripts.push((script.name, script.mime, server_render::ServedBytes::File(copy.canonicalize()?)));
+                scripts.push((script.name, script.mime, server_render::ServedBytes::File(copy.canonicalize()?, corvid_runtime::asset_tag::digest(&script.bytes))));
             }
             let tag = |name: &str| project.bytes(name).map_or(String::new(), |bytes| corvid_runtime::page_forms::script_tag(name, bytes));
             server_render::ServedEventScripts { scripts, events_tag: tag("events.js"), quantity_tag: tag("events.quantity.js") }
@@ -783,22 +999,51 @@ pub fn build_server_to_disk(
             quantity_tag: String::new(),
         },
     };
+    // The script a page that streams loads is served at its own address,
+    // which a route cannot take, as `corvid serve` refuses it.
+    if answers(corvid_runtime::page_stream::SCRIPT_PATH) {
+        anyhow::bail!("route path `{}` is reserved for the browser streaming module", corvid_runtime::page_stream::SCRIPT_PATH);
+    }
+    // The project's public assets, chosen by the rule `corvid serve` follows
+    // (`corvid_runtime::web_assets`), embedded in the server from a copy
+    // beside its source.
+    let mut assets = Vec::new();
+    if let Some(root) = corvid_runtime::web_assets::project_root(source_path) {
+        let public = server_dir.join("public");
+        for (name, mime) in corvid_runtime::web_assets::list(root)? {
+            let route = format!("/assets/{name}");
+            if answers(&route) {
+                anyhow::bail!("GET {route} is already declared and cannot serve a public asset");
+            }
+            let bytes = std::fs::read(root.join("assets").join(&name))?;
+            std::fs::create_dir_all(&public)?;
+            let copy = public.join(&name);
+            std::fs::write(&copy, &bytes)?;
+            assets.push((name, mime, server_render::ServedBytes::File(copy.canonicalize()?, corvid_runtime::asset_tag::digest(&bytes))));
+        }
+    }
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref()))?;
+    let handler_digest = file_sha256(&handler_path)?;
+    let handler_file = HandlerFile { beside: &handler_beside, digest: &handler_digest, built_for_tests: options.for_tests };
+    std::fs::write(&source_rs, render_axum_server_source(&handler_file, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets, &native.start_route_lines))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
         render_server_cargo_toml(&package, live.is_some()),
     )?;
+    // The libraries at the versions Corvid ships, never the newest that day.
+    std::fs::write(server_dir.join("Cargo.lock"), server_libraries::cargo_lock(&package, live.is_some()))?;
 
     let output = std::process::Command::new(server_build_cargo())
         .arg("build")
         .arg("--release")
+        .arg("--locked")
         .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(server_dir.join("Cargo.toml"))
+        .args(&shared_build_folder)
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|err| anyhow::anyhow!("{SERVER_BUILD_NEEDS_RUST} (cargo could not be started: {err})"))?;
@@ -824,6 +1069,7 @@ pub fn build_server_to_disk(
             output_path.display()
         )
     })?;
+    shared_server_build::remove_what_was_compiled_for(&package, &server_dir.join("Cargo.toml"));
 
     Ok(ServerBuildOutput {
         source: native.source,
@@ -939,6 +1185,17 @@ pub(super) fn target_output_dir_for(source_path: &Path, target: BuildTarget) -> 
     }
 }
 
+/// The SHA-256 of `path`'s bytes, read a piece at a time: a route runner is
+/// large, and is never held in memory whole.
+fn file_sha256(path: &Path) -> anyhow::Result<[u8; 32]> {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    std::fs::File::open(path)
+        .and_then(|mut file| std::io::copy(&mut file, &mut hasher))
+        .map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
+    Ok(hasher.finalize().into())
+}
+
 /// The path from directory `from` to `to`, both as they are on disk, so a
 /// server can find its handlers from its own folder.
 fn path_from(from: &Path, to: &Path) -> anyhow::Result<PathBuf> {
@@ -991,24 +1248,48 @@ pub fn wasm_output_dir_for(source_path: &Path) -> PathBuf {
 /// project without one leaves no file there, so an earlier build's copy is
 /// never read after the project dropped it.
 fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> {
-    let Some(dir) = binary.parent() else { return Ok(()) };
-    let beside = dir.join("corvid.toml");
-    // A project file that does not parse is refused, never taken for no
-    // file, which would remove the copy beside the binary.
+    settings_to_carry(source_path)?.put_beside(binary)
+}
+
+/// The project's `corvid.toml`, read once, as a build carries it: the
+/// program records its SHA-256 and holds the file beside it to that when
+/// it starts (`corvid_runtime::ffi_bridge::build_mark`), and these bytes
+/// are what is put there. A project file that does not parse is refused,
+/// never taken for no file, which would remove the copy beside the binary.
+struct SettingsToCarry(Option<(PathBuf, Vec<u8>)>);
+
+fn settings_to_carry(source_path: &Path) -> anyhow::Result<SettingsToCarry> {
     match crate::config_loader::project_config_for(source_path)? {
         Some((project_file, _)) => {
-            std::fs::copy(&project_file, &beside).map_err(|error| {
-                anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())
-            })?;
+            let bytes = std::fs::read(&project_file).map_err(|error| anyhow::anyhow!("read `{}`: {error}", project_file.display()))?;
+            Ok(SettingsToCarry(Some((project_file, bytes))))
         }
-        None if beside.exists() => {
-            std::fs::remove_file(&beside).map_err(|error| {
-                anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())
-            })?;
-        }
-        None => {}
+        None => Ok(SettingsToCarry(None)),
     }
-    Ok(())
+}
+
+impl SettingsToCarry {
+    /// What the program records of them.
+    fn recorded(&self) -> corvid_codegen_cl::CarriedSettings {
+        match &self.0 {
+            Some((_, bytes)) => corvid_codegen_cl::CarriedSettings::file(&corvid_runtime::python_calls::sha256_hex(bytes)),
+            None => corvid_codegen_cl::CarriedSettings::NoFile,
+        }
+    }
+
+    /// Put them beside `binary`, or remove a file an earlier build left
+    /// there when the project has none.
+    fn put_beside(&self, binary: &Path) -> anyhow::Result<()> {
+        let Some(dir) = binary.parent() else { return Ok(()) };
+        let beside = dir.join("corvid.toml");
+        match &self.0 {
+            Some((project_file, bytes)) => std::fs::write(&beside, bytes)
+                .map_err(|error| anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())),
+            None if beside.exists() => std::fs::remove_file(&beside)
+                .map_err(|error| anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())),
+            None => Ok(()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1038,6 +1319,65 @@ mod carried_config_tests {
             Ok(output) => panic!("a program with no `main` was built: {:?}", output.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()),
             Err(error) => error.to_string(),
         };
+        assert_eq!(
+            said,
+            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: first, second"
+        );
+    }
+
+    /// What a plain build of `program` says when it stops.
+    fn a_plain_build_says(program: &str) -> (std::path::PathBuf, String) {
+        let project = tempfile::tempdir().unwrap();
+        let source = project.path().join("desk.cor");
+        std::fs::write(&source, program).unwrap();
+        let said = match super::build_native_to_disk(&source, &[]) {
+            Ok(output) => panic!("a program with no `main` was built: {:?}", output.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()),
+            Err(error) => error.to_string(),
+        };
+        (source, said)
+    }
+
+    /// A person who wrote a server and built it with a plain `corvid build`
+    /// was told to name an agent `main`, and their calcs and actions were
+    /// listed as agents. The build they want is the server's, so the
+    /// message gives that line, and names only agents as agents.
+    #[test]
+    fn a_plain_build_of_a_server_program_gives_the_server_build_line() {
+        let (source, said) = a_plain_build_says(
+            "calc doubled(n: Int) -> Int:\n    return n + n\n\nagent greeting() -> String:\n    return \"hello\"\n\nagent farewell() -> String:\n    return \"goodbye\"\n\naction count(n: Int) -> Int requires anyone:\n    return doubled(n)\n\ntraces: none\n\nserver desk:\n    route GET \"/\" -> json String:\n        return greeting()\n",
+        );
+        assert_eq!(
+            said,
+            format!(
+                "this program declares a server. Build the server with:\n    corvid build {} --target server\nA plain `corvid build` makes a program that starts with an agent named `main`, and this program has none. Its agents: greeting, farewell",
+                source.display()
+            )
+        );
+    }
+
+    /// A program with actions and no `server` block is served by a built
+    /// server too, so it is given the same line.
+    #[test]
+    fn a_plain_build_of_a_program_with_only_actions_gives_the_server_build_line() {
+        let (source, said) = a_plain_build_says(
+            "calc doubled(n: Int) -> Int:\n    return n + n\n\naction count(n: Int) -> Int requires anyone:\n    return doubled(n)\n\naction recount(n: Int) -> Int requires anyone:\n    return doubled(n)\n",
+        );
+        assert_eq!(
+            said,
+            format!(
+                "this program declares actions, which a server serves. Build the server with:\n    corvid build {} --target server\nA plain `corvid build` makes a program that starts with an agent named `main`, and this program has none.",
+                source.display()
+            )
+        );
+    }
+
+    /// A calc is not an agent: a program with no server is told its agents,
+    /// and its calcs are not among them.
+    #[test]
+    fn a_build_with_no_main_does_not_call_a_calc_an_agent() {
+        let (_, said) = a_plain_build_says(
+            "calc doubled(n: Int) -> Int:\n    return n + n\n\nagent first() -> Int:\n    return doubled(1)\n\nagent second() -> Int:\n    return doubled(2)\n",
+        );
         assert_eq!(
             said,
             "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: first, second"
@@ -1080,5 +1420,35 @@ mod path_from_tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("main"), b"").unwrap();
         assert_eq!(path_from(&server, &bin.join("main")).unwrap(), Path::new("..").join("bin").join("main"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod toolchain_status_tests {
+    use super::{toolchain_status_of, SERVER_BUILD_NEEDS_RUST};
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A cargo that runs and fails, as rustup's does with no toolchain
+    /// chosen for this home folder, is there: it is not called missing,
+    /// and its own words are passed on.
+    #[test]
+    fn a_cargo_without_a_toolchain_is_not_called_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cargo = dir.path().join("cargo");
+        std::fs::write(&cargo, "#!/bin/sh\necho \"error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured.\" >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = toolchain_status_of(cargo.as_os_str()).unwrap_err().to_string();
+        assert!(!refused.contains("which is not installed here"), "{refused}");
+        assert!(refused.contains("cargo is installed here but did not run"), "{refused}");
+        assert!(refused.ends_with("`cargo --version` said: error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured."), "{refused}");
+    }
+
+    /// A cargo that is not there is not installed.
+    #[test]
+    fn a_missing_cargo_is_called_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = toolchain_status_of(dir.path().join("cargo").as_os_str()).unwrap_err();
+        assert_eq!(refused, super::ServerToolchainMissing::NotInstalled);
+        assert_eq!(refused.to_string(), SERVER_BUILD_NEEDS_RUST);
     }
 }

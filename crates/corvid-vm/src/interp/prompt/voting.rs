@@ -57,7 +57,7 @@ impl<'ir> Interpreter<'ir> {
             }
         }
 
-        let prompt_tokens = super::super::effect_compose::estimate_tokens(&rendered);
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(&rendered), super::images_sent(arg_values));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -94,7 +94,7 @@ impl<'ir> Interpreter<'ir> {
         }
 
         for (model_name, _) in &requests {
-            self.require_price_under_budget(model_name, span)?;
+            self.require_price_under_budget(model_name, true, span)?;
         }
         let ensemble_start = std::time::Instant::now();
         let mut join_set = JoinSet::new();
@@ -120,18 +120,23 @@ impl<'ir> Interpreter<'ir> {
             })?;
             let response =
                 response.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-            let result = self.decode_prompt_response(
-                prompt,
-                callee_name,
-                arg_values,
-                &rendered,
-                &model_name,
-                response.value,
-                response.usage,
-                response.confidence,
-                response.calibration.map(|c| c.actual_correct),
-                span,
-            )?;
+            let recorded_from = response.recorded_from;
+            let charged_model = response.answered_by.unwrap_or_else(|| model_name.clone());
+            let result = self
+                .decode_prompt_response(
+                    prompt,
+                    callee_name,
+                    arg_values,
+                    &rendered,
+                    &model_name,
+                    &charged_model,
+                    response.value,
+                    response.usage,
+                    response.confidence,
+                    response.calibration.map(|c| c.actual_correct),
+                    span,
+                )
+                .map_err(|refused| super::cost::naming_the_recorded_answer(refused, callee_name, recorded_from.as_ref()))?;
             member_results[index] = Some((model_name, result));
         }
 
@@ -160,12 +165,11 @@ impl<'ir> Interpreter<'ir> {
         let mut total_cost = member_results
             .iter()
             .try_fold(super::super::Decimal::ZERO, |total, (_, result)| super::super::add_spend(total, result.cost, span))?;
-        let mut total_tokens: u64 = member_results.iter().map(|(_, result)| result.tokens).sum();
-        let min_confidence = member_results
-            .iter()
-            .map(|(_, result)| result.confidence)
-            .fold(1.0_f64, f64::min);
-        let combined_confidence = min_confidence * vote.agreement_rate;
+        // What the answer measures is the runtime's rule, which native
+        // code calls too.
+        let measures: Vec<(f64, u64)> = member_results.iter().map(|(_, result)| (result.confidence, result.tokens)).collect();
+        let combined_confidence = corvid_runtime::ensemble_measure(&measures, vote.agreement_rate, None).confidence;
+        let mut escalated = None;
         let disagreed = vote.agreement_rate < 1.0 - f64::EPSILON;
         let mut escalated_to = None;
         let (winner_value, final_confidence) = if disagreed {
@@ -180,6 +184,7 @@ impl<'ir> Interpreter<'ir> {
                     None,
                     span,
                 )?;
+                self.require_price_under_budget(&selected_model, true, span)?;
                 let response = self
                     .runtime
                     .call_llm_cacheable(
@@ -199,20 +204,25 @@ impl<'ir> Interpreter<'ir> {
                     )
                     .await
                     .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-                let result = self.decode_prompt_response(
-                    prompt,
-                    callee_name,
-                    arg_values,
-                    &rendered,
-                    &selected_model,
-                    response.value,
-                    response.usage,
-                    response.confidence,
-                    response.calibration.map(|c| c.actual_correct),
-                    span,
-                )?;
+                let recorded_from = response.recorded_from;
+                let charged_model = response.answered_by.unwrap_or_else(|| selected_model.clone());
+                let result = self
+                    .decode_prompt_response(
+                        prompt,
+                        callee_name,
+                        arg_values,
+                        &rendered,
+                        &selected_model,
+                        &charged_model,
+                        response.value,
+                        response.usage,
+                        response.confidence,
+                        response.calibration.map(|c| c.actual_correct),
+                        span,
+                    )
+                    .map_err(|refused| super::cost::naming_the_recorded_answer(refused, callee_name, recorded_from.as_ref()))?;
                 total_cost = super::super::add_spend(total_cost, result.cost, span)?;
-                total_tokens += result.tokens;
+                escalated = Some((result.confidence, result.tokens));
                 escalated_to = Some(selected_model);
                 (result.value, result.confidence)
             } else {
@@ -282,7 +292,7 @@ impl<'ir> Interpreter<'ir> {
             value: winner_value,
             cost: total_cost,
             confidence: final_confidence,
-            tokens: total_tokens,
+            tokens: corvid_runtime::ensemble_measure(&measures, vote.agreement_rate, escalated).tokens,
             cost_charged: false,
         })
     }

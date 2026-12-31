@@ -38,6 +38,7 @@ mod local_prompts;
 mod priced_budgets;
 mod model_imports;
 mod python_files;
+mod python_functions;
 mod unreported_load_errors;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config};
@@ -287,8 +288,9 @@ pub(crate) fn lower_driver_file(
 }
 
 /// [`lower_driver_file`], with what the compiler has to say that is not an
-/// error: a constant expression it left for run time. `corvid check`
-/// shows these with the warnings.
+/// error: a `@budget` it could not check, and a constant expression it left
+/// for run time. Every command that compiles a program shows these with
+/// its warnings.
 pub(crate) fn lower_driver_file_with_notes(
     file: &File,
     resolved: &Resolved,
@@ -324,8 +326,15 @@ pub(crate) fn lower_driver_file_with_notes(
             .collect();
         Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules, project: project.clone() }))
     });
-    // Native code keys a module's models by its path from here (NL-6).
-    ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+    // Native code keys a module's models by its path from here (NL-6), and
+    // a job names an imported agent by it. A file named without a folder
+    // (`app.cor`) has the empty path as its parent, which is the current
+    // directory: the empty path names no directory, so no module path is
+    // found under it.
+    ir.root_dir = source_path
+        .and_then(|path| path.parent())
+        .map(|dir| if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir })
+        .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
     ir.source_path = source_path.map(|path| path.canonicalize().unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())));
     // Each model import carries the file the driver opened (B51), so the
     // run uses the same model or tokenizer the program was checked against.
@@ -355,7 +364,8 @@ pub(crate) fn lower_driver_file_with_notes(
             );
         }
     }
-    diagnostics.extend(priced_budgets::priced_budget_diagnostics(file, resolved, typechecked, &ir));
+    let budgets = priced_budgets::priced_budget_diagnostics(file, resolved, typechecked, &ir);
+    diagnostics.extend(budgets.errors);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -364,7 +374,10 @@ pub(crate) fn lower_driver_file_with_notes(
     let constants = constant_calls::evaluate_constant_calls(&ir, source);
     if constants.errors.is_empty() {
         constant_calls::mark_rules_that_refuse_empty_text(&mut ir);
-        Ok((ir, constants.notes))
+        // A budget the compiler could not check is said with the notes,
+        // which every command and the editor show as warnings.
+        let not_in_python = python_functions::not_in_their_file(file, source_path, typechecked.modules.as_ref());
+        Ok((ir, budgets.warnings.into_iter().chain(constants.notes).chain(not_in_python).collect()))
     } else {
         Err(constants.errors)
     }

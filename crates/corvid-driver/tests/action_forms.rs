@@ -209,11 +209,28 @@ fn no_input_of_a_form_can_take_the_form_numbers_name() {
     assert!(json.is_empty(), "a record read as JSON is not a form: {json:#?}");
 }
 
+/// `corvid_back`, the field a form drawn again after a refusal carries the
+/// page it came from in, is reserved in the same words.
+#[test]
+fn no_input_of_a_form_can_take_the_name_of_the_page_it_came_from() {
+    let found = errors("action tag(corvid_back: String) -> String requires anyone:\n    return corvid_back\n");
+    assert!(
+        found.iter().any(|e| e.contains("has an input named `corvid_back`, the field a form for an action carries the page it came from in")),
+        "{found:#?}"
+    );
+    let route = "type Tagged:\n    corvid_back: String\n\ntraces: none\n\nserver api:\n    route POST \"/save\" form Tagged -> html:\n        return \"saved\"\n";
+    let found = errors(route);
+    assert!(
+        found.iter().any(|e| e.contains("field `corvid_back` is reserved: a form carries the page it came from under that name; rename the field")),
+        "{found:#?}"
+    );
+}
+
 /// The rule holds for an action whose input record is declared in another
 /// file: its form carries the same hidden fields.
 #[test]
 fn an_imported_input_record_cannot_take_a_name_of_the_forms_own() {
-    for reserved in ["corvid_csrf", "corvid_form"] {
+    for reserved in ["corvid_csrf", "corvid_form", "corvid_back"] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("kinds.cor"), format!("public type Tagged:\n    {reserved}: String\n")).unwrap();
         let main = format!("import \"./kinds\" use Tagged\n\naction tag(t: Tagged) -> String requires anyone:\n    return t.{reserved}\n");
@@ -292,4 +309,22 @@ agent page() -> String:
     .await;
     assert!(html.contains(r#"<input required type="number" step="any" data-corvid-unreadable="Write a number." name="grams" value="2.0">"#), "{html}");
     assert!(html.contains(r#"<input type="hidden" name="grams" value="0.5">"#), "{html}");
+}
+
+/// A form sends a field under its JSON key, so the key cannot be a name a
+/// form keeps for itself either: for an action's one input record, and for
+/// a route's form record. The same record read as JSON is not refused.
+#[test]
+fn no_field_of_a_form_can_be_sent_under_a_name_the_form_keeps() {
+    let record = "type Tagged:\n    @json(key: \"corvid_csrf\")\n    token: String\n\n";
+    let found = errors(&format!("{record}action tag(t: Tagged) -> String requires anyone:\n    return t.token\n"));
+    assert!(found.iter().any(|e| e.contains("has an input named `corvid_csrf`, the field a form for an action carries its CSRF token in")), "{found:#?}");
+    let route = |body: &str| format!("{record}traces: none\n\nserver api:\n    route POST \"/save\" {body} Tagged -> html:\n        return \"saved\"\n");
+    let found = errors(&route("form"));
+    assert!(
+        found.iter().any(|e| e.contains("field `token` has the JSON key `corvid_csrf`, which is reserved: a form carries its CSRF token under that name; give the field another key")),
+        "{found:#?}"
+    );
+    let json = errors(&route("body"));
+    assert!(json.is_empty(), "a record read as JSON is not a form: {json:#?}");
 }

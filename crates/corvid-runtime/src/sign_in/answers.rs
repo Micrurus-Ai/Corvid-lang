@@ -96,14 +96,16 @@ pub struct CallbackQuery {
 
 /// `GET /auth/{provider}/login` — mint PKCE/state/nonce, store the
 /// single-use login state, and 302 to the provider's authorize URL.
-/// `host` is the request's `Host`, for the callback address when no public
-/// base URL is configured.
-pub fn login(ctx: &AuthContext, provider: &str, host: Option<&str>) -> SignInAnswer {
+/// The provider sends the person back to the server's public address,
+/// never to one read from the request.
+pub fn login(ctx: &AuthContext, provider: &str) -> SignInAnswer {
     let Some(config) = ctx.providers.get(provider).cloned() else {
         return SignInAnswer::text(404, "unknown login provider");
     };
+    let Some(redirect_uri) = callback_redirect_uri(ctx, provider) else {
+        return no_public_address();
+    };
     let material = LoginMaterial::generate();
-    let redirect_uri = callback_redirect_uri(ctx, host, provider);
     let is_oidc = matches!(config.verification, IdentityVerification::Oidc { .. });
 
     let state_row = OAuthStateCreate {
@@ -147,7 +149,7 @@ pub fn login(ctx: &AuthContext, provider: &str, host: Option<&str>) -> SignInAns
 /// async server runs it off its executor.
 /// `cookie_header` is the request's `Cookie` header, which may carry the
 /// page to return to.
-pub fn callback(ctx: &AuthContext, provider: &str, query: CallbackQuery, host: Option<&str>, cookie_header: Option<&str>) -> SignInAnswer {
+pub fn callback(ctx: &AuthContext, provider: &str, query: CallbackQuery, cookie_header: Option<&str>) -> SignInAnswer {
     let Some(config) = ctx.providers.get(provider).cloned() else {
         return SignInAnswer::text(404, "unknown login provider");
     };
@@ -157,7 +159,9 @@ pub fn callback(ctx: &AuthContext, provider: &str, query: CallbackQuery, host: O
     let (Some(code), Some(state)) = (query.code, query.state) else {
         return SignInAnswer::text(400, "callback is missing code or state");
     };
-    let redirect_uri = callback_redirect_uri(ctx, host, provider);
+    let Some(redirect_uri) = callback_redirect_uri(ctx, provider) else {
+        return no_public_address();
+    };
     let trace_id = format!("oauth-callback-{}", random_token());
     match run_callback(ctx, &config, provider, &code, &state, &redirect_uri, &trace_id) {
         Ok(login) => signed_in(ctx, &login, cookie_header),
@@ -332,7 +336,7 @@ fn run_callback(
             let expires_ms = identity.access_expires_in.map(|secs| at.saturating_add(secs.saturating_mul(1000)));
             let refresh = identity.refresh_token.clone().filter(|_| ctx.refreshed_providers.contains(provider));
             if let Err(error) = ctx.caller_tokens.keep(&provisioned.actor.id, provider, token, expires_ms, refresh) {
-                eprintln!("corvid serve: a provider token could not be stored, so it lasts only until a restart: {error}");
+                say!("corvid serve: a provider token could not be stored, so it lasts only until a restart: {error}");
             }
         }
     }
@@ -388,7 +392,7 @@ pub fn logout(ctx: &AuthContext, cookie_header: Option<&str>) -> SignInAnswer {
             let actor = &resolution.session.actor_id;
             if matches!(ctx.auth.has_live_session(actor, at), Ok(false)) {
                 if let Err(error) = ctx.caller_tokens.forget(actor) {
-                    eprintln!("corvid serve: the kept tokens of a person who signed out could not be removed: {error}");
+                    say!("corvid serve: the kept tokens of a person who signed out could not be removed: {error}");
                 }
             }
         }
@@ -429,12 +433,20 @@ pub fn session(ctx: &AuthContext, cookie_header: Option<&str>) -> SignInAnswer {
     }
 }
 
-/// The provider `redirect_uri` — the configured public base URL, else
-/// derived from the request `Host` header (http for local dev).
-fn callback_redirect_uri(ctx: &AuthContext, host: Option<&str>, provider: &str) -> String {
-    let base = ctx.public_base_url.clone().unwrap_or_else(|| format!("http://{}", host.unwrap_or("localhost")));
-    let base = base.trim_end_matches('/');
-    format!("{base}/auth/{provider}/callback")
+/// The provider `redirect_uri`, under the server's public address, or
+/// `None` without one. It is never built from the request: its `Host` and
+/// `X-Forwarded-Host` are whatever the caller wrote, and a provider would
+/// send the person, with their sign-in code, wherever this says. A server
+/// whose provider sign-in can run refuses to start without the address
+/// (`public_address::refusal`), so `None` is only reached by a context
+/// built some other way.
+fn callback_redirect_uri(ctx: &AuthContext, provider: &str) -> Option<String> {
+    let base = ctx.public_base_url.as_deref()?.trim_end_matches('/');
+    Some(format!("{base}/auth/{provider}/callback"))
+}
+
+fn no_public_address() -> SignInAnswer {
+    SignInAnswer::text(500, "sign-in cannot run: this server was not given its public address (CORVID_PUBLIC_URL)")
 }
 
 fn session_cookie(ctx: &AuthContext, token: &str, max_age_secs: u64) -> String {

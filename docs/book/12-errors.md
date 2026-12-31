@@ -87,6 +87,13 @@ denied approval, an exceeded budget) still stop the run, so a fallback
 can never hide one. The failure may happen any number of calls inside
 the body; with `retry`, the body runs again before the fallback is used.
 
+A value that breaks its field's rule is a bug in this sense. With
+`row: Int where between(1, 40)`, building `Seat(99)` stops the run, and a
+`try … else` around it does not catch it. When the value comes from
+outside and may break the rule, ask the rule first:
+`Seat.row.check(value)` gives a `Result` to `match` on. See
+[Ask a rule before storing](05-types.md#ask-a-rule-before-storing).
+
 Compiled programs catch outages from tool, connector and prompt calls
 the same way, `match` arms and guards included. A `try` that can reach
 a failing call inside a lambda runs on the interpreter for now, and
@@ -257,6 +264,7 @@ type Move:
 traces: none
 
 server board:
+    timeout: 30s
     route GET "/spend/{amount: Int}" -> json Result<Int, String>:
         if path.amount > 10:
             return Err("too much")
@@ -274,6 +282,12 @@ A browser that asks for the answer as a page is shown the error's own
 words with the same status. The author writes nothing for this: the
 status comes from the declared error type, which the compiler knows.
 
+Those words are the text you returned, or for a case of an error type,
+its name and the text it holds: `BadPhone("too short")` is shown as "Bad
+phone: too short", and `ShiftFull(3)` as "Shift full." A conflict says
+what happened: "Someone changed it first." To say more, return a
+`String`, or draw the page yourself in a route that answers `html`.
+
 Everything that describes the app says the same, because it reads the
 same rule:
 
@@ -290,6 +304,27 @@ same rule:
   Any other refusal, such as input that does not fit (`400`) or a
   caller who may not (`403`), is thrown: a `CorvidError` in TypeScript,
   a `CorvidHTTPError` in Python.
+
+One error is not returned to a client as an `Err`: the built-in
+[`Refused`](05-types.md#ask-a-rule-before-storing), which the server
+answers `400`, as it answers any refused input. The clients type such a
+call as its `Ok` alone, and throw the refusal. `error.refused` lists each
+refused value, whether the server or the action refused it, so one
+handler shows every sentence beside its field:
+
+```ts
+try {
+  const answer = await api.add_person(name);
+  show(answer.ok);
+} catch (error) {
+  if (!(error instanceof CorvidError) || error.refused.length === 0) throw error;
+  for (const { path, message } of error.refused) showBeside(path, message);
+}
+```
+
+In Python it is `except CorvidHTTPError as error`, then
+`for refused in error.refused`, with `refused.path` and
+`refused.message`. The list is empty for any other error.
 
 A case of an error choice can name its own status:
 

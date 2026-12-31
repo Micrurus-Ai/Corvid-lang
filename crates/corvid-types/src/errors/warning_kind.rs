@@ -55,6 +55,11 @@ pub enum TypeWarningKind {
     /// A parameter the function's body never reads. A name that starts
     /// with `_` says it is unused on purpose and is not warned about.
     UnusedParameter { function: String, parameter: String },
+    /// A function imported from one of the project's own Python files,
+    /// whose name is nowhere in that file, so every call to it fails when
+    /// it runs. A warning, not an error, because Python can make a name
+    /// while it runs, which the compiler does not see.
+    PythonFunctionNotInFile { function: String, file: String, nearest: Option<String> },
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
     /// It compiles for the same period.
     LambdaKeywordDeprecated,
@@ -66,6 +71,12 @@ pub enum TypeWarningKind {
     /// own leaves a screen reader to guess the voice. A warning, not an
     /// error, for the period `docs/stability.md` gives.
     PagesSayNoLanguage { server: String },
+    /// A server that does not say how long a request may run. Until it
+    /// does, `corvid serve` sets no limit and a built server keeps
+    /// `CORVID_HANDLER_TIMEOUT_MS`, as before. A warning for the period
+    /// `docs/stability.md` gives, then an error: a time limit is a
+    /// consequential policy, so it is declared, never assumed.
+    ServerSetsNoTimeLimit { server: String },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -73,7 +84,7 @@ pub enum TypeWarningKind {
     /// stops the program when it has too many. A warning, not an error,
     /// because a program that stores only what it rounded is correct where
     /// the compiler cannot see it.
-    AmountNotBoundedForCurrency { amount: Option<String>, currency: String, digits: Option<u8> },
+    AmountNotBoundedForCurrency { amount: Option<String>, currency: String, digits: Option<u8>, allowed: Option<u8> },
     /// `Float` arithmetic that stops the run every time it is reached:
     /// written entirely as constants with no finite answer (`1.0 / 0.0`,
     /// `1e308 * 10.0`), or divided by a written zero. A warning, not an
@@ -122,10 +133,12 @@ impl TypeWarningKind {
             Self::FnKeywordDeprecated { .. } => "W0211",
             Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
-            Self::TypeWithOptionsDeprecated { .. } => "W0216",
+            Self::TypeWithOptionsDeprecated { .. } => "W0217",
             Self::PagesSayNoLanguage { .. } => "W0702",
+            Self::ServerSetsNoTimeLimit { .. } => "W0704",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
+            Self::PythonFunctionNotInFile { .. } => "W0216",
             Self::ReviewerRuleMissing { .. } => "W0102",
             Self::UntrustedMcpCallWithoutApproval { .. } => "W0103",
             Self::IrreversibleEffectWithoutTrust { .. } => "W0104",
@@ -139,7 +152,7 @@ impl TypeWarningKind {
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0216"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704", "W0217"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -226,18 +239,28 @@ impl TypeWarningKind {
             Self::IrreversibleEffectWithoutTrust { effect } => format!(
                 "the effect `{effect}` cannot be undone (`reversible: false`) and does not say who may perform it, so any tool or agent that uses it runs it with nobody asked"
             ),
+            Self::ServerSetsNoTimeLimit { server } => format!(
+                "server `{server}` sets no time limit for a request"
+            ),
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
-            Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
+            Self::AmountNotBoundedForCurrency { amount, currency, digits, allowed } => {
                 let amount = amount.as_ref().map_or_else(|| "this amount".to_string(), |amount| format!("`{amount}`"));
                 let shows = match digits {
                     Some(digits) => format!("{currency} shows ({})", crate::checker::digits_in_words(*digits)),
                     None => format!("`{currency}` shows"),
                 };
-                format!(
-                    "nothing bounds how many digits after the point {amount} has, and `format_currency` stops the program when an amount has more than {shows}"
-                )
+                // The source bounds it, at more than the currency shows, or
+                // nothing does.
+                let has = match allowed {
+                    Some(allowed) => format!("{amount} can have up to {} after the point", crate::checker::digits_in_words(*allowed)),
+                    None => format!("nothing bounds how many digits after the point {amount} has"),
+                };
+                format!("{has}, and `format_currency` stops the program when an amount has more than {shows}")
+            }
+            Self::PythonFunctionNotInFile { function, file, .. } => {
+                format!("`{file}` has nothing named `{function}`, so a call to it fails when it runs")
             }
             Self::FloatArithmeticAlwaysStops { reason } => {
                 format!("this arithmetic stops the run every time it is reached: {reason}")
@@ -303,10 +326,13 @@ impl TypeWarningKind {
             Self::IrreversibleEffectWithoutTrust { effect } => Some(format!(
                 "add one line to `effect {effect}`: `trust: human_required` (a person approves each call, with `approve`), `trust: supervisor_required` (a supervisor approves), or `trust: autonomous` (it runs with nobody asked). This compiles for now and stops compiling in a release on or after 2027-06-25"
             )),
+            Self::ServerSetsNoTimeLimit { .. } => Some(
+                "write `timeout: 30s` in the server, or `timeout: none` for no limit; a route or an action may write its own `timeout:` as its first line. `corvid upgrade` writes `timeout: 30s` for you. This compiles for now and stops compiling in a release on or after 2027-06-30".into(),
+            ),
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),
-            Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
+            Self::AmountNotBoundedForCurrency { amount, currency, digits, .. } => {
                 let amount = amount.clone().unwrap_or_else(|| "(...)".to_string());
                 Some(match digits {
                     Some(digits) => format!(
@@ -317,6 +343,10 @@ impl TypeWarningKind {
                     ),
                 })
             }
+            Self::PythonFunctionNotInFile { nearest, .. } => Some(match nearest {
+                Some(nearest) => format!("did you mean `{nearest}`? The name after `fn` is the Python function's own"),
+                None => "write the function in that file, or correct the name after `fn`, which is the Python function's own".to_string(),
+            }),
             Self::FloatArithmeticAlwaysStops { .. } => Some(
                 "check the divisor or the size first and say what the answer is then, such as `None` for \"no value yet\"".into(),
             ),

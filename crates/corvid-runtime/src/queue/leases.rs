@@ -102,55 +102,62 @@ impl DurableQueueRuntime {
             ));
         }
         let lease_expires = now.saturating_add(ttl_ms.max(1));
-        for candidate in self
-            .list()?
-            .into_iter()
-            .filter(|job| eligible_to_lease(job, now))
-        {
-            if !self.concurrency_allows(&candidate.task, now)? {
+        let lease_error = |err: rusqlite::Error| RuntimeError::Other(format!("failed to lease durable queue job: {err}"));
+        let mut conn = self.conn.lock().unwrap();
+        // An idle poll only reads: the queue is written to, and other
+        // connections made to wait, only when a job can be leased.
+        let any_ready: bool = conn
+            .query_row(&format!("select exists(select 1 from queue_jobs where {READY_TO_LEASE})"), params![now as i64], |row| row.get(0))
+            .map_err(lease_error)?;
+        if !any_ready {
+            return Ok(None);
+        }
+        // Choosing a job, counting the leases a concurrency limit allows
+        // and taking the lease are one transaction that holds the
+        // database's write lock from its start. Two workers, threads of
+        // one process or connections of two, can then never both count
+        // "one place free" and both take it. They were separate statements
+        // once, and a declared limit could be exceeded.
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(lease_error)?;
+        // The ready jobs, oldest first: their ids and tasks, not their
+        // payloads.
+        let ready: Vec<(String, String)> = {
+            let mut stmt = tx
+                .prepare(&format!("select id, task from queue_jobs where {READY_TO_LEASE} order by created_ms, id"))
+                .map_err(lease_error)?;
+            let rows = stmt.query_map(params![now as i64], |row| Ok((row.get(0)?, row.get(1)?))).map_err(lease_error)?;
+            rows.collect::<Result<_, _>>().map_err(lease_error)?
+        };
+        if !concurrency_allows(&tx, None, now)? {
+            return Ok(None);
+        }
+        // Nothing changes inside the transaction until a job is leased, so
+        // each task's limit is counted once.
+        let mut task_allows: BTreeMap<String, bool> = BTreeMap::new();
+        for (id, task) in ready {
+            let allowed = match task_allows.get(&task) {
+                Some(allowed) => *allowed,
+                None => {
+                    let allowed = concurrency_allows(&tx, Some(&task), now)?;
+                    task_allows.insert(task, allowed);
+                    allowed
+                }
+            };
+            if !allowed {
                 continue;
             }
-            let updated = self
-                .conn
-                .lock()
-                .unwrap()
-                .execute(
-                    "update queue_jobs
-                     set status = 'leased', lease_owner = ?2, lease_expires_ms = ?3, updated_ms = ?4
-                     where id = ?1
-                       and (
-                         status in ('pending', 'retry_wait', 'provider_wait')
-                         or (status = 'leased' and coalesce(lease_expires_ms, 0) <= ?4)
-                       )",
-                    params![candidate.id, worker_id, lease_expires as i64, now as i64],
-                )
-                .map_err(|err| {
-                    RuntimeError::Other(format!("failed to lease durable queue job: {err}"))
-                })?;
-            if updated == 1 {
-                return self.get(&candidate.id);
-            }
+            tx.execute(
+                "update queue_jobs
+                 set status = 'leased', lease_owner = ?2, lease_expires_ms = ?3, updated_ms = ?4
+                 where id = ?1",
+                params![id, worker_id, lease_expires as i64, now as i64],
+            )
+            .map_err(lease_error)?;
+            let job = Self::read_job(&tx, &id)?;
+            tx.commit().map_err(lease_error)?;
+            return Ok(job);
         }
         Ok(None)
-    }
-
-    fn concurrency_allows(&self, task: &str, now: u64) -> Result<bool, RuntimeError> {
-        let conn = self.conn.lock().unwrap();
-        let global_limit = read_concurrency_limit(&conn, "global")?;
-        if let Some(limit) = global_limit {
-            let active = count_active_leases(&conn, None, now)?;
-            if active >= limit {
-                return Ok(false);
-            }
-        }
-        let scope = format!("task:{task}");
-        if let Some(limit) = read_concurrency_limit(&conn, &scope)? {
-            let active = count_active_leases(&conn, Some(task), now)?;
-            if active >= limit {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     pub fn complete_leased(
@@ -307,6 +314,44 @@ impl DurableQueueRuntime {
         Ok(updated == 1)
     }
 
+    /// Whether `worker_id` holds the lease on job `id` now.
+    pub fn holds_lease(&self, id: &str, worker_id: &str) -> Result<bool, RuntimeError> {
+        Ok(self.get(id)?.is_some_and(|job| job.status == QueueJobStatus::Leased && job.lease_owner.as_deref() == Some(worker_id)))
+    }
+
+    /// Keep why `worker_id` stopped work on job `id` it had leased: it no
+    /// longer holds the lease (`crate::held_lease`). Written as the job's
+    /// `lease_lost` audit event, naming what the job is now; the job itself
+    /// is not changed, because it is not this worker's. Returns the reason.
+    pub fn record_lease_lost(&self, id: &str, worker_id: &str) -> Result<String, RuntimeError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = crate::sqlite_writes::begin(&mut conn)
+            .map_err(|err| RuntimeError::Other(format!("failed to record a lost lease: {err}")))?;
+        let job = Self::read_job(&tx, id)?;
+        let (status_after, reason) = match &job {
+            Some(job) if job.status == QueueJobStatus::Leased => match job.lease_owner.as_deref() {
+                Some(owner) => ("leased", format!("the lease ran out before it was renewed, and `{owner}` took the job")),
+                None => ("leased", "the lease ran out before it was renewed".to_string()),
+            },
+            Some(job) => (job.status.as_str(), format!("the job became `{}` while it ran", job.status.as_str())),
+            None => ("missing", "the job is no longer in the queue".to_string()),
+        };
+        insert_job_audit_event(&tx, id, "lease_lost", worker_id, None, "leased", status_after, Some(&reason), now_ms())?;
+        tx.commit().map_err(|err| RuntimeError::Other(format!("failed to record a lost lease: {err}")))?;
+        Ok(reason)
+    }
+
+    /// The reason kept when `worker_id` last lost its lease on job `id`
+    /// ([`Self::record_lease_lost`]), for the worker to say.
+    pub fn lease_lost_reason(&self, id: &str, worker_id: &str) -> Option<String> {
+        self.job_audit_events(id)
+            .ok()?
+            .into_iter()
+            .rev()
+            .find(|event| event.event_kind == "lease_lost" && event.actor == worker_id)
+            .and_then(|event| event.reason)
+    }
+
     /// Release a leased job that is waiting for something outside the
     /// program (batch requests BR-2): it runs again at `until_ms`, and its
     /// attempts are unchanged, because waiting is not failing.
@@ -372,17 +417,23 @@ fn count_active_leases(
     Ok(count.max(0) as u64)
 }
 
-fn eligible_to_lease(job: &QueueJob, now: u64) -> bool {
-    match job.status {
-        QueueJobStatus::Pending | QueueJobStatus::RetryWait | QueueJobStatus::ProviderWait => {
-            job.next_run_ms.map(|next| next <= now).unwrap_or(true)
-        }
-        QueueJobStatus::Leased => job
-            .lease_expires_ms
-            .map(|expires| expires <= now)
-            .unwrap_or(true),
-        _ => false,
-    }
+/// Which jobs can be leased at `?1`, as a condition on `queue_jobs`: one
+/// waiting whose time has come, or one whose lease ran out.
+const READY_TO_LEASE: &str = "((status in ('pending', 'retry_wait', 'provider_wait') and coalesce(next_run_ms, 0) <= ?1)
+    or (status = 'leased' and coalesce(lease_expires_ms, 0) <= ?1))";
+
+/// Whether a concurrency limit leaves room for one more lease at `now`:
+/// the limit on `task`, or the queue's own for `None`. Asked inside the
+/// transaction that takes the lease.
+fn concurrency_allows(conn: &Connection, task: Option<&str>, now: u64) -> Result<bool, RuntimeError> {
+    let scope = match task {
+        Some(task) => format!("task:{task}"),
+        None => "global".to_string(),
+    };
+    Ok(match read_concurrency_limit(conn, &scope)? {
+        Some(limit) => count_active_leases(conn, task, now)? < limit,
+        None => true,
+    })
 }
 
 #[cfg(test)]

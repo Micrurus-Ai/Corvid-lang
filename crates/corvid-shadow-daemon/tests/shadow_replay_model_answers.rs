@@ -41,6 +41,7 @@ async fn record_trace(source_path: &Path, trace_dir: &Path) -> PathBuf {
             .approver(Arc::new(ProgrammaticApprover::always_yes()))
             .trace_to(trace_dir),
         recorded_answers,
+        &corvid_runtime::test_switches::Honoured::none(),
     )
     .build();
     let ir = compile_to_ir(SRC).expect("source compiles");

@@ -297,6 +297,7 @@ mod tests {
             upload_format: None,
             policy: None,
             verified: None,
+            timeout: None,
             span: span(),
         }
     }
@@ -305,7 +306,7 @@ mod tests {
         IrFile {
             root_dir: None,
             source_path: None,
-            agent_sources: Default::default(),
+            agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
             sources: None,
@@ -327,6 +328,7 @@ mod tests {
                 retries_answered_ms: None,
                 runs_at_once: None,
                 page_language: None,
+                timeout: None,
                 span: span(),
             }],
             models: vec![],

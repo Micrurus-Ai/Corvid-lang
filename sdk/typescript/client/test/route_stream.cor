@@ -48,7 +48,11 @@ agent submit_message(req: Delta) -> Delta uses send_external:
 type Search:
     label: String
 
+type Shelf:
+    name: String where len_between(2, 60)
+
 server feed_app:
+    timeout: 30s
     @approval(role: "reviewer", risk: "external_message", data: "private", expires_ms: 900000, max_cost_usd: $5.0, irreversible: true)
     route POST "/send" body Delta -> json Delta uses send_external requires authenticated:
         return submit_message(body)
@@ -58,6 +62,8 @@ server feed_app:
         return body
     route POST "/nested" body Delta -> json Result<Result<Delta, String>, String>:
         return Ok(Ok(body))
+    route GET "/shelves/{name}" -> json Result<String, Refused>:
+        return Shelf.name.check(path.name)
     route POST "/echo" body Delta -> json Delta:
         return body
     route POST "/form" form Delta -> html:

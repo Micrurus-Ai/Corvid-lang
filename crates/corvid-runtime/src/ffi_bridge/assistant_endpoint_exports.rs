@@ -132,9 +132,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         }
         None => (authorize(table, &signed_in, &format!("POST {MCP_PATH}"), request.credentials).actor.id, None),
     };
-    let Ok(asked) = serde_json::from_slice::<Value>(&body) else {
-        answer_envelope(200, answers::error(Value::Null, answers::PARSE_ERROR, "the request is not JSON"));
-    };
+    let answers::Asked { request: asked, repeated_arguments } = answers::read_request(&body).unwrap_or_else(|refused| answer_envelope(200, refused));
     let Some(id) = asked.get("id").cloned() else {
         // A notification, such as `notifications/initialized`, has no reply.
         send_answer(crate::sign_in::answers::SignInAnswer { status: 202, location: None, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Empty });
@@ -172,6 +170,10 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
             // `allow`; every other call waits for the person.
             let grant_allows = grant.as_ref().is_none_or(|grant| grant.mode_for(&tool.name) == Some(crate::DelegationMode::Allow));
             let arguments = asked["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let whole = table.actions_with_policy().any(|(entry, _)| entry.name() == tool.name && entry.takes_one_record());
+            if let Some(refused) = answers::arguments_given_twice(&repeated_arguments, whole) {
+                answer_envelope(200, answers::result(id, refused));
+            }
             let hold = (!(tool.allows && grant_allows)).then(crate::sign_in::pkce::random_token);
             // What the assistant says about its call, from the call's
             // `_meta`, never its arguments, by the rule `corvid serve`
@@ -234,7 +236,7 @@ fn decide(table: &RouteTable, decision: &Decide, credentials: Credentials) -> ! 
 fn did_not_run(confirmed: &ConfirmedCall, reason: &str) {
     let Ok(store) = super::action_endpoint_exports::activity_store() else { return };
     if let Some(failure) = crate::assistant_confirmations::did_not_run(&store, confirmed.activity.as_deref(), reason, now_ms()) {
-        eprintln!("corvid: the activity store failed: {failure}");
+        say!("corvid: the activity store failed: {failure}");
     }
 }
 
@@ -243,7 +245,7 @@ fn did_not_run(confirmed: &ConfirmedCall, reason: &str) {
 fn told(route: &str, done: crate::delegation_grants::Done) {
     super::route_runner_exports::record_in_its_run("POST", route, done.traces);
     for failure in done.store_failures {
-        eprintln!("corvid: the activity store failed: {failure}");
+        say!("corvid: the activity store failed: {failure}");
     }
 }
 

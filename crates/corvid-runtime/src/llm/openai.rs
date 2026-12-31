@@ -31,18 +31,27 @@ impl OpenAiAdapter {
         Self {
             api_key: api_key.into(),
             base_url: OPENAI_DEFAULT_BASE.to_string(),
-            client: build_client(),
+            client: build_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
 
     pub fn with_base_url(mut self, base: impl Into<String>) -> Self {
         self.base_url = base.into();
+        crate::known_secrets::note_address(&self.base_url);
+        self
+    }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = build_client(trust);
         self
     }
 }
 
-fn build_client() -> reqwest::Client {
-    reqwest::Client::builder()
+fn build_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust
+        .client_builder()
         .timeout(Duration::from_secs(60))
         .build()
         .expect("reqwest client builds with default config")
@@ -102,13 +111,13 @@ impl LlmAdapter for OpenAiAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "openai".into(),
-                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(e)),
+                    message: crate::http_trust::send_failure(e, "POST"),
                 })?;
 
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "openai".into(),
-                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
+                message: format!("reading response body failed: {}", crate::library_error::message(&e)),
             })?;
 
             if !status.is_success() {
@@ -130,6 +139,11 @@ impl LlmAdapter for OpenAiAdapter {
 
     fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
         Some(self)
+    }
+
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn LlmAdapter>> {
+        let adapter = OpenAiAdapter { api_key: self.api_key.clone(), base_url: self.base_url.clone(), client: build_client(trust) };
+        Some(std::sync::Arc::new(adapter))
     }
 }
 
@@ -198,7 +212,7 @@ async fn stream_chat_text(
     body["stream"] = json!(true);
     body["stream_options"] = json!({"include_usage":true});
     let fail = move |message: String| RuntimeError::AdapterFailed { adapter: name.into(), message };
-    let response = request.json(&super::written_order::NameBeforeContents(&body)).send().await.map_err(|e| fail(crate::http_redact::redacted(e).to_string()))?;
+    let response = request.json(&super::written_order::NameBeforeContents(&body)).send().await.map_err(|e| fail(crate::http_trust::send_failure(e, "POST")))?;
     if !response.status().is_success() {
         return Err(fail(format!("HTTP {}: {}", response.status(), response.text().await.unwrap_or_default())));
     }
@@ -377,6 +391,10 @@ pub(crate) fn extract_usage(parsed: &Value) -> TokenUsage {
     }
 }
 
+/// A message as OpenAI reads it. An image is sent with no `detail`, so
+/// OpenAI's `auto` applies: the ceilings Corvid counts an image at for an
+/// OpenAI model (`corvid_ast::image_token_ceiling`) are `auto`'s, and they
+/// change with it if a `detail` is ever sent.
 fn message_json(m: &crate::llm::LlmMessage) -> serde_json::Value {
     if m.images.is_empty() { return json!({"role":m.role,"content":m.content}); }
     let mut parts = vec![json!({"type":"text","text":m.content})];
@@ -390,6 +408,21 @@ fn message_json(m: &crate::llm::LlmMessage) -> serde_json::Value {
 mod tests {
     use super::*;
     use crate::llm::LlmRequest;
+
+    /// The image ceilings for OpenAI models are `auto`'s, so an image is
+    /// sent with no `detail`.
+    #[test]
+    fn an_image_is_sent_with_no_detail() {
+        let message = crate::llm::LlmMessage {
+            role: "user".into(),
+            content: "Say what is in [image].".into(),
+            images: vec![crate::llm::PromptImage { media_type: "image/png".into(), data_base64: "AAAA".into() }],
+        };
+        let sent = message_json(&message);
+        let image = &sent["content"][1];
+        assert_eq!(image["type"], "image_url");
+        assert!(image["image_url"].get("detail").is_none(), "{sent}");
+    }
 
     #[test]
     fn handles_gpt_and_o_series_models() {

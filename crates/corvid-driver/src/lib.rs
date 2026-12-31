@@ -9,6 +9,8 @@ pub mod add_dimension;
 pub mod agent_graph;
 pub mod adversarial;
 pub mod approver;
+pub mod approve_reach;
+pub mod start_routes;
 pub mod connector_startup;
 pub mod contract_closure;
 mod contract_time;
@@ -23,6 +25,7 @@ mod dimension_registry;
 pub mod mcp_codegen;
 pub mod modules;
 pub mod public_failure;
+pub mod refused;
 pub mod request_limits;
 pub use corvid_codegen_wasm::FORM_CONTROLS_JS;
 /// Whether native builds can link on this machine; the same discovery the
@@ -41,6 +44,7 @@ mod package_policy;
 mod package_registry;
 mod package_version;
 mod native_ability;
+mod run_engine;
 mod native_cache;
 mod standard_tools;
 mod render;
@@ -52,6 +56,7 @@ pub mod declaration_text;
 pub mod program_requirements;
 pub mod run_error;
 mod table_schema;
+pub mod tables_at_start;
 pub use table_schema::{declared_databases, declared_schemas, program_tables, sealed_tables, table_schemas, DeclaredDatabase};
 pub use program_requirements::{program_requirements, NeededWhen, ProgramRequirements, RequiredVariable, VariableReader};
 
@@ -96,7 +101,8 @@ pub use effect_diff::{
 pub use meta_verify::{
     render_meta_report, verify_counterexample_corpus, Counterexample, MetaKind, MetaVerdict, CORPUS,
 };
-pub use native_ability::{native_ability, native_ability_with_tools, NativeRefusal, NotNativeReason};
+pub use native_ability::{native_ability, native_ability_with_tools, native_refusals_in_words, NativeRefusal, NotNativeReason};
+pub use run_engine::REPORT_AT;
 pub use render::{render_all_pretty, render_all_pretty_warnings, render_pretty, show_warnings};
 pub use spec_check::{
     extract_spec_examples, render_spec_report, verify_spec_examples, Expectation, SpecExample,
@@ -157,10 +163,10 @@ pub use replay::{
 pub use replay_job::replay_job_from_source;
 pub use trace_fresh::run_fresh_from_source_async;
 pub use build::{
-    build_catalog_descriptor_for_source, build_job_runner_to_disk, declared_tables, build_native_to_disk, build_target_to_disk,
-    build_server_to_disk, server_build_toolchain_status, SERVER_BUILD_NEEDS_RUST, build_wasm_to_disk, build_wasm_with_component_locations, component_location, wasm_output_dir_for, AbiBuildOutput,
+    build_catalog_descriptor_for_source, build_job_runner_to_disk, declared_tables, build_native_to_disk, build_target_to_disk, build_target_to_disk_with,
+    build_server_to_disk, server_build_toolchain_status, ServerToolchainMissing, SERVER_BUILD_CARGO_FAILED, SERVER_BUILD_NEEDS_RUST, build_wasm_to_disk, build_wasm_with_component_locations, component_location, wasm_output_dir_for, AbiBuildOutput,
     BuildTarget, NativeBuildOutput, ServerBuildOutput, SigningRequest, TargetBuildOutput,
-    WasmBuildOutput, PythonNeeds,
+    WasmBuildOutput, PythonNeeds, NativeBuildOptions, build_native_to_disk_with, build_job_runner_to_disk_with, build_server_to_disk_with,
 };
 pub use diagnostic::{summarize_diagnostics, Diagnostic};
 pub use law::{
@@ -169,7 +175,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_with_target, source_for_trace, trace_dir_for,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, build_or_get_cached_native_for_tests, interpreter_runtime, load_run_environment, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_showing_engine, run_with_target, source_for_trace, trace_dir_for,
     CachedNativeBinary, PrepareBuiltProgramError, RunError, RunTarget,
 };
 pub use scaffold::{
@@ -239,38 +245,30 @@ pub async fn run_ir_answering_page(
     if ir.agents.is_empty() {
         return Err(RunError::NoAgents);
     }
-    let chosen_name = match agent {
-        Some(name) => {
-            if !ir.agents.iter().any(|a| a.name == name) {
-                return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) });
+    let chosen = match agent {
+        Some(name) => match ir.agents.iter().find(|a| a.name == name) {
+            Some(named) => named,
+            None => return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) }),
+        },
+        // The agent a built program starts with too: the only one, or
+        // `main`. It is run as found, never looked up again by its name,
+        // which an imported module's agent may share.
+        None => match ir.entry_agent() {
+            Some(entry) => entry,
+            None => {
+                return Err(RunError::AmbiguousAgent {
+                    said: ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Run).unwrap_or_default(),
+                })
             }
-            name.to_string()
-        }
-        None => {
-            if ir.agents.len() == 1 {
-                ir.agents[0].name.clone()
-            } else {
-                // Prefer an agent named `main` if one exists.
-                if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
-                    main.name.clone()
-                } else {
-                    return Err(RunError::AmbiguousAgent { available: own_agents(ir), has_server: !ir.servers.is_empty() });
-                }
-            }
-        }
+        },
     };
-    let chosen = ir
-        .agents
-        .iter()
-        .find(|a| a.name == chosen_name)
-        .expect("agent presence checked above");
     if agent.is_none() && chosen.return_ty.mentions_secret() {
         return Err(RunError::EntryReturnsSecret { agent: chosen.name.clone() });
     }
     if args.is_empty() && !chosen.params.is_empty() {
         return Err(RunError::NeedsArgs {
             agent: chosen.name.clone(),
-            expected: chosen.params.len(),
+            params: chosen.params.iter().map(|param| param.name.clone()).collect(),
         });
     }
     corvid_vm::run_agent_answering_page(ir, &chosen.name, args, runtime)

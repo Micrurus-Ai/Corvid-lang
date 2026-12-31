@@ -53,7 +53,7 @@ pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value, du
         if let Some((header, key)) = &key {
             post = post.header(*header, key.as_str());
         }
-        match post.send() {
+        match post.send().map_err(|error| corvid_runtime::library_error::message(&error)) {
             // The first attempt with this key still runs: wait, then ask
             // again for its answer.
             Ok(answer) if answer.status() == reqwest::StatusCode::CONFLICT && attempt < attempts => {
@@ -61,11 +61,11 @@ pub(crate) fn call(remote: &Remote<'_>, path: &str, body: &serde_json::Value, du
             }
             Ok(answer) => break answer,
             Err(error) if attempt < attempts => {
-                eprintln!("the connection to `{url}` dropped ({error}); sending the same call again, which the server answers once");
+                eprintln!("the connection to `{}` dropped ({error}); sending the same call again, which the server answers once", corvid_text::library_error::addresses_without_credentials(&url));
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }
             Err(error) => {
-                eprintln!("error: cannot reach `{url}`: {error}");
+                eprintln!("error: cannot reach `{}`: {error}", corvid_text::library_error::addresses_without_credentials(&url));
                 return Ok(1);
             }
         }

@@ -69,11 +69,12 @@ async fn it_stands_alone_in_either_order_and_on_a_parameter() {
 }
 
 /// A form's one-line field holds the rule in the browser with a
-/// `pattern`. A box of several lines carried the same attribute, which
-/// HTML does not define on a `textarea`; it keeps `required` and its least
-/// length, and the server's check decides.
+/// `pattern`, which says the rule's length too. HTML does not define that
+/// attribute on a `textarea`, so a box of several lines keeps `required`
+/// and its least length and carries the same pattern for the page script
+/// to check (`data-corvid-pattern`); the server's check decides.
 #[tokio::test]
-async fn a_form_holds_it_with_a_pattern_on_one_line_and_not_on_a_box_of_several() {
+async fn a_form_holds_it_with_a_pattern_on_one_line_and_for_the_script_on_a_box_of_several() {
     let source = [
         "type Note:",
         "    title: String where len_between(1, 80) and not_blank",
@@ -93,10 +94,13 @@ async fn a_form_holds_it_with_a_pattern_on_one_line_and_not_on_a_box_of_several(
         after.split("</label>").next().unwrap().to_string()
     };
     let (title, body) = (control("Title"), control("Body"));
-    assert!(title.starts_with("<input required minlength=\"1\" pattern=\""), "{title}");
+    assert!(title.starts_with("<input required minlength=\"1\" pattern=\"(?=[\\s\\S]{1,80}$)[\\s\\S]*\\S[\\s\\S]*\" "), "{title}");
     assert!(body.starts_with("<textarea "), "{body}");
-    assert!(body.contains(" required minlength=\"1\" data-corvid-refused=\"Write text of 1 to 2000 characters that is not blank.\" name=\"body\""), "{body}");
-    assert!(!body.contains("pattern"), "a box of several lines has no pattern: {body}");
+    assert!(
+        body.contains(" required minlength=\"1\" data-corvid-pattern=\"(?=[\\s\\S]{1,2000}$)[\\s\\S]*\\S[\\s\\S]*\" data-corvid-refused=\"Write text of 1 to 2000 characters that is not blank.\" name=\"body\""),
+        "{body}"
+    );
+    assert!(!body.contains(" pattern="), "a box of several lines has no `pattern` of HTML's: {body}");
 }
 
 #[test]
@@ -160,7 +164,7 @@ async fn both_ways(source: &str) -> (Result<String, String>, Result<String, Stri
         assert_eq!(count("ALLOCS"), count("RELEASES"), "{stderr}");
         Ok(printed_text::answer(&output.stdout).to_string())
     } else {
-        let line = stderr.lines().find_map(|line| line.strip_prefix("corvid: runtime error: ")).unwrap_or_else(|| panic!("no runtime error in {stderr}"));
+        let line = stderr.lines().find_map(|line| line.strip_prefix("error: ")).unwrap_or_else(|| panic!("no runtime error in {stderr}"));
         Err(line.to_string())
     };
     (interpreted, native)

@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_codegen_cl::build_native_to_disk;
 use corvid_ir::lower;
 use corvid_resolve::resolve;
 use corvid_runtime::{llm::mock::MockAdapter, ProgrammaticApprover, Runtime, TraceEvent};
@@ -735,4 +734,14 @@ async fn a_replayed_result_whose_secret_was_replaced_warns_on_both_engines() {
     assert!(native.status.success(), "native replay failed");
     assert_eq!(stdout.trim(), "hi <redacted>", "the built program is served the recorded text");
     assert_eq!(stderr.matches("warning: replaying tool `greet_string`").count(), 1, "the built program warns once");
+}
+
+/// Built for tests: these programs are started with test switches set.
+fn build_native_to_disk(
+    ir: &corvid_ir::IrFile,
+    module_name: &str,
+    bin_path: &std::path::Path,
+    extra_tool_libs: &[&std::path::Path],
+) -> Result<std::path::PathBuf, corvid_codegen_cl::CodegenError> {
+    corvid_codegen_cl::build_native_to_disk_with(ir, module_name, bin_path, extra_tool_libs, corvid_codegen_cl::BuiltFor::for_tests())
 }

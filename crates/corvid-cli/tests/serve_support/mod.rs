@@ -12,6 +12,26 @@ use std::time::Duration;
 
 pub const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
+/// The bytes a client reads from a body sent with
+/// `Transfer-Encoding: chunked`: the body without the sizes between its
+/// chunks. A chunk may end anywhere, inside a word too, so text is searched
+/// for only after this.
+pub fn unchunked(mut raw: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    while let Some(end) = raw.windows(2).position(|pair| pair == b"\r\n") {
+        let written = String::from_utf8_lossy(&raw[..end]).trim().to_string();
+        let size = usize::from_str_radix(&written, 16).unwrap_or_else(|_| panic!("`{written}` is not a chunk's size"));
+        if size == 0 {
+            return body;
+        }
+        let start = end + 2;
+        assert!(raw.len() >= start + size + 2, "the answer was cut off inside a chunk");
+        body.extend_from_slice(&raw[start..start + size]);
+        raw = &raw[start + size + 2..];
+    }
+    panic!("the answer was cut off before its last chunk")
+}
+
 /// What a route that answers `html` returned, read from the answer: a part
 /// of a page is sent as a whole page with the part in its `main`
 /// (docs/proposals/a-part-of-a-page-is-sent-as-a-page.md), so that part;
@@ -30,7 +50,12 @@ pub fn the_part(answer: &Value) -> String {
         text.rfind("</main></body></html>"),
     ) {
         (true, Some(start), Some(end)) if start + "<body><main>".len() <= end => {
-            text[start + "<body><main>".len()..end].to_string()
+            // Without the page's live region, which every page with
+            // Corvid's look is given first in its `main`.
+            let part = &text[start + "<body><main>".len()..end];
+            part.strip_prefix(corvid_runtime::page_look::NOTICE_REGION)
+                .unwrap_or(part)
+                .to_string()
         }
         _ => text,
     }
@@ -171,6 +196,49 @@ pub fn request_as(
     ))
 }
 
+/// An answer's headers (lowercased names) as the two servers are held to
+/// them (docs/proposals/the-two-servers-send-the-same-headers.md), in
+/// order of name. Only what is meant to differ is left out or written
+/// over, and each is named here:
+/// - `date` is the moment of the answer, and `connection` echoes the
+///   test's own request;
+/// - `x-corvid-request-id` is a value each server makes, so it is kept as
+///   whether it has the one form (`corvid_runtime::request_id`);
+/// - a cookie is kept as its name, an approval or a run as `<id>`, and
+///   `corvid-run` as whether it is there: each server makes its own.
+///
+/// `content-length` is compared: the two servers compress the same
+/// answers, so the same answer has the same length on both.
+pub fn compared_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
+    let made_here = |value: &str, before: &str| value.strip_prefix(before).map(|rest| {
+        let after = rest.find('/').map_or("", |at| &rest[at..]);
+        format!("{before}<id>{after}")
+    });
+    let mut kept: Vec<(String, String)> = headers
+        .iter()
+        .filter(|(name, _)| name != "date" && name != "connection")
+        .map(|(name, value)| {
+            let value = match name.as_str() {
+                "x-corvid-request-id" if corvid_runtime::request_id::well_formed(value) => "(an id)".to_string(),
+                "set-cookie" => value.split('=').next().unwrap_or("").to_string(),
+                "corvid-run" if !value.is_empty() => "(a run)".to_string(),
+                "location" => made_here(value, "/__approvals/").or_else(|| made_here(value, "/runs/")).unwrap_or_else(|| value.clone()),
+                _ => value.clone(),
+            };
+            (name.clone(), value)
+        })
+        .collect();
+    kept.sort();
+    kept
+}
+
+/// Hold a built server's answer and `corvid serve`'s answer to the same
+/// headers ([`compared_headers`]); `what` names the request in the failure.
+#[track_caller]
+pub fn same_headers(what: &str, built: &[(String, String)], serve: &[(String, String)]) {
+    assert_eq!(compared_headers(serve), compared_headers(built), "{what}: corvid serve's headers (left) and the built server's (right) differ");
+}
+
 /// The same headers with one more.
 pub fn with(headers: &[(String, String)], extra: (&str, &str)) -> Vec<(String, String)> {
     let mut all = headers.to_vec();
@@ -260,7 +328,38 @@ impl Progress {
 /// same port, and then requests reach the other test's server; a port the
 /// server bound itself has no such gap.
 pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::process::Child, u16) {
+    let (child, port, _) = serve_on_its_own_port_saying(command);
+    (child, port)
+}
+
+/// What a server has printed on its standard output so far, kept as it is
+/// printed.
+#[derive(Clone, Default)]
+pub struct Said(std::sync::Arc<std::sync::Mutex<String>>);
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.lock().unwrap())
+    }
+}
+
+impl Said {
+    /// Whether the server has printed `text`.
+    pub fn contains(&self, text: &str) -> bool {
+        self.0.lock().unwrap().contains(text)
+    }
+}
+
+/// [`serve_on_its_own_port`], keeping every line the server prints, before
+/// and after it listens.
+pub fn serve_on_its_own_port_saying(command: &mut std::process::Command) -> (std::process::Child, u16, Said) {
     use std::io::BufRead;
+    let said = Said::default();
+    let keep = |line: &str| {
+        let mut text = said.0.lock().unwrap();
+        text.push_str(line);
+        text.push('\n');
+    };
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -270,6 +369,7 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
     let port = loop {
         match lines.next() {
             Some(Ok(line)) => {
+                keep(&line);
                 if let Some(address) = line
                     .strip_prefix("corvid serve: listening on http://")
                     .or_else(|| line.strip_prefix("listening: http://"))
@@ -297,8 +397,29 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
         }
     };
     // Keep reading what serve prints, so a full pipe never blocks it.
-    std::thread::spawn(move || lines.for_each(drop));
-    (child, port)
+    let kept = said.clone();
+    std::thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            let mut text = kept.0.lock().unwrap();
+            text.push_str(&line);
+            text.push('\n');
+        }
+    });
+    (child, port, said)
+}
+
+/// The folder this suite's server builds compile in, so the Rust libraries
+/// a server needs compile once for the run and not once per test (about a
+/// minute each): the one `CORVID_SERVER_BUILD_CACHE` names, as CI sets it
+/// for every test, or else `generated-servers` inside Cargo's build
+/// directory. It is a build directory of its own, never the workspace's:
+/// a server build there would compile into the folder the tests' own
+/// binaries and the runtime archive are read from.
+pub fn shared_server_build_folder() -> std::path::PathBuf {
+    std::env::var_os("CORVID_SERVER_BUILD_CACHE")
+        .filter(|named| !named.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| corvid_test_paths::cargo_target_dir().join("generated-servers"))
 }
 
 /// Build `main.cor` in `dir` with `corvid build --target=server` and return
@@ -306,9 +427,17 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
 /// start it with [`serve_on_its_own_port`], which reads either server's
 /// listening line.
 pub fn built_server(dir: &Path) -> std::process::Command {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["build", "main.cor", "--target=server"])
+    built_server_of(dir, "main.cor")
+}
+
+/// [`built_server`] for a program whose entry is `entry`, relative to `dir`,
+/// such as a web project's `src/main.cor`.
+pub fn built_server_of(dir: &Path, entry: &str) -> std::process::Command {
+    // Built for tests, since the tests that start it set test switches.
+    let out = corvid_test_paths::corvid_build_for_tests(env!("CARGO_BIN_EXE_corvid"))
+        .args([entry, "--target=server"])
         .current_dir(dir)
+        .env("CORVID_SERVER_BUILD_CACHE", shared_server_build_folder())
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
         .output()
         .expect("run corvid build");
@@ -318,12 +447,34 @@ pub fn built_server(dir: &Path) -> std::process::Command {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut command =
-        std::process::Command::new(dir.join("target").join("server").join(if cfg!(windows) {
-            "main_server.exe"
-        } else {
-            "main_server"
-        }));
+    let stem = Path::new(entry).file_stem().and_then(|stem| stem.to_str()).expect("an entry file");
+    let binary = format!("{stem}_server{}", if cfg!(windows) { ".exe" } else { "" });
+    let mut command = std::process::Command::new(dir.join("target").join("server").join(binary));
     command.env("CORVID_PORT", "0").current_dir(dir);
     command
+}
+
+/// A `POST` that waits as long as the server takes, so the server, not
+/// the caller, decides how the call ends: its status and body, or `None`
+/// when the connection closed with no answer.
+pub fn patient_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
+    let mut stream = open_post(port, path, headers)?;
+    stream.set_read_timeout(Some(Duration::from_secs(120))).ok()?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    let (top, body) = raw.split_once("\r\n\r\n")?;
+    let status = top.split_whitespace().nth(1)?.parse().ok()?;
+    Some((status, serde_json::from_str(body).unwrap_or(Value::String(body.to_string()))))
+}
+
+/// Send a `POST` with the body `{}` and return its connection with the
+/// answer unread, for a caller that goes on to wait, or to leave.
+pub fn open_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<TcpStream> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let mut head = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    write!(stream, "{head}\r\n{{}}").ok()?;
+    Some(stream)
 }

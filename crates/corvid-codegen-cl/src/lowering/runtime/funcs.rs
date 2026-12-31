@@ -115,6 +115,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_job_select`: the compiled job runner's agent, by its position
     /// in the runner's table, after every refusal (native durable jobs ND-2).
     pub job_select: FuncId,
+    /// `corvid_entry_check_tables`: a built program's start check that its
+    /// database's tables match the program, ending the process when not.
+    pub entry_check_tables: FuncId,
+    /// `corvid_library_start_tables`: a library's tables, kept for the check
+    /// its first call makes.
+    pub library_start_tables: FuncId,
     /// `corvid_job_argument`: the selected agent's argument, decoded by its
     /// parameter type's plan.
     pub job_argument: FuncId,
@@ -150,11 +156,16 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Join the same request's waiting approval before the handler runs.
     pub route_join_waiting: FuncId,
     pub action_answered: FuncId,
+    /// `corvid_rule_check`: `Type.field.check(value)`, asking the field's
+    /// rule of a value before it is stored.
+    pub rule_check: FuncId,
     /// Each streaming agent's entry, which its stream runs: takes the call's
     /// arguments from a buffer and runs the body.
     pub streaming_entries: std::collections::HashMap<DefId, FuncId>,
     /// The form calls: `form_for`, `button_for`, `address_for`.
     pub forms: super::FormFuncs,
+    /// The calls a built-in field rule makes.
+    pub refinements: super::RefinementFuncs,
     /// `corvid_json_encode_typed`: `value.to_json()` through the same plan.
     pub json_encode_typed: FuncId,
     /// `corvid_json_encode_shown_to_a_model`: one argument of a prompt, as
@@ -207,6 +218,15 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub runtime_may_hold: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
     pub tensor_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_DbHandle` (std:db in a built
+    /// program).
+    pub db_handle_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_JsonValue` (std:json's reads and
+    /// `db_query_rows` in a built program).
+    pub json_value_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_JsonBuilder` (std:json's builder
+    /// in a built program).
+    pub json_builder_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Stream` (native streamed prompts NS-2).
     pub stream_typeinfo: cranelift_module::DataId,
     /// `corvid_prompt_stream_open`: opens a `Stream<String>` prompt's answer.
@@ -223,10 +243,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub weak_box_typeinfo: cranelift_module::DataId,
     // Entry helpers used by the codegen-emitted `main`.
     pub entry_init: FuncId,
-    pub entry_arity_mismatch: FuncId,
-    pub parse_i64: FuncId,
-    pub parse_f64: FuncId,
-    pub parse_bool: FuncId,
+    /// `corvid_entry_argument_count(table, given)`: stops a program given
+    /// the wrong number of arguments, in the interpreter's words.
+    pub entry_argument_count: FuncId,
+    /// `corvid_entry_argument(table, index, raw, plan, plan_len,
+    /// typeinfos) -> i64`: one argument as its parameter's native value,
+    /// read by the request-text rule the interpreter reads it by.
+    pub entry_argument: FuncId,
     pub string_from_cstr: FuncId,
     pub print_i64: FuncId,
     pub print_bool: FuncId,
@@ -292,6 +315,21 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,
+    /// `corvid_db_handle_eq(a, b) -> 1 | 0`: `==` on two database handles,
+    /// whether they hold one connection.
+    pub db_handle_eq: FuncId,
+    /// `corvid_json_value_eq(a, b) -> 1 | 0`: `==` on two JSON values,
+    /// whether their JSON is equal.
+    pub json_value_eq: FuncId,
+    /// `corvid_json_builder_eq(a, b) -> 1 | 0`: `==` on two JSON
+    /// builders, whether they are one builder.
+    pub json_builder_eq: FuncId,
+    /// `corvid_json_value_display(value) -> String`: a `JsonValue`
+    /// printed as a run's result on its own.
+    pub json_value_display: FuncId,
+    /// `corvid_json_builder_display(builder) -> String`: a `JsonBuilder`
+    /// printed as a run's result on its own.
+    pub json_builder_display: FuncId,
     /// `corvid_int_to_string`, `corvid_float_to_string`,
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
@@ -391,6 +429,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub outage_pending: FuncId,
     /// `corvid_outage_clear()`: a `try` took the outage.
     pub outage_clear: FuncId,
+    /// `corvid_outage_taken_by_fallback()`: a `try`'s `else` took the
+    /// outage, which a question nobody recorded says on standard error.
+    pub outage_taken_by_fallback: FuncId,
     /// `corvid_outage_failure(plan, plan_len, typeinfos) -> i64`: the
     /// `Failure` record of the outage a fallback is taking.
     pub outage_failure: FuncId,
@@ -443,13 +484,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// The text the program was compiled from (`IrFile::sources`), to show
     /// where a failing call is written, as the interpreter shows it.
     pub sources: Option<std::sync::Arc<corvid_ir::ProgramSources>>,
-    /// Each imported module's agents, by the file their spans are in
-    /// (`IrFile::agent_sources`).
-    pub agent_sources: HashMap<String, std::path::PathBuf>,
-    /// The agent being lowered, whose file a span is an offset into.
-    pub current_agent: std::cell::RefCell<String>,
-    /// The agents whose spans are in another file (`IrFile::agent_sources`).
-    pub module_agents: std::collections::HashSet<String>,
+    /// The file each imported module's agent has its spans in, by the
+    /// agent's id (`IrFile::agent_modules`); an agent of the root file is
+    /// not listed.
+    pub agent_modules: HashMap<DefId, std::path::PathBuf>,
+    /// The agent being lowered, whose file a span is an offset into; `None`
+    /// for one the compiler made, whose spans belong to another.
+    pub current_agent: std::cell::Cell<Option<DefId>>,
     /// Each action agent's name and `requires`, as JSON, for the check an
     /// action that takes a `Caller` makes on entry.
     pub action_policies: HashMap<DefId, String>,
@@ -508,6 +549,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// budget for it, its refusal, and how the function being lowered
     /// counts rounds.
     pub rules: RuleFuncs,
+    /// The mark a build for tests puts where what it makes starts.
+    pub build_mark: crate::lowering::BuildMark,
     /// When true (library targets: cdylib/staticlib), a tool call is
     /// dispatched through the runtime registry
     /// (`corvid_invoke_tool_<type>`) so the binary links without the
@@ -574,6 +617,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_runtime_call(name, args, arg_count, plan, plan_len,
     /// typeinfos, payload) -> tag`: a runtime-owned call.
     pub runtime_call: FuncId,
+    /// `corvid_db_call`: a `std:db` call, with `runtime_call`'s contract
+    /// and the handle object passed apart.
+    pub db_call: FuncId,
+    /// `corvid_json_builder_call`: a std:json builder call, with
+    /// `runtime_call`'s contract and the builder object passed apart.
+    pub json_builder_call: FuncId,
     /// `corvid_register_tables(tables)`: hand the runtime the tables the
     /// program reaches, before the runtime is built.
     pub register_tables: FuncId,
@@ -696,7 +745,7 @@ impl RuntimeFuncs {
 /// lowering knows about the program's rules
 /// (`docs/proposals/calc-refinements.md`, "Native code, in detail").
 pub struct RuleFuncs {
-    /// `corvid_rule_begin(slot, rule)` and `corvid_rule_end()`, around a
+    /// `corvid_rule_begin(slot, rule, place)` and `corvid_rule_end()`, around a
     /// rule's run.
     pub begin: FuncId,
     pub end: FuncId,
@@ -706,7 +755,7 @@ pub struct RuleFuncs {
     /// call to a calc.
     pub call_enter: FuncId,
     pub call_leave: FuncId,
-    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after)`.
+    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after, place)`.
     pub refused: FuncId,
     /// `corvid_register_rules(table, count)`: the program's rule entries.
     pub register: FuncId,

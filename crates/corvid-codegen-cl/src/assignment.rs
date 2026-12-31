@@ -124,6 +124,9 @@ pub fn native_list_append(receiver: &corvid_types::Type, item: &corvid_types::Ty
                 | Type::Secret
                 | Type::Tensor { .. }
                 | Type::Embedding(_)
+                | Type::DbHandle
+                | Type::JsonValue
+                | Type::JsonBuilder
                 | Type::Struct(_)
                 | Type::ImportedStruct(_)
                 | Type::List(_)

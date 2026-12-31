@@ -60,6 +60,7 @@ mod protocol_dispatch;
 mod uuid;
 mod jobs;
 mod job_journal;
+mod paid_calls;
 mod batch_calls;
 mod llm_dispatch;
 mod python_dispatch;
@@ -69,9 +70,12 @@ mod local_model_errors;
 mod model_catalog;
 mod speech_calls;
 mod image_generation;
+mod image_tokens;
+pub use image_tokens::IMAGE_CEILING_PASSED_EVENT;
 mod media_generation;
 mod media_kind;
 mod rerank_calls;
+mod unusable_replies;
 mod speech_synthesis;
 mod transcription_calls;
 mod tokenizer_calls;
@@ -130,6 +134,10 @@ pub struct Runtime {
     /// caller watches it (live fan-out progress FP-1). Every branch's runtime
     /// is a clone, so nested groups report to the same run.
     run_progress: Option<Arc<crate::run_progress::RunProgress>>,
+    /// The declared time limit of the request this run answers, with its
+    /// clock, when it has one: every branch's runtime is a clone, so the
+    /// whole run is stopped by it.
+    request_stop: Option<Arc<crate::request_stop::RequestStop>>,
     /// The table rows a reversible action's run changed, so the change can
     /// be undone (agent activity AA-2).
     change_log: Option<Arc<crate::change_log::ChangeLog>>,
@@ -162,6 +170,11 @@ pub struct Runtime {
     /// Default (unconfigured) makes every executing HTTP call
     /// fail closed.
     pub(super) http_policy: crate::http::HttpEgressPolicy,
+    /// The certificate authorities `[http] trust` names. The model,
+    /// embedding, speech, image and transcription clients made after the
+    /// runtime is built (when the program registers its declared models)
+    /// trust them too.
+    pub(super) http_trust: crate::http_trust::HttpTrust,
     io: IoRuntime,
     /// Slice 33S1a: policy carrying the configured `[io] root`
     /// from `corvid.toml`. The `io.*` tool-dispatch interception
@@ -215,11 +228,12 @@ pub struct Runtime {
     /// by the interpreter for the program it runs (`install_python_calls`);
     /// shared across `Runtime` clones.
     python_calls: std::sync::Arc<std::sync::RwLock<crate::python_calls::PythonCalls>>,
-    /// The Python shared library `[python] library` names in the
-    /// `corvid.toml` the program runs with (`None` for `"found"`, or no
-    /// line), or why that line cannot be used. Read before the first
-    /// Python call and by the start check.
-    python_library: Result<Option<std::path::PathBuf>, String>,
+    /// The Python shared library `[python] library` or `[python] bundle`
+    /// names in the `corvid.toml` the program runs with (`None` for
+    /// `"found"`, no line, or a bundle on the interpreter), or why that
+    /// line cannot be used. Read before the first Python call and by the
+    /// start check.
+    python_library: Result<Option<crate::python_bundle::DeclaredPython>, String>,
     /// Slice 52g-3c-5: per-connector client-side rate-limit windows
     /// (`connector name -> (window_start_ms, count)`), shared across
     /// `Runtime` clones. Consulted before a real request is sent so an
@@ -234,6 +248,10 @@ pub struct Runtime {
     /// is what makes "a protocol operation requires a durable job"
     /// enforceable rather than advisory.
     durable_job: Option<DurableJobContext>,
+    /// The lease this run's worker holds on its job, when it runs as one
+    /// (`crate::held_lease`): what tells the run its worker lost the job,
+    /// so the run stops.
+    job_lease: Option<crate::held_lease::LeaseSignal>,
     /// The record of the request held for approval this run is a run of,
     /// when it is one (`crate::held_record`): what the request did is
     /// served from it, so each approval's run does it once.
@@ -257,9 +275,23 @@ pub struct DurableJobContext {
     /// The job's journaled call results, read once per attempt (batch
     /// requests BR-1): label to recorded result.
     journal: std::sync::Arc<std::sync::Mutex<Option<std::collections::HashMap<String, serde_json::Value>>>>,
+    /// The job's recorded table writes, read once per attempt from each
+    /// database it writes to (`crate::tables::job_record`).
+    pub(crate) table_records: crate::tables::JobTableRecords,
+    /// What those writes are recorded under, read once per attempt.
+    record_names: std::sync::Arc<std::sync::OnceLock<crate::queue::RecordNames>>,
 }
 
 impl DurableJobContext {
+    /// What this job's table writes are recorded under in the program's
+    /// own database: its queue and its number (`crate::queue::identity`).
+    pub(crate) fn record_names(&self) -> Result<&crate::queue::RecordNames, crate::RuntimeError> {
+        if self.record_names.get().is_none() {
+            let _ = self.record_names.set(self.queue.record_names(&self.job_id)?);
+        }
+        Ok(self.record_names.get().expect("set above"))
+    }
+
     /// Separate repeated calls at the same source location within one job attempt.
     pub fn conversation_label(&self, fingerprint: String) -> String {
         let mut counts = self.conversation_counts.lock().unwrap();
@@ -298,6 +330,19 @@ impl Runtime {
     /// The live progress this runtime's fan-out reports to, if watched.
     pub fn run_progress(&self) -> Option<&Arc<crate::run_progress::RunProgress>> {
         self.run_progress.as_ref()
+    }
+
+    /// A clone of this runtime whose run is held to `stop`, its request's
+    /// time limit.
+    pub fn with_request_stop(&self, stop: Arc<crate::request_stop::RequestStop>) -> Runtime {
+        let mut clone = self.clone();
+        clone.request_stop = Some(stop);
+        clone
+    }
+
+    /// The time limit this runtime's run is held to, if its request has one.
+    pub fn request_stop(&self) -> Option<&Arc<crate::request_stop::RequestStop>> {
+        self.request_stop.as_ref()
     }
 
     /// A clone of this runtime that records the table rows its run changes
@@ -407,8 +452,32 @@ impl Runtime {
             job_id: job_id.into(),
             conversation_counts: Default::default(),
             journal: Default::default(),
+            table_records: Default::default(),
+            record_names: Default::default(),
         });
         clone
+    }
+
+    /// A clone of this runtime whose run is told when its worker loses
+    /// the lease on the job it runs.
+    pub fn with_job_lease(&self, lease: crate::held_lease::LeaseSignal) -> Self {
+        let mut clone = self.clone();
+        clone.job_lease = Some(lease);
+        clone
+    }
+
+    /// The lease this run's worker holds on its job, if it runs as one.
+    pub fn job_lease(&self) -> Option<&crate::held_lease::LeaseSignal> {
+        self.job_lease.as_ref()
+    }
+
+    /// Returns when this run's worker loses the lease on its job, and
+    /// never for a run that is no job's: race a job's work against it.
+    pub async fn job_lease_lost(&self) {
+        match &self.job_lease {
+            Some(lease) => lease.lost().await,
+            None => std::future::pending().await,
+        }
     }
 
     /// The durable job this run executes under, if any (slice 52h-2).
@@ -694,6 +763,10 @@ mod io_http_tests;
 mod llm_tests;
 
 #[cfg(test)]
+#[path = "tests/image_tokens.rs"]
+mod image_tokens_tests;
+
+#[cfg(test)]
 #[path = "tests/approvals.rs"]
 mod approvals_tests;
 
@@ -825,7 +898,7 @@ mod tests {
             .llm(Arc::new(crate::llm::openai::OpenAiAdapter::new("not-a-key")))
             .llm(Arc::new(crate::llm::mock::MockAdapter::new("mock-model")))
             .build();
-        match runtime.require_billed_price("gpt-4o-mini") {
+        match runtime.require_billed_price("gpt-4o-mini", true) {
             Err(RuntimeError::UnpricedModelUnderBudget { model, provider, price_fields }) => {
                 assert_eq!(model, "gpt-4o-mini");
                 assert_eq!(provider, "OpenAI");
@@ -833,10 +906,10 @@ mod tests {
             }
             other => panic!("expected the unpriced call refused, got {other:?}"),
         }
-        assert!(runtime.require_billed_price("mock-model").is_ok());
+        assert!(runtime.require_billed_price("mock-model", true).is_ok());
 
         runtime.register_model_declaration(&priced_declaration("gpt-4o-mini", 0.15, 0.60));
-        assert!(runtime.require_billed_price("gpt-4o-mini").is_ok());
+        assert!(runtime.require_billed_price("gpt-4o-mini", true).is_ok());
 
         // A declared model reaches its provider through its own adapter, so
         // the provider it forwards to is the one that bills.
@@ -856,7 +929,7 @@ mod tests {
             price: None,
         };
         runtime.register_model_declaration(&declared);
-        assert!(matches!(runtime.require_billed_price("fast"), Err(RuntimeError::UnpricedModelUnderBudget { .. })));
+        assert!(matches!(runtime.require_billed_price("fast", true), Err(RuntimeError::UnpricedModelUnderBudget { .. })));
         let local = crate::model_declarations::ModelDeclaration {
             name: "nearby".into(),
             provider: Some("ollama".into()),
@@ -873,7 +946,23 @@ mod tests {
             price: None,
         };
         runtime.register_model_declaration(&local);
-        assert!(runtime.require_billed_price("nearby").is_ok());
+        assert!(runtime.require_billed_price("nearby", true).is_ok());
+    }
+
+    /// A call under a budget can be charged at any model it moves to, so
+    /// each needs a price; a call that never moves needs only its own.
+    #[test]
+    fn an_unpriced_fallback_is_refused_under_a_budget_where_a_call_can_move() {
+        let runtime = Runtime::builder()
+            .llm(Arc::new(crate::llm::openai::OpenAiAdapter::new("not-a-key")))
+            .model(RegisteredModel::new("gpt-4o-mini").cost_per_token_in(0.000001).cost_per_token_out(0.000002).fall_back_to(["gpt-4o"]))
+            .model(RegisteredModel::new("gpt-4o"))
+            .build();
+        match runtime.require_billed_price("gpt-4o-mini", true) {
+            Err(RuntimeError::UnpricedModelUnderBudget { model, .. }) => assert_eq!(model, "gpt-4o"),
+            other => panic!("expected the unpriced fallback refused, got {other:?}"),
+        }
+        assert!(runtime.require_billed_price("gpt-4o-mini", false).is_ok(), "a stream or a batch never moves");
     }
 
     #[test]

@@ -49,16 +49,10 @@ fn project_after_one_run() -> (tempfile::TempDir, PathBuf, String) {
     let source = PROGRAM.replace("{database}", &database.to_string_lossy().replace('\\', "/"));
     std::fs::create_dir_all(project.path().join("src")).unwrap();
     std::fs::write(project.path().join("src/main.cor"), &source).unwrap();
-    let tables = corvid_driver::table_schemas(&source, Path::new("main.cor")).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
-    let sql = tables
-        .iter()
-        .map(|table| corvid_runtime::tables::create_table_sql_on(table, corvid_runtime::tables::TableEngine::Sqlite))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let connection = rusqlite::Connection::open(&database).expect("open");
-    corvid_runtime::tables::register_sqlite_collations(&connection).expect("collations");
-    connection.execute_batch(&sql).expect("create tables");
-    drop(connection);
+    // The table is made by its migration: a run starts only on a database
+    // its migrations made.
+    corvid(&["migrate", "plan", "src/main.cor"], project.path());
+    corvid(&["migrate", "up", "--program", "src/main.cor"], project.path());
 
     let out = corvid(&["run", "src/main.cor"], project.path());
     assert!(out.contains("Reading | taken by Reading | Reading"), "the program ran: {out}");

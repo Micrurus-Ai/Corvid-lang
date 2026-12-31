@@ -29,13 +29,13 @@ pub enum NotNativeReason {
     FanOut,
     /// A use of a grounded number or boolean that native code does not
     /// compile yet (grounded methods GM-4): the code generator's own list
-    /// (`corvid_codegen_cl::unsupported_grounded_number_use`) names it.
+    /// (`corvid_codegen_cl::unsupported_grounded_number_uses`) names it.
     GroundedNumber {
         found: String,
     },
     /// A grounded `Option` used somewhere native code does not compile
     /// yet (native grounded option GO-1): the code generator's own list
-    /// (`corvid_codegen_cl::unsupported_grounded_option_use`) names it.
+    /// (`corvid_codegen_cl::unsupported_grounded_option_uses`) names it.
     GroundedOption {
         found: String,
     },
@@ -80,7 +80,7 @@ pub enum NotNativeReason {
         reason: &'static str,
     },
     /// A tool of a standard module that runs on the interpreter only
-    /// (`db_open` from std:db), by its name and the module that
+    /// (`db_query_rows` from std:db), by its name and the module that
     /// declares it (`crate::standard_tools`).
     StandardToolNotNative {
         name: String,
@@ -152,6 +152,11 @@ pub enum NotNativeReason {
     /// A builtin method native code does not run yet; `method` names it
     /// with its receiver type.
     BuiltinMethodNotNative { method: String },
+    /// `Type.field.check(value)` asked of a field of a record that native
+    /// code cannot write as JSON, which is how the runtime reads the
+    /// field's rule (`docs/proposals/ask-a-rule-before-storing.md`).
+    /// `slot` names the field as the source does (`Person.name`).
+    RuleCheckNotNative { slot: String },
     /// `Uncertain<T>` declared where it is written as JSON: a record
     /// field, a route's body or response, or an action's input or result
     /// (confidence on values CV-6). A
@@ -191,14 +196,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::ConnectorMockMode => write!(
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
-            ),
-            Self::StandardToolNotNative { name, module: "json" } if name.starts_with("json_object_") => write!(
-                f,
-                "program calls `{name}` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds"
-            ),
-            Self::StandardToolNotNative { name, module: "json" } => write!(
-                f,
-                "program calls `{name}` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively"
             ),
             Self::StandardToolNotNative { name, module } => {
                 // What a built program can do instead, where there is a
@@ -281,6 +278,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::BuiltinMethodNotNative { method } => {
                 write!(f, "program calls {method}, which native code does not run yet")
             }
+            Self::RuleCheckNotNative { slot } => write!(
+                f,
+                "program asks a rule with `{slot}.check(...)`, and the record that declares it holds a value native code cannot write as JSON yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`"
+            ),
             Self::UnsupportedMap { why } => f.write_str(why),
             Self::ToolTypeNotNative { name } => write!(
                 f,
@@ -375,7 +376,7 @@ fn user_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'_>)
         if let Type::Grounded(inner) = &tool.return_ty {
             plain.return_ty = (**inner).clone();
         }
-        corvid_codegen_cl::native_runtime_call_types(&plain, context.types)
+        corvid_codegen_cl::native_declared_call_types(&plain, context.types)
     })
 }
 
@@ -393,8 +394,11 @@ pub fn native_ability(ir: &IrFile) -> Result<(), NotNativeReason> {
 #[derive(Debug, Clone)]
 pub struct NativeRefusal {
     pub reason: NotNativeReason,
-    /// The agent whose body holds it, when the reason is in a body.
-    pub agent: Option<String>,
+    /// The agent the author wrote that holds it, by id, when the reason
+    /// is in an agent. An arm the compiler lifted into an agent of its own
+    /// is held by the agent it was taken from. By id, since two files may
+    /// each declare an agent of one name.
+    pub agent: Option<corvid_resolve::DefId>,
     /// The type, tool or prompt declaration that holds it, when the
     /// reason is in a declaration, or the path of the route that does. A
     /// route is declared in the program's own file, as no module declares
@@ -438,7 +442,7 @@ impl NativeRefusal {
                 None => format!("line {line}"),
             }
         });
-        match (self.written_agent(ir), place) {
+        match (self.agent_name(ir), place) {
             (Some(agent), Some(place)) => format!("{} (in `{agent}`, {place})", self.reason),
             (Some(agent), None) => format!("{} (in `{agent}`)", self.reason),
             (None, Some(place)) => format!("{} ({place})", self.reason),
@@ -446,16 +450,11 @@ impl NativeRefusal {
         }
     }
 
-    /// The agent the author wrote that holds the refusal. An arm the
-    /// compiler lifted into an agent of its own is named by the agent it
-    /// was taken from; any other agent the compiler made is not one the
-    /// author can look for.
-    fn written_agent<'a>(&'a self, ir: &IrFile) -> Option<&'a str> {
-        let name = self.agent.as_deref()?;
-        if !name.starts_with("__corvid_") {
-            return Some(name);
-        }
-        corvid_codegen_cl::outage_lift::lifted_arm_owner(name).filter(|owner| ir.agents.iter().any(|agent| agent.name == *owner))
+    /// The name of the agent that holds the refusal, as the author wrote
+    /// it.
+    pub fn agent_name<'a>(&self, ir: &'a IrFile) -> Option<&'a str> {
+        let id = self.agent?;
+        ir.agents.iter().find(|agent| agent.id == id).map(|agent| agent.name.as_str())
     }
 }
 
@@ -464,24 +463,48 @@ impl NativeRefusal {
 #[derive(Default)]
 struct RefusalPlace {
     span: std::cell::Cell<Option<corvid_ast::Span>>,
-    agent: std::cell::RefCell<Option<String>>,
+    agent: std::cell::Cell<Option<corvid_resolve::DefId>>,
     /// The type, tool or prompt declaration whose text holds the span,
     /// when no agent does.
     declaration: std::cell::RefCell<Option<String>>,
+    /// Every refusal found so far, when the scan lists them all
+    /// ([`native_refusals`]); `None` when it stops at the first.
+    listed: std::cell::RefCell<Option<Vec<NativeRefusal>>>,
+}
+
+impl RefusalPlace {
+    /// A refusal found outside an agent's statements, with where it is.
+    /// A scan that stops at the first is handed it back with the place
+    /// set; a scan that lists them all keeps it and goes on.
+    fn refuse(&self, reason: NotNativeReason, span: Option<corvid_ast::Span>, agent: Option<corvid_resolve::DefId>, declaration: Option<String>) -> Result<(), NotNativeReason> {
+        match self.listed.borrow_mut().as_mut() {
+            Some(listed) => {
+                listed.push(NativeRefusal { reason, agent, declaration, span });
+                Ok(())
+            }
+            None => {
+                self.span.set(span);
+                self.agent.set(agent);
+                *self.declaration.borrow_mut() = declaration;
+                Err(reason)
+            }
+        }
+    }
 }
 
 impl NativeRefusal {
     /// Where the refusal is written, given `source`, the program's own
     /// file. A span is an offset into the file of the agent that holds it:
-    /// an imported module's agent is in the module the IR records for it
-    /// (`IrFile::agent_sources`), any other agent in the program's file. A
+    /// an imported module's agent is in the module the IR records for it,
+    /// any other agent in the program's file. The agent is held by id, so
+    /// agents of one name in two files are each placed in their own. A
     /// refusal held by no agent is placed only in a program of one file,
     /// since its span could belong to any of them.
     pub fn location(&self, ir: &IrFile, source: &str) -> Option<RefusalLocation> {
         let span = self.span.filter(|span| span.start < span.end)?;
-        let in_module = |module: &std::path::PathBuf| Some((Some(module.clone()), std::fs::read_to_string(module).ok()?));
-        let (module, source) = match (self.written_agent(ir), &self.declaration) {
-            (Some(agent), _) => match ir.agent_sources.get(agent) {
+        let in_module = |module: &std::path::Path| Some((Some(module.to_path_buf()), std::fs::read_to_string(module).ok()?));
+        let (module, source) = match (self.agent, &self.declaration) {
+            (Some(agent), _) => match ir.agent_module(agent) {
                 Some(module) => in_module(module)?,
                 None => (None, source.to_string()),
             },
@@ -511,6 +534,41 @@ pub(crate) fn native_refusal_for_route_runner(ir: &IrFile, has_tools_lib: bool) 
     native_refusal_judged(ir, has_tools_lib, true)
 }
 
+/// Everything the check finds that native code cannot run in `ir`, in the
+/// order the check meets it: [`native_refusal`]'s answer first, then what
+/// it would have found had that one been removed. One scan gives both, so
+/// the list and the check `corvid run` and `corvid build` make cannot
+/// disagree. Each statement of an agent gives at most one refusal, its
+/// first; a use of a grounded number, a grounded `Option` or a local
+/// bound again with another type gives the first in the program, as code
+/// generation's own lists answer with one.
+pub(crate) fn native_refusals(ir: &IrFile, has_tools_lib: bool) -> Vec<NativeRefusal> {
+    let place = RefusalPlace { listed: std::cell::RefCell::new(Some(Vec::new())), ..RefusalPlace::default() };
+    let stopped = scan_program(ir, has_tools_lib, &place, false);
+    let mut listed = place.listed.take().unwrap_or_default();
+    // A listing scan keeps each refusal and goes on; one that still came
+    // back is kept too, so nothing found is left out.
+    if let Err(reason) = stopped {
+        listed.push(NativeRefusal { reason, agent: place.agent.take(), declaration: place.declaration.take(), span: place.span.take() });
+    }
+    listed
+}
+
+/// What `corvid check --native` lists for the program at `root`: each
+/// refusal of [`native_refusals`] in the words `corvid run` and
+/// `corvid build` give it, with its agent and line, then what the entry
+/// agent's command line cannot carry. A sentence is listed once.
+pub fn native_refusals_in_words(ir: &IrFile, root: &std::path::Path, source: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let entry = corvid_codegen_cl::native_entry_refusal(ir).map(|reason| NotNativeReason::EntryBoundary { reason }.to_string());
+    for said in native_refusals(ir, false).iter().map(|refusal| refusal.describe(ir, root, source)).chain(entry) {
+        if !words.contains(&said) {
+            words.push(said);
+        }
+    }
+    words
+}
+
 fn native_refusal_judged(ir: &IrFile, has_tools_lib: bool, route_runner: bool) -> Result<(), NativeRefusal> {
     let place = RefusalPlace::default();
     scan_program(ir, has_tools_lib, &place, route_runner).map_err(|reason| NativeRefusal { reason, agent: place.agent.take(), declaration: place.declaration.take(), span: place.span.take() })
@@ -525,8 +583,39 @@ struct ScanContext<'a> {
     has_tools_lib: bool,
     connectors: &'a [corvid_ir::IrConnector],
     tools: &'a [corvid_ir::IrTool],
+    /// The tools as checked, for what a rewrite changes the type of: an
+    /// `Upload` parameter is a record in `tools`.
+    checked_tools: &'a [corvid_ir::IrTool],
     prompts: &'a [corvid_ir::IrPrompt],
     place: &'a RefusalPlace,
+    /// The agent the author wrote whose body is being scanned
+    /// ([`NativeRefusal::agent`]).
+    agent: Option<corvid_resolve::DefId>,
+    /// Which record the rewrites made for which type as written, so a
+    /// refusal says `Response<String>` and not `Response`.
+    written: &'a corvid_codegen_cl::WrittenTypes,
+}
+
+impl ScanContext<'_> {
+    /// What a statement or a condition was found to be. A scan that lists
+    /// every refusal keeps this one, with the agent and the innermost
+    /// expression refused, and goes on to the next statement; a scan that
+    /// stops at the first is handed it back.
+    fn found(&self, scanned: Result<(), NotNativeReason>) -> Result<(), NotNativeReason> {
+        let Err(reason) = scanned else { return Ok(()) };
+        match self.place.listed.borrow_mut().as_mut() {
+            Some(listed) => {
+                listed.push(NativeRefusal { reason, agent: self.agent, declaration: None, span: self.place.span.take() });
+                Ok(())
+            }
+            None => Err(reason),
+        }
+    }
+
+    /// `ty` named as the author wrote it.
+    fn type_name(&self, ty: &Type) -> String {
+        self.written.name_among(self.types, ty)
+    }
 }
 
 /// Why native code cannot call connector operation `tool_id` yet, or
@@ -545,11 +634,15 @@ fn connector_native_problem(tool_id: corvid_resolve::DefId, context: ScanContext
         Some("runs a provider protocol, whose durable lifecycle the interpreter drives")
     } else if op.streams.is_some() {
         Some("streams its response")
-    } else if tool.params.iter().any(|p| matches!(p.ty, Type::Bytes | Type::Upload(_)))
+    } else if context
+        .checked_tools
+        .iter()
+        .find(|checked| checked.id == tool_id)
+        .is_some_and(|checked| checked.params.iter().any(|p| matches!(p.ty, Type::Bytes | Type::Upload(_))))
         || op.body.as_ref().is_some_and(|b| b.encoding == corvid_ast::BodyEncoding::Multipart)
     {
         Some("sends a file or multipart body")
-    } else if !corvid_codegen_cl::native_runtime_call_types(tool, context.types) {
+    } else if !corvid_codegen_cl::native_declared_call_types(tool, context.types) {
         Some("sends or reads a type with no native JSON form")
     } else {
         None
@@ -599,43 +692,56 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // into agents of their own, so the outage plan judges the same IR.
     // Destructuring statements as the plain bindings native code lowers
     // them to (`destructure_lets`).
-    let expanded = corvid_codegen_cl::destructure_lets::expanded(ir);
-    let ir = expanded.as_ref().unwrap_or(ir);
+    // The language's own types as the records and sum types lowering
+    // reads, so the check and lowering judge one program
+    // (`docs/proposals/the-native-check-judges-the-rewritten-program.md`).
+    // What a rewrite changes the type of is read from `checked`.
+    let checked = ir;
+    let mut rewritten = ir.clone();
+    let written = corvid_codegen_cl::rewrite_types(&mut rewritten);
+    let ir = &rewritten;
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
     let ir = routes_lifted.as_ref().unwrap_or(ir);
-    let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
-    let ir = lifted.as_ref().unwrap_or(ir);
+    let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms_with_authors(ir);
+    let ir = lifted.as_ref().map_or(ir, |(lifted, _)| lifted);
+    // The agent the author wrote that holds what an agent of `ir` holds:
+    // itself, or for an arm the compiler lifted, the agent it was taken
+    // from. An agent the compiler made from no agent (a prompt's route)
+    // has none.
+    let author = |agent: corvid_resolve::DefId| {
+        let agent = lifted.as_ref().and_then(|(_, authors)| authors.get(&agent).copied()).unwrap_or(agent);
+        checked.agents.iter().any(|written| written.id == agent).then_some(agent)
+    };
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
-    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts, place };
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, checked_tools: &checked.tools, prompts: &ir.prompts, place, agent: None, written: &written };
     // A built program calls Python through the runtime as the interpreter
     // does (`corvid_runtime::python_calls`), except a call whose effects
     // need approval: which call was approved lives in the interpreter's
     // environment until it moves into the runtime.
     if let Some((tool, python)) = ir.tools.iter().filter(|tool| tool.python_approval_required).find_map(|tool| Some((tool, tool.python.as_ref()?))) {
-        place.span.set(Some(tool.span));
-        return Err(NotNativeReason::PythonApprovalNotNative { module: python.module.clone(), function: python.member.clone() });
+        place.refuse(NotNativeReason::PythonApprovalNotNative { module: python.module.clone(), function: python.member.clone() }, Some(tool.span), None, None)?;
     }
     // A call to a standard tool native code does not run is refused by its
     // module before anything else in an agent is judged, so the refusal
-    // names `db_open` from std:db, never the `match` on the
-    // `Result<DbHandle, String>` it answers.
+    // names `db_query_rows` from std:db, never the `match` on the
+    // `Result<List<JsonValue>, String>` it answers.
     let mut standard = None;
-    corvid_ir::for_each_expr(ir, &mut |agent, expr| {
-        if standard.is_some() {
-            return;
-        }
-        if let IrExprKind::Call { kind: IrCallKind::Tool { def_id, .. }, callee_name, .. } = &expr.kind {
-            if connector_native_problem(*def_id, context).is_none() {
-                if let Some(reason) = interpreter_only_standard_tool(callee_name) {
-                    standard = Some((reason, agent.to_string(), expr.span));
+    for agent in &ir.agents {
+        corvid_ir::for_each_agent_expr(agent, &mut |expr| {
+            if standard.is_some() {
+                return;
+            }
+            if let IrExprKind::Call { kind: IrCallKind::Tool { def_id, .. }, callee_name, .. } = &expr.kind {
+                if connector_native_problem(*def_id, context).is_none() {
+                    if let Some(reason) = interpreter_only_standard_tool(callee_name) {
+                        standard = Some((reason, agent.id, expr.span));
+                    }
                 }
             }
-        }
-    });
+        });
+    }
     if let Some((reason, agent, span)) = standard {
-        place.span.set(Some(span));
-        *place.agent.borrow_mut() = Some(agent);
-        return Err(reason);
+        place.refuse(reason, Some(span), author(agent), None)?;
     }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route
@@ -655,14 +761,11 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     let in_action = || {
         ir.actions.iter().find_map(|action| {
             let agent = ir.agents.iter().find(|agent| agent.id == action.agent && (uncertain(&agent.return_ty) || agent.params.iter().any(|param| uncertain(&param.ty))))?;
-            Some((format!("the action `{}`", action.name), agent.span, Some(agent.name.clone()), None))
+            Some((format!("the action `{}`", action.name), agent.span, author(agent.id), None))
         })
     };
     if let Some((words, span, agent, declaration)) = in_type.or_else(in_route).or_else(in_action) {
-        place.span.set(Some(span));
-        *place.agent.borrow_mut() = agent;
-        *place.declaration.borrow_mut() = declaration;
-        return Err(NotNativeReason::UncertainInJson { place: words });
+        place.refuse(NotNativeReason::UncertainInJson { place: words }, Some(span), agent, declaration)?;
     }
     // A grounded number is a heap value natively, and the code generator
     // lists the uses of one it compiles (grounded methods GM-4a). Its list
@@ -675,28 +778,23 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // wrong one.
     // Each answer names the declaration or agent it is written in, so the
     // refusal is placed in that one's file, in a program of any size.
-    let found_at = |found: &corvid_codegen_cl::GroundedUse| {
-        place.span.set(Some(found.span));
-        match &found.written_in {
-            corvid_codegen_cl::WrittenIn::Agent(agent) => *place.agent.borrow_mut() = Some(agent.clone()),
-            corvid_codegen_cl::WrittenIn::Declaration(name) => *place.declaration.borrow_mut() = Some(name.clone()),
-        }
+    let found_at = |found: &corvid_codegen_cl::GroundedUse, reason: NotNativeReason| match &found.written_in {
+        corvid_codegen_cl::WrittenIn::Agent(agent) => place.refuse(reason, Some(found.span), author(*agent), None),
+        corvid_codegen_cl::WrittenIn::Declaration(name) => place.refuse(reason, Some(found.span), None, Some(name.clone())),
     };
     // A local bound again with a value of another type is renamed by the
     // code generator; where it cannot be, its own check says so here, so
     // the scan and the lowering cannot disagree.
-    if let Some(refused) = corvid_codegen_cl::retyped_locals::refusal(ir) {
-        place.span.set(Some(refused.span));
-        *place.agent.borrow_mut() = Some(refused.agent.clone());
-        return Err(NotNativeReason::RetypedLocal { message: refused.message() });
+    // Each scan gives every use it refuses, so a check lists them all; a
+    // build stops at the first.
+    for refused in corvid_codegen_cl::retyped_locals::refusals(ir) {
+        place.refuse(NotNativeReason::RetypedLocal { message: refused.message() }, Some(refused.span), refused.agent.and_then(author), None)?;
     }
-    if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
-        found_at(&found);
-        return Err(NotNativeReason::GroundedNumber { found: found.found });
+    for found in corvid_codegen_cl::unsupported_grounded_number_uses(ir) {
+        found_at(&found, NotNativeReason::GroundedNumber { found: found.found.clone() })?;
     }
-    if let Some(found) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
-        found_at(&found);
-        return Err(NotNativeReason::GroundedOption { found: found.found });
+    for found in corvid_codegen_cl::unsupported_grounded_option_uses(ir) {
+        found_at(&found, NotNativeReason::GroundedOption { found: found.found.clone() })?;
     }
     for import in &ir.imports {
         match import.source {
@@ -709,7 +807,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             // interpreter.
             IrImportSource::Model => {
                 if let Some(reason) = model_import_not_native(import, ir.root_dir.as_deref()) {
-                    return Err(NotNativeReason::ModelNotNative { file: import.module.clone(), reason });
+                    place.refuse(NotNativeReason::ModelNotNative { file: import.module.clone(), reason }, None, None, None)?;
                 }
             }
             IrImportSource::Corvid
@@ -724,7 +822,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // refused.
     for route in ir.servers.iter().flat_map(|server| &server.routes).filter(|_| !route_runner) {
         if route.verified.is_some() && ir.agents.iter().any(|agent| agent.name == route.handler_agent) {
-            return Err(NotNativeReason::VerifiedRouteNotNative { path: route.path.clone() });
+            place.refuse(NotNativeReason::VerifiedRouteNotNative { path: route.path.clone() }, None, None, None)?;
         }
     }
     // A `Caller` comes only from a verified sign-in. An action that takes
@@ -733,11 +831,11 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // cannot carry one, as `corvid run` says too. A route runner's entry
     // is the request its server verified.
     if !route_runner {
-        if let Some(entry) = corvid_codegen_cl::entry_agent(ir) {
+        // Read from the program as checked: the rewrite gives a `Caller` a
+        // record of its own, which no longer reads as one.
+        if let Some(entry) = corvid_codegen_cl::entry_agent(checked) {
             if entry.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
-                *place.agent.borrow_mut() = Some(entry.name.clone());
-                place.span.set(Some(entry.span));
-                return Err(NotNativeReason::CallerNotNative { agent: entry.name.clone() });
+                place.refuse(NotNativeReason::CallerNotNative { agent: entry.name.clone() }, Some(entry.span), Some(entry.id), None)?;
             }
         }
     }
@@ -746,18 +844,21 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             .find(|ty| matches!(ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(ty)) {
             // The map is in the agent's signature: say which agent, and
             // point at it.
-            *place.agent.borrow_mut() = Some(agent.name.clone());
-            place.span.set(Some(agent.span));
-            return Err(NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| ir.type_name(ty)) });
+            place.refuse(
+                NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| written.name_among(&ir.types, ty)) },
+                Some(agent.span),
+                author(agent.id),
+                None,
+            )?;
         }
         // An agent may hand a prompt's stream to its caller (native streamed
         // prompts NS-6a); one that yields, or a stream of another kind, is
         // still refused.
         if matches!(agent.return_ty, Type::Stream(_)) && !corvid_codegen_cl::native_stream_type(&agent.return_ty) {
-            return Err(NotNativeReason::StreamLoweringNotImplemented);
+            place.refuse(NotNativeReason::StreamLoweringNotImplemented, None, None, None)?;
         }
-        if let Err(reason) = scan_block(&agent.body, &agent.return_ty, context) {
-            *place.agent.borrow_mut() = Some(agent.name.clone());
+        if let Err(reason) = scan_block(&agent.body, &agent.return_ty, ScanContext { agent: author(agent.id), ..context }) {
+            place.agent.set(author(agent.id));
             return Err(reason);
         }
     }
@@ -766,7 +867,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
 
 fn scan_block(block: &IrBlock, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
     for stmt in &block.stmts {
-        scan_stmt(stmt, current_return_ty, context)?;
+        context.found(scan_stmt(stmt, current_return_ty, context))?;
     }
     Ok(())
 }
@@ -799,7 +900,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             else_block,
             ..
         } => {
-            scan_expr(cond, current_return_ty, context)?;
+            context.found(scan_expr(cond, current_return_ty, context))?;
             scan_block(then_block, current_return_ty, context)?;
             if let Some(b) = else_block {
                 scan_block(b, current_return_ty, context)?;
@@ -807,7 +908,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             Ok(())
         }
         IrStmt::For { iter, body, .. } => {
-            scan_expr(iter, current_return_ty, context)?;
+            context.found(scan_expr(iter, current_return_ty, context))?;
             scan_block(body, current_return_ty, context)
         }
         // Rewritten into plain bindings before the scan
@@ -822,7 +923,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
         // committed and rolled back through the runtime's own functions.
         IrStmt::Atomic { body, .. } => scan_block(body, current_return_ty, context),
         IrStmt::While { cond, body, .. } => {
-            scan_expr(cond, current_return_ty, context)?;
+            context.found(scan_expr(cond, current_return_ty, context))?;
             scan_block(body, current_return_ty, context)
         }
         IrStmt::Approve { args, .. } => {
@@ -865,7 +966,7 @@ fn adversarial_stage_refusal(def_id: corvid_resolve::DefId, context: ScanContext
 /// The refusal of a map native code does not hold, naming it as the
 /// program does.
 fn map_refused(ty: &Type, context: ScanContext<'_>) -> NotNativeReason {
-    NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| corvid_ir::type_name_among(context.types, ty)) }
+    NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| context.type_name(ty)) }
 }
 
 fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
@@ -930,14 +1031,8 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             Ok(())
         }
         IrExprKind::Match { scrutinee, arms } => {
-            let subject = corvid_ir::type_name_among(context.types, &scrutinee.ty);
-            Err(NotNativeReason::UnsupportedMatch {
-                why: corvid_codegen_cl::result_match::why_not_native(&scrutinee.ty, &subject, arms).unwrap_or_else(|| {
-                    // The patterns and arms are ones native code runs; the
-                    // value matched on is what it does not lay out.
-                    format!("a `match` on `{subject}`, a value native code does not lay out yet")
-                }),
-            })
+            let subject = context.type_name(&scrutinee.ty);
+            Err(NotNativeReason::UnsupportedMatch { why: corvid_codegen_cl::result_match::match_refusal(&scrutinee.ty, &subject, arms) })
         }
         // A lambda is native when its type is one native code passes and
         // its body is one the code generator lowers: both are the code
@@ -949,7 +1044,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             Err(NotNativeReason::LambdaTypeNotWritten)
         }
         IrExprKind::Lambda { .. } if !corvid_codegen_cl::native_function_type(&expr.ty, NativeTypeQuestion::Program) => {
-            Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, &expr.ty) })
+            Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(&expr.ty) })
         }
         IrExprKind::Lambda { body, .. } if corvid_codegen_cl::native_lambda_locals(body).is_some() => Ok(()),
         IrExprKind::Lambda { .. } => Err(NotNativeReason::CallbackNotNative),
@@ -1117,7 +1212,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. }
-            if corvid_codegen_cl::native_json_encodable_type(&receiver.ty, context.types) =>
+            if corvid_codegen_cl::native_to_json_type(&receiver.ty, context.types) =>
         {
             scan_expr(receiver, current_return_ty, context)
         }
@@ -1130,6 +1225,21 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             scan_expr(&args[0], current_return_ty, context)
         }
+        // Asking a field's rule: the runtime reads the rule from the plan
+        // of the record that declares the field, so that record must have
+        // a native JSON form. A refusal names the field as the source
+        // writes it.
+        IrExprKind::BuiltinMethod { kind: kind @ corvid_types::BuiltinMethodKind::RuleCheck, receiver, args } => {
+            let Some((owner, _)) = corvid_ir::rule_check_field(*kind, args) else {
+                return Err(NotNativeReason::RuleCheckNotNative { slot: "a field".to_string() });
+            };
+            if !corvid_codegen_cl::native_json_encodable_type(&Type::Struct(owner), context.types) {
+                return Err(NotNativeReason::RuleCheckNotNative {
+                    slot: corvid_ir::rule_check_slot(context.types, *kind, args).unwrap_or_else(|| "a field".to_string()),
+                });
+            }
+            scan_expr(receiver, current_return_ty, context)
+        }
         // A builtin written as a function is named as it is written.
         IrExprKind::BuiltinMethod { kind, .. } if corvid_types::builtin_methods::builtin_function_name(*kind).is_some() => {
             Err(NotNativeReason::BuiltinMethodNotNative {
@@ -1140,7 +1250,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             method: format!(
                 "`{}` on `{}`",
                 corvid_types::builtin_methods::builtin_method_name(&receiver.ty, *kind).map_or_else(|| method_name_of_kind(*kind), str::to_string),
-                corvid_ir::type_name_among(context.types, &receiver.ty)
+                context.type_name(&receiver.ty)
             ),
         }),
         // A named function used as a value is asked the question the code
@@ -1150,7 +1260,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             if matches!(expr.ty, Type::Function { .. })
                 && !corvid_codegen_cl::native_function_type(&expr.ty, NativeTypeQuestion::Program) =>
         {
-            Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, &expr.ty) })
+            Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(&expr.ty) })
         }
         IrExprKind::Literal(_) | IrExprKind::Local { .. } | IrExprKind::Decl { .. } => Ok(()),
         IrExprKind::Call {
@@ -1159,7 +1269,9 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             args,
         } => {
             match kind {
-                IrCallKind::Model { .. } if matches!(expr.ty, Type::Tensor { .. } | Type::ModelOutputs(_)) => {}
+                // A model's `Outputs` is its record by now (`model_outputs_record`),
+                // the one model answer that is a record.
+                IrCallKind::Model { .. } if matches!(expr.ty, Type::Tensor { .. } | Type::Struct(_)) => {}
                 // NL-3a: a tokenizer the program's own file imports.
                 IrCallKind::Tokenizer { .. } => {}
                 // NL-3b: `embed` on a hosted model the program declares or a
@@ -1176,11 +1288,11 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 IrCallKind::EnumConstructor { .. } => {}
                 IrCallKind::ClosureLocal { signature, .. } if corvid_codegen_cl::native_function_type(signature, NativeTypeQuestion::Program) => {}
                 IrCallKind::ClosureLocal { signature, .. } => {
-                    return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
+                    return Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(signature) })
                 }
                 IrCallKind::ClosureValue { signature } if corvid_codegen_cl::native_function_type(signature, NativeTypeQuestion::Program) => {}
                 IrCallKind::ClosureValue { signature } => {
-                    return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
+                    return Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(signature) })
                 }
                 // A connector operation is a runtime-owned call; it needs
                 // no tools library, only a native JSON shape.
@@ -1269,13 +1381,13 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     };
                     // A stream of text is read piece by piece, as text.
                     let reply = corvid_codegen_cl::native_stream_item(&expr.ty).cloned().unwrap_or_else(|| shown(&expr.ty));
-                    let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
+                    let refused = (!corvid_codegen_cl::native_prompt_reply_type(&reply, context.types)).then_some(reply).or_else(|| {
                         // A function is given to the model as a definition,
                         // not as data; the rule above decided it.
                         args.iter()
                             .filter(|arg| !matches!(arg.ty, Type::Function { .. }))
                             .map(|arg| shown(&arg.ty))
-                            .find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
+                            .find(|ty| !corvid_codegen_cl::native_prompt_argument_type(ty, context.types))
                     });
                     if let Some(ty) = refused {
                         return Err(NotNativeReason::PromptTypeNotNative {
@@ -1312,8 +1424,8 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 return Err(NotNativeReason::UnsupportedMap {
                     why: format!(
                         "a built program reads a grounded map only when it is a map it holds with `String` keys, read by a `String` key; this reads a `{}` by a `{}`",
-                        corvid_ir::type_name_among(context.types, &target.ty),
-                        corvid_ir::type_name_among(context.types, &index.ty)
+                        context.type_name(&target.ty),
+                        context.type_name(&index.ty)
                     ),
                 });
             }
@@ -1493,6 +1605,39 @@ action close_ticket(id: Int, by: Caller) -> Int requires permission(\"desk.use\"
         assert!(described.contains("a command line cannot carry one"), "{described}");
     }
 
+    /// A refusal names a type the rewrites made a record of as the author
+    /// wrote it (market readiness, item 418). It said `Map<Response, Int>`
+    /// and `Response` keys for a `Map<Response<String>, Int>`.
+    #[test]
+    fn a_refusal_names_a_rewritten_type_with_its_arguments() {
+        let source = "agent main() -> Int:\n    seen: Map<Response<String>, Int> = {}\n    return 1\n";
+        let ir = crate::compile_to_ir(source).expect("a program holding a map keyed by a response");
+        let refusal = native_refusal(&ir, false).expect_err("a response is not a native map key");
+        let described = refusal.describe(&ir, std::path::Path::new("main.cor"), source);
+        assert!(described.contains("a `Map<Response<String>, Int>` has `Response<String>` keys"), "{described}");
+    }
+
+    /// A refusal found in an arm the compiler lifted into an agent of its
+    /// own is held by the agent the author wrote, by its id.
+    #[test]
+    fn a_refusal_in_a_lifted_arm_is_held_by_its_author_s_agent() {
+        let source = "prompt tally(share: String) -> String:
+    \"Tally {share}\"
+
+agent main(name: Option<String>) -> Float:
+    return match name:
+        Some(n) -> tally(n).confidence() + 1.0
+        None -> 0.0
+";
+        let ir = crate::compile_to_ir(source).expect("a program with a failing arm");
+        let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(&ir).expect("the arm is lifted");
+        assert!(lifted.agents.iter().any(|agent| agent.name.starts_with("__corvid_main_arm_")), "the arm is an agent of its own");
+        let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
+        let main = ir.agents.iter().find(|agent| agent.name == "main").expect("main").id;
+        assert_eq!(refusal.agent, Some(main), "the author's `main` holds it, not the lifted arm");
+        assert!(refusal.describe(&ir, std::path::Path::new("main.cor"), source).ends_with("(in `main`, line 6)"));
+    }
+
     /// A refusal says where it was found (market readiness, item 12):
     /// the agent and the line of the expression, and the method by name.
     /// It named "a builtin method" and no place.
@@ -1508,7 +1653,7 @@ agent main() -> Float:
 ";
         let ir = crate::compile_to_ir(source).expect("a program that reads a confidence");
         let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
-        assert_eq!(refusal.agent.as_deref(), Some("main"));
+        assert_eq!(refusal.agent_name(&ir), Some("main"));
         let described = refusal.describe(&ir, std::path::Path::new("main.cor"), source);
         assert!(described.contains("`confidence` on `"), "{described}");
         assert!(described.ends_with("(in `main`, line 6)"), "{described}");
@@ -1945,16 +2090,18 @@ agent main() -> String:
     #[test]
     fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
         let ir = crate::compile_to_ir(r#"
-agent listed(result: Result<List<String>, String>) -> List<String>:
-    recovered = match result:
-        Ok(names) -> names
-        Err(reason) -> [reason]
-    return recovered
+agent parsed(text: String) -> Result<Int, String>:
+    return Ok(text.length())
+
+agent counted(found: Option<String>) -> Result<Int, String>:
+    return match found:
+        Some(text) if parsed(text)? > 1 -> Ok(2)
+        _ -> Ok(0)
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("the arm builds a list").to_string();
+        let refused = native_ability(&ir).expect_err("the guard passes a failure on with `?`").to_string();
         assert_eq!(
             refused,
-            "program has a `match` on `Result<List<String>, String>` whose `Err(...)` arm builds a list or a map in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
+            "program has a `match` on `Option<String>` whose `Some(...)` arm passes a failure on with `?` in its guard, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
         );
     }
 
@@ -2359,6 +2506,7 @@ agent main() -> String:
 "#).expect("valid prompt program");
         assert_eq!(native_ability(&ir), Ok(()));
 
+        // A `JsonValue` crosses as the JSON itself, as on the interpreter.
         let ir = crate::compile_to_ir(r#"
 prompt read(n: Int) -> JsonValue:
     "Read {n}"
@@ -2367,9 +2515,21 @@ agent main() -> Int:
     raw = read(1)
     return 1
 "#).expect("valid prompt program");
+        assert_eq!(native_ability(&ir), Ok(()));
+
+        // A JSON builder has no JSON form, on either engine.
+        let ir = crate::compile_to_ir(r#"
+import "std:json" use json_object_new
+
+prompt read(body: JsonBuilder) -> String:
+    "Read {body}"
+
+agent main() -> String:
+    return read(json_object_new())
+"#).expect("valid prompt program");
         assert_eq!(
             native_ability(&ir),
-            Err(NotNativeReason::PromptTypeNotNative { name: "read".into(), type_name: "JsonValue".into() })
+            Err(NotNativeReason::PromptTypeNotNative { name: "read".into(), type_name: "JsonBuilder".into() })
         );
     }
 
@@ -2424,7 +2584,7 @@ agent main() -> String:
         let ir = IrFile {
             root_dir: None,
             source_path: None,
-            agent_sources: Default::default(),
+            agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
             sources: None,

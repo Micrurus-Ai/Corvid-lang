@@ -33,11 +33,52 @@ impl<'a> Checker<'a> {
                 what: None,
             };
         }
+        if let Some((name, expected_in, got_in)) = self.same_name_apart(expected, got) {
+            return TypeErrorKind::TypeOfTheSameName { name, expected_in, got_in, context };
+        }
         TypeErrorKind::TypeMismatch {
             expected: self.type_name(expected),
             got: self.type_name(got),
             context,
         }
+    }
+
+    /// When `expected` and `got` are two declared types with one name, each
+    /// declared in its own file: the name, and where each is declared, in
+    /// words for a message ("`./items`", "this file"). Without this the
+    /// mismatch reads "expected `Item`, got `Item`". A `List` or `Option`
+    /// of each is opened first, so `List<Item>` is told apart the same way.
+    pub(super) fn same_name_apart(&self, expected: &Type, got: &Type) -> Option<(String, String, String)> {
+        match (expected, got) {
+            (Type::List(expected), Type::List(got)) | (Type::Option(expected), Type::Option(got)) => {
+                return self.same_name_apart(expected, got);
+            }
+            _ => {}
+        }
+        if expected == got || self.type_name(expected) != self.type_name(got) {
+            return None;
+        }
+        let declared_in = |ty: &Type| match ty {
+            Type::Struct(_) => Some("this file".to_string()),
+            Type::ImportedStruct(imported) => Some(self.module_as_imported(&imported.module_path)),
+            _ => None,
+        };
+        Some((self.type_name(expected), declared_in(expected)?, declared_in(got)?))
+    }
+
+    /// The module at `path` as this file's `import` names it, in code
+    /// marks (`./items`), or else its file's name.
+    fn module_as_imported(&self, path: &str) -> String {
+        let imported_as = self.module_resolution.and_then(|modules| {
+            let mut names: Vec<&String> =
+                modules.root_imports.iter().filter(|(_, module)| module.path.to_string_lossy() == path).map(|(name, _)| name).collect();
+            names.sort();
+            names.first().map(|name| name.to_string())
+        });
+        let name = imported_as.unwrap_or_else(|| {
+            std::path::Path::new(path).file_name().map_or_else(|| path.to_string(), |file| file.to_string_lossy().into_owned())
+        });
+        format!("`{name}`")
     }
 
     /// Whether `got` would fit `expected` but for a function value in it

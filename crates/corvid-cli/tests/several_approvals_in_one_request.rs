@@ -101,6 +101,7 @@ fn desk(built: bool) -> Desk {
         .env("CORVID_SERVE_DATA_DIR", &data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .stderr(Stdio::from(std::fs::File::create(&log).unwrap()));
     let (child, port) = serve_support::serve_on_its_own_port(&mut command);
@@ -278,11 +279,12 @@ fn a_held_run_that_stops_at_the_next_step_says_only_that() {
     let id = asked["approval_id"].as_str().expect("an approval id");
     let held = corvid_runtime::held_requests::HeldRequestStore::open(&desk.data).unwrap().get(id).unwrap().expect("the request is held");
     // The handlers `corvid build` made, which the server starts.
-    let runner = desk._dir.path().join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" });
+    let runner = desk._dir.path().join("target").join("bin").join(if cfg!(windows) { "main-routes.exe" } else { "main-routes" });
     let run = HeldRun { record_key: None,
         handler: held.agent,
         arguments: held.arguments,
         granted: vec![("CheckAccount".into(), vec![json!(7)])],
+        decided_by: Default::default(),
         next_id: format!("{id}-step-2"),
         check: false,
         kept: Vec::new(),

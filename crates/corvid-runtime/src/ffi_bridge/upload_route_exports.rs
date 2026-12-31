@@ -138,7 +138,7 @@ pub(super) fn upload_json(entry: &UploadEntry) -> Value {
         // and body, as `corvid serve` answers it.
         Err(refusal) => {
             if let Some(cause) = &refusal.cause {
-                eprintln!("corvid: an upload could not be stored: {cause}");
+                say!("corvid: an upload could not be stored: {cause}");
             }
             super::route_runner_exports::answer_envelope(refusal.status, refusal.body())
         }

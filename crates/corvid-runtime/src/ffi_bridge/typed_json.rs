@@ -156,6 +156,32 @@ pub(crate) unsafe fn native_value_to_shown_json(value: i64, plan: *const u8, pla
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
+/// `value`, a live native value of `ty`, a type reachable from the plan's
+/// root, as its public JSON (`shown` false), or as a sentence a person
+/// reads shows it, each `Secret` redacted (`shown` true).
+///
+/// # Safety
+/// `value` must be a live value of `ty`; `plan`, `plan_len` and
+/// `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_value_of_type_to_json(
+    value: i64,
+    ty: &Type,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    shown: bool,
+) -> Result<J, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let values = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
+    if shown {
+        corvid_public_json::encode(&Slot::scalar(value), ty, &types_by_id, &mut Shown(values))
+    } else {
+        let mut values = values;
+        corvid_public_json::encode(&Slot::scalar(value), ty, &types_by_id, &mut values)
+    }
+}
+
 /// One field a calc rule holds inside a decoded native value: where it
 /// sits, the field and its declaring type, the rule, and its value's bits
 /// as the record holds them.
@@ -275,6 +301,12 @@ impl corvid_public_json::ValueReader for Shown<'_> {
     }
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
         corvid_public_json::ValueReader::tensor(&mut self.0, value)
+    }
+    fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
+        corvid_public_json::ValueReader::db_handle(&mut self.0, value)
+    }
+    fn json_builder(&mut self, value: &Slot) -> Result<J, String> {
+        corvid_public_json::ValueReader::json_builder(&mut self.0, value)
     }
 }
 
@@ -541,6 +573,16 @@ pub unsafe extern "C" fn corvid_runtime_call(
             .collect()
     };
     let values = parse(args);
+    let state = crate::ffi_bridge::bridge();
+    let runtime = state.corvid_runtime();
+    // std:json's reads are pure: answered here by the functions the
+    // interpreter's own tools call, with nothing recorded, as the
+    // interpreter records nothing for them (`crate::json::dispatch_read`).
+    if let Some(answer) = crate::json::dispatch_read(&name, &values) {
+        let answer = answer.unwrap_or_else(|fault| panic!("internal compiler error: native code called `{name}` wrongly: {fault}"));
+        let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
+        return unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload, place) };
+    }
     // A tool that takes a secret gets the revealed form; every record of
     // the call holds `values`, as on the interpreter.
     let revealed_texts = revealed;
@@ -553,8 +595,6 @@ pub unsafe extern "C" fn corvid_runtime_call(
             unsafe { (*revealed_texts.add(index)).wipe_if_sole_owner() };
         }
     }
-    let state = crate::ffi_bridge::bridge();
-    let runtime = state.corvid_runtime();
     let call_name = name.clone();
     let call_runtime = runtime.clone();
     // Within the deadline of any `try ... timeout` around the call.
@@ -579,6 +619,53 @@ pub unsafe extern "C" fn corvid_runtime_call(
             return RESULT_TAG_OK;
         }
     };
+    let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
+    unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload, place) }
+}
+
+/// Writes `Ok(object)` of the plan's root type, a `Result` whose `Ok`
+/// holds a reference the runtime built (`db_open`'s handle), to `payload`.
+/// The `Result` takes over the object's one reference.
+///
+/// # Safety
+/// As for [`corvid_runtime_call`]'s `plan`, `plan_len`, `typeinfos` and
+/// `payload`; `object` must be a live native object of the root's `Ok`
+/// type, with one reference.
+pub(super) unsafe fn write_ok_object(
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    object: *mut c_void,
+    payload: *mut i64,
+) -> i64 {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
+    let written = builder.result(&plan.root, RESULT_TAG_OK, Slot::reference(object));
+    unsafe { payload.write(written.bits) };
+    RESULT_TAG_OK
+}
+
+/// Decodes a runtime-owned call's answer into the declared return type,
+/// the plan's root, and writes the native value to `payload`: the end of
+/// [`corvid_runtime_call`], shared with `std:db`'s native calls. An answer
+/// that does not fit is a connector's failure value where it declares one,
+/// and otherwise an unusable reply, worded as the interpreter words it and
+/// shown at `place`, where the call is written, as a failed call is.
+///
+/// # Safety
+/// As for [`corvid_runtime_call`]'s `plan`, `plan_len`, `typeinfos` and
+/// `payload`.
+pub(super) unsafe fn write_answer(
+    runtime: &crate::Runtime,
+    name: &str,
+    answer: J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    payload: *mut i64,
+    place: Option<&str>,
+) -> i64 {
+    let name = name.to_string();
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let accepts_secrets = crate::runtime::is_stdlib_secret_value_tool(&name);
@@ -605,7 +692,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
                 };
                 let unusable = format!("unusable reply: {}", corvid_public_json::unusable_answer(kind, &name, &problem));
                 crate::ffi_bridge::outage::fail(
-                    format!("corvid: {unusable}"),
+                    crate::ffi_bridge::outage::shown_at(format!("corvid: {unusable}"), &name, place),
                     Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );
                 unsafe { payload.write(0) };
@@ -860,8 +947,10 @@ impl ValueBuilder for NativeValues<'_> {
         let shape = Shape::Variant(sum.id, index as u32);
         self.allocate(&shape, variant_payload_bytes(fields.len()), 0, &bits)
     }
-    fn json(&mut self, _json: &J) -> Slot {
-        panic!("internal compiler error: a native decode plan targets `JsonValue`, which has no native form")
+    /// A `JsonValue`: an object holding the JSON found here, as the
+    /// interpreter holds it (`json_value_object`).
+    fn json(&mut self, json: &J) -> Slot {
+        Slot::reference(super::json_value_object::new_json_value_object(std::sync::Arc::new(json.clone())))
     }
     /// B06 — every text-scalar type is a native String holding its
     /// canonical text.
@@ -915,7 +1004,7 @@ pub unsafe extern "C" fn corvid_json_encode_typed(
             crate::ffi_bridge::string_from_rust(String::new())
         }
         Err(reason) => {
-            eprintln!("corvid: to_json: {reason}");
+            say!("corvid: to_json: {reason}");
             super::process_end::end_process(1);
         }
     }
@@ -945,7 +1034,7 @@ pub unsafe extern "C" fn corvid_json_encode_shown_to_a_model(
             crate::ffi_bridge::string_from_rust(String::new())
         }
         Err(reason) => {
-            eprintln!("corvid: to_json: {reason}");
+            say!("corvid: to_json: {reason}");
             super::process_end::end_process(1);
         }
     }
@@ -966,12 +1055,19 @@ pub unsafe extern "C" fn corvid_json_encode_recorded(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> CorvidString {
+    crate::ffi_bridge::string_from_rust(unsafe { recorded_text(value, plan, plan_len, typeinfos) })
+}
+
+/// The text [`corvid_json_encode_recorded`] gives, for the runtime's own
+/// use: a run that ends as it answers records its result by it.
+///
+/// # Safety
+/// As for [`corvid_json_encode_typed`].
+pub(super) unsafe fn recorded_text(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> String {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Recorded), table_row: false };
-    let text = corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
-        .unwrap_or_else(|_| "null".to_string());
-    crate::ffi_bridge::string_from_rust(text)
+    corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader).unwrap_or_else(|_| "null".to_string())
 }
 
 /// One value a table write stores, as JSON for the runtime alone: public
@@ -1028,7 +1124,7 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
             if super::outage::hold_runtime_error(&format_args!("tool `{name}`: {reason}")) {
                 return crate::ffi_bridge::string_from_rust(String::new());
             }
-            eprintln!("corvid: tool `{name}`: {reason}");
+            say!("corvid: tool `{name}`: {reason}");
             super::process_end::end_process(1);
         }
     }
@@ -1090,6 +1186,22 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     /// A Bool occupies the low byte of its slot.
     fn bool(&mut self, value: &Slot) -> Result<bool, String> {
         Ok(value.bits & 0xff != 0)
+    }
+    /// A database handle, in the form the interpreter prints it in. Only
+    /// a run's printed result reaches here: every other place a handle
+    /// could be written to JSON is refused when the program is built
+    /// (`native_printed_result_type` in `corvid-codegen-cl`).
+    fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
+        // SAFETY: a native DbHandle slot holds a live handle object.
+        Ok(unsafe { super::db_handle_object::db_handle_of(value.bits as *const c_void) }.recorded())
+    }
+    /// A JSON builder, as the fields it holds now, the form the
+    /// interpreter writes. Only a run's printed and recorded result
+    /// reaches here: every other place a builder could be written to JSON
+    /// is refused when the program is built (`native_printed_result_type`).
+    fn json_builder(&mut self, value: &Slot) -> Result<J, String> {
+        // SAFETY: a native JsonBuilder slot holds a live builder object.
+        Ok(crate::json::builder_fields(unsafe { super::json_builder_object::json_builder_of(value.bits as *const c_void) }))
     }
     /// The tensor a native tensor object holds (NL-1).
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
@@ -1187,8 +1299,13 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         // number's bits, as the allocator's `GroundedNumber` type says.
         Ok((Slot::scalar(unsafe { (pointer as *const i64).read() }), sources))
     }
-    fn json(&mut self, _value: &Slot) -> Result<J, String> {
-        Err("`JsonValue` has no native form".into())
+    /// A `JsonValue` is written as the JSON it holds, its public form.
+    fn json(&mut self, value: &Slot) -> Result<J, String> {
+        if value.bits == 0 {
+            return Err("a `JsonValue` that was never made (a null value)".into());
+        }
+        // SAFETY: a native JsonValue slot holds a live JsonValue object.
+        Ok((**unsafe { super::json_value_object::json_value_of(value.bits as *const std::ffi::c_void) }).clone())
     }
     /// B06 — a native text-scalar slot holds its canonical text, read
     /// back with the parser the JSON form uses.

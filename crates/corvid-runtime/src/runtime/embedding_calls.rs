@@ -10,6 +10,7 @@ use std::sync::Arc;
 use corvid_models::{TensorData, TensorValue};
 use corvid_trace_schema::TraceEvent;
 
+use super::paid_calls::PaidCall;
 use super::Runtime;
 use crate::errors::RuntimeError;
 use crate::rag::{OllamaEmbedder, OpenAiEmbedder, RagEmbedder};
@@ -50,7 +51,7 @@ impl Runtime {
                 provider: provider.to_string(),
                 model_id: model_id.to_string(),
                 dimension,
-                embedder: embedder_for(provider, model_id),
+                embedder: embedder_for(provider, model_id, &self.http_trust),
             }),
         );
     }
@@ -131,22 +132,27 @@ impl Runtime {
             }
             TensorValue::new(vec![u64::from(length)], TensorData::Float32(vector.values.clone())).map_err(failed)
         };
-        let vector = match self.replay_source()? {
-            None => live().await?,
+        let read = |recorded: Vec<serde_json::Value>| {
+            let [answer] = recorded.as_slice() else {
+                return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
+            };
+            TensorValue::from_json(answer).map_err(failed)
+        };
+        let answered = async { Ok(match self.replay_source()? {
+            // In a durable job, a vector an earlier attempt was given is
+            // served from the job's journal, and the provider is not asked.
+            None => self.paid_once(PaidCall::Embedding, &label, &identity, &recorded_input, |vector: &TensorValue| Some(vec![vector.to_json()]), read, live).await?,
             Some(replay) => match replay.replay_model_call(&label, &identity, &recorded_input)? {
-                ReplayedModelCall::Served(recorded) => {
-                    let [answer] = recorded.as_slice() else {
-                        return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
-                    };
-                    TensorValue::from_json(answer).map_err(failed)?
-                }
+                ReplayedModelCall::Served(recorded) => read(recorded)?,
                 ReplayedModelCall::CompareLive { step, recorded } => {
                     let fresh = live().await?;
                     replay.compare_model_outputs(step, &label, recorded, vec![fresh.to_json()]);
                     fresh
                 }
             },
-        };
+        }) }
+        .await;
+        let vector = self.recording_an_unusable_reply(&label, started, answered)?;
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if self.tracer.is_enabled() {
             self.tracer.emit(TraceEvent::ModelResult {
@@ -155,6 +161,7 @@ impl Runtime {
                 model: label,
                 outputs: vec![vector.to_json()],
                 latency_ms,
+                unusable: None,
             });
         }
         Ok(vector)
@@ -162,14 +169,15 @@ impl Runtime {
 }
 
 /// The embedder for a provider Corvid embeds with, its key read from the
-/// environment as the provider table names it.
-fn embedder_for(provider: &str, model_id: &str) -> Option<Arc<dyn RagEmbedder>> {
+/// environment as the provider table names it, trusting what the program's
+/// `[http] trust` names.
+fn embedder_for(provider: &str, model_id: &str, trust: &crate::http_trust::HttpTrust) -> Option<Arc<dyn RagEmbedder>> {
     match provider {
         "openai" => {
             let key = crate::llm::providers::provider_named("openai")?.key_from_env()?;
-            Some(Arc::new(OpenAiEmbedder::new(key, model_id)))
+            Some(Arc::new(OpenAiEmbedder::new(key, model_id).trusting(trust)))
         }
-        "ollama" => Some(Arc::new(OllamaEmbedder::new(model_id))),
+        "ollama" => Some(Arc::new(OllamaEmbedder::new(model_id).trusting(trust))),
         _ => None,
     }
 }

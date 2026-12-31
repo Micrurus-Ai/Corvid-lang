@@ -200,13 +200,8 @@ fn render_value_inner(
         Value::DbHandle(inner) => {
             format!("DbHandle(path: {})", inner.path)
         }
-        Value::JsonValue(value) => {
-            format!("JsonValue({})", value)
-        }
-        Value::JsonBuilder(builder) => match builder.lock() {
-            Ok(map) => format!("JsonBuilder({} fields)", map.len()),
-            Err(_) => "JsonBuilder(<poisoned>)".to_string(),
-        },
+        Value::JsonValue(value) => corvid_runtime::json::shown_value(value),
+        Value::JsonBuilder(builder) => corvid_runtime::json::shown_builder(builder),
         Value::HeldUpload(held) => format!("<upload held on disk, {} bytes>", held.size()),
     }
 }

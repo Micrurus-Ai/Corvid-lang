@@ -236,7 +236,22 @@ pub struct HttpClient {
 
 impl Default for HttpClient {
     fn default() -> Self {
-        Self::with_reqwest_builder(reqwest::Client::builder())
+        Self::trusting(&crate::http_trust::HttpTrust::built_in_only())
+    }
+}
+
+/// A request that failed, and whether sending it again could help
+/// ([`HttpClient::send_telling`]).
+#[derive(Debug)]
+pub struct HttpFailure {
+    pub error: RuntimeError,
+    pub retryable: bool,
+}
+
+impl HttpFailure {
+    /// A failure no retry can help.
+    fn last(error: RuntimeError) -> Self {
+        Self { error, retryable: false }
     }
 }
 
@@ -249,12 +264,20 @@ struct AttemptFailure {
 }
 
 impl AttemptFailure {
+    /// `message` as a failure holds it. A failure names the address the
+    /// program called, so the password inside it and every secret the
+    /// process knows are replaced here, once, for every kind of failure:
+    /// the message reaches the program, the log and the exchange's record.
+    fn printable(message: String) -> String {
+        crate::redact::of_the_process().redact_within(&message)
+    }
+
     fn transient(message: String) -> Self {
-        Self { message, retryable: true }
+        Self { message: Self::printable(message), retryable: true }
     }
 
     fn refused(message: String) -> Self {
-        Self { message, retryable: false }
+        Self { message: Self::printable(message), retryable: false }
     }
 
     fn into_error(self) -> RuntimeError {
@@ -292,7 +315,7 @@ impl HttpClient {
     /// certificate authorities `[http] trust` names. Both engines make
     /// their client here, from `RuntimeBuilder::build`.
     pub fn trusting(trust: &crate::http_trust::HttpTrust) -> Self {
-        Self::with_reqwest_builder(trust.apply(reqwest::Client::builder()))
+        Self::with_reqwest_builder(trust.client_builder())
     }
 
     /// Install the project's egress policy, used for redirects under
@@ -324,8 +347,22 @@ impl HttpClient {
         request: &HttpRequest,
         observe: HttpExchangeObserver<'_>,
     ) -> Result<HttpResponse, RuntimeError> {
+        self.send_telling(request, observe).await.map_err(|failure| failure.error)
+    }
+
+    /// [`Self::send_observed`], saying with a failure whether sending the
+    /// request again could help: not after a refusal, such as a redirect
+    /// the declared policy forbids, and not in a replay's quarantine. A
+    /// caller that drives its own retries (a connector, whose rate limit
+    /// admits each attempt) asks this, so the client's rule is the only
+    /// one.
+    pub async fn send_telling(
+        &self,
+        request: &HttpRequest,
+        observe: HttpExchangeObserver<'_>,
+    ) -> Result<HttpResponse, HttpFailure> {
         if self.quarantined {
-            return Err(RuntimeError::QuarantineViolation {
+            return Err(HttpFailure::last(RuntimeError::QuarantineViolation {
                 surface: "http".to_string(),
                 detail: format!(
                     "blocked an unrecorded {} call to `{}` during replay-mode quarantine. \
@@ -333,7 +370,7 @@ impl HttpClient {
                      this request, the trace did not record an equivalent exchange.",
                     request.method, request.url
                 ),
-            });
+            }));
         }
         let started = Instant::now();
         let attempts_allowed = request.retry.max_retries.saturating_add(1);
@@ -360,12 +397,18 @@ impl HttpClient {
                 Err(failure) if failure.retryable && attempt < attempts_allowed => {
                     last_error = Some(failure.message);
                 }
-                Err(failure) => return Err(failure.into_error()),
+                Err(failure) => {
+                    let retryable = failure.retryable;
+                    return Err(HttpFailure { error: failure.into_error(), retryable });
+                }
             }
         }
-        Err(RuntimeError::ToolFailed {
-            tool: "std.http".to_string(),
-            message: last_error.unwrap_or_else(|| "HTTP request failed".to_string()),
+        Err(HttpFailure {
+            error: RuntimeError::ToolFailed {
+                tool: "std.http".to_string(),
+                message: last_error.unwrap_or_else(|| "HTTP request failed".to_string()),
+            },
+            retryable: true,
         })
     }
 
@@ -469,17 +512,13 @@ impl HttpClient {
         let read = async {
             let (response, received_headers) = self.follow_redirects(request, &exchange).await?;
             let status = response.status().as_u16();
-            match response.text().await {
-                Ok(text) => {
-                    exchange.finish(Some(status), &received_headers, text.len() as u64, HttpExchangeOutcome::Response, None);
-                    Ok((status, received_headers, text))
-                }
-                Err(err) => {
-                    let failure = AttemptFailure::transient(format!("failed to read HTTP response body: {err}"));
-                    exchange.finish(Some(status), &received_headers, 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
-                    Err(failure)
-                }
-            }
+            let text = response.text().await.map_err(|err| {
+                let failure = AttemptFailure::transient(format!("failed to read HTTP response body: {}", crate::library_error::message(&err)));
+                exchange.finish(Some(status), &received_headers, 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
+                failure
+            })?;
+            exchange.finish(Some(status), &received_headers, text.len() as u64, HttpExchangeOutcome::Response, None);
+            Ok((status, received_headers, text))
         };
         match tokio::time::timeout(timeout, read).await {
             Ok(result) => result,
@@ -523,19 +562,16 @@ impl HttpClient {
             if let Some(body) = &body {
                 builder = builder.body(body.clone());
             }
-            let response = match builder.send().await {
-                Ok(response) => response,
-                Err(err) => {
-                    // A certificate no trusted authority signed fails the
-                    // same way on every try, so it is not retried.
-                    let failure = match crate::http_trust::refused_certificate(&err, method.as_str(), &url) {
-                        Some(message) => AttemptFailure::refused(message),
-                        None => AttemptFailure::transient(err.to_string()),
-                    };
-                    exchange.finish(None, &[], 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
-                    return Err(failure);
-                }
-            };
+            let response = builder.send().await.map_err(|err| {
+                // A certificate no trusted authority signed fails the
+                // same way on every try, so it is not retried.
+                let failure = match crate::http_trust::refused_certificate(&err, method.as_str(), &url) {
+                    Some(message) => AttemptFailure::refused(message),
+                    None => AttemptFailure::transient(crate::library_error::message(&err)),
+                };
+                exchange.finish(None, &[], 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
+                failure
+            })?;
             let status = response.status().as_u16();
             let received_headers = response_headers(response.headers());
             let location = redirect_location(&response);
@@ -1163,7 +1199,7 @@ mod tests {
     /// A client that reaches each named host's wiremock server, so the
     /// egress policy sees public names while the bytes stay on loopback.
     fn resolving_client(hosts: &[(&str, &MockServer)], allow: &[&str]) -> HttpClient {
-        let mut builder = reqwest::Client::builder();
+        let mut builder = crate::http_trust::HttpTrust::built_in_only().client_builder();
         for (host, server) in hosts {
             builder = builder.resolve(host, *server.address());
         }

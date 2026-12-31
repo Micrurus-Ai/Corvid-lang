@@ -67,12 +67,27 @@ impl Drop for StdioConnection {
 }
 
 /// Per-runtime MCP state: configs + cached stdio connections.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct McpRuntime {
     servers: HashMap<String, McpServerConfig>,
     connections: Arc<Mutex<HashMap<String, StdioConnection>>>,
     next_id: Arc<AtomicU64>,
     http: reqwest::Client,
+}
+
+impl Default for McpRuntime {
+    fn default() -> Self {
+        Self::new(HashMap::new())
+    }
+}
+
+/// The client MCP servers over HTTP are called with.
+fn mcp_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust
+        .client_builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .expect("reqwest client builds with default config")
 }
 
 impl std::fmt::Debug for McpRuntime {
@@ -89,11 +104,17 @@ impl McpRuntime {
             servers,
             connections: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
-            http: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(60))
-                .build()
-                .expect("reqwest client builds with default config"),
+            http: mcp_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
+    }
+
+    /// Call MCP servers over HTTP trusting the certificate authorities
+    /// `trust` names besides the built-in roots: a company's own MCP
+    /// server signed by its own authority. `RuntimeBuilder::build` calls
+    /// it with the program's `[http] trust`.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.http = mcp_client(trust);
+        self
     }
 
     pub fn server(&self, name: &str) -> Option<&McpServerConfig> {
@@ -206,6 +227,7 @@ impl McpRuntime {
         url: &str,
         request: serde_json::Value,
     ) -> Result<serde_json::Value, RuntimeError> {
+        crate::known_secrets::note_address(url);
         let resp = self
             .http
             .post(url)
@@ -214,12 +236,12 @@ impl McpRuntime {
             .json(&request)
             .send()
             .await
-            .map_err(|e| Self::err(server, format!("HTTP send failed: {}", crate::http_redact::redacted(e))))?;
+            .map_err(|e| Self::err(server, crate::http_trust::send_failure(e, "POST")))?;
         let status = resp.status();
         let text = resp
             .text()
             .await
-            .map_err(|e| Self::err(server, format!("reading response failed: {}", crate::http_redact::redacted(e))))?;
+            .map_err(|e| Self::err(server, format!("reading response failed: {}", crate::library_error::message(&e))))?;
         if !status.is_success() {
             return Err(Self::err(server, format!("HTTP {status}: {text}")));
         }

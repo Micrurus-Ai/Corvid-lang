@@ -37,6 +37,7 @@ mod mock_targets;
 mod test_callers;
 mod refusal_pages;
 mod page_language;
+mod request_timeout;
 mod variant_status;
 mod exported_agent_names;
 mod approval_step_rules;
@@ -44,6 +45,7 @@ mod runtime_approval_steps;
 mod mcp_servers_declared;
 mod method_call_effects;
 mod served_questions;
+mod rule_check;
 mod irreversible_effect_trust;
 
 fn check(src: &str) -> Checked {
@@ -10220,4 +10222,45 @@ fn an_untrusted_or_a_grounded_index_marks_what_it_reads() {
     let src = format!("{prefix}\nagent bad(topic: String) -> String:\n    names = [\"owl\", \"raven\"]\n    return names[find_title(topic)]\n");
     let c = check(&src);
     assert!(c.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::TypeMismatch { context, .. } if context == "list index")), "{:?}", c.errors);
+}
+
+/// A calc that calls a Python function is told in its own word, `calc`,
+/// and told why `effects: pure` on the import does not let it: the help
+/// said "pass its result into the fn", a keyword the author never wrote,
+/// and called a function declared pure "the effectful call".
+#[test]
+fn a_python_call_in_a_calc_is_told_why_in_the_authors_words() {
+    let checked = check(r#"
+import python "math" as numbers effects: pure:
+    fn gcd(left: Int, right: Int) -> Int
+
+tool fetch(id: String) -> Int
+
+calc even_share(n: Int) -> Bool:
+    return numbers.gcd(n, 2) == 2
+
+calc looked_up(id: String) -> Int:
+    return fetch(id)
+"#);
+    let said: Vec<(String, String)> = checked
+        .errors
+        .iter()
+        .filter(|error| matches!(error.kind, TypeErrorKind::FnBodyNotPure { .. }))
+        .map(|error| (error.kind.message(), error.kind.hint().unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "`calc even_share` must be effect-free, but its body contains a call to Python function `math.gcd`".to_string(),
+                "a calc runs only Corvid code, which the compiler can check changes nothing; what a Python import declares, `effects: pure` included, is not checked. Call the Python function in an agent and pass its result into the calc as a parameter".to_string(),
+            ),
+            (
+                "`calc looked_up` must be effect-free, but its body contains a call to tool `fetch`".to_string(),
+                "move the effectful call into an agent, or pass its result into the calc as a parameter".to_string(),
+            ),
+        ],
+        "{:?}",
+        checked.errors
+    );
 }

@@ -42,4 +42,15 @@ mod tests {
         assert_eq!(body["poll"], "/__approvals/serve-1-0");
         assert_eq!(required()["error"], "approval_required");
     }
+
+    /// The application's OpenAPI document describes this body, key by key.
+    #[test]
+    fn a_queued_answer_is_the_one_the_openapi_document_describes() {
+        let described = corvid_abi::openapi::approval_queued_schema();
+        let body = queued("serve-1-0");
+        let written: Vec<&String> = body.as_object().unwrap().keys().collect();
+        assert_eq!(described["properties"].as_object().unwrap().keys().collect::<Vec<_>>(), written);
+        assert_eq!(described["required"].as_array().unwrap().len(), written.len());
+        assert_eq!(described["properties"]["status"]["enum"][0], body["status"]);
+    }
 }

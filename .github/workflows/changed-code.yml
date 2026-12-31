@@ -41,9 +41,10 @@ name: changed code
 # merge queue when main has one, and on main.
 # Measured over 25 runs before 2026-12-19, a pull request's full run took
 # about 47 minutes and the queue ran it again, so each change waited about
-# 93. The label takes effect on the next push, and on a pull request
-# reopened. A label does not start a run of its own, so labelling a pull
-# request never cancels the run it has.
+# 93. The labels are read when the run decides, not from the event that
+# started it. Adding full-ci after a run decided runs it again
+# (full-ci-label.yml); any other label starts nothing, so it never cancels
+# the run a pull request has.
 #
 # Otherwise it can only ever answer "run everything" by mistake, never "skip":
 #   - a push to main, a manual run and any event that is not a pull
@@ -71,6 +72,9 @@ on:
       touched:
         description: "The packages whose files a pull request changes, separated by spaces; empty when it is not a pull request"
         value: ${{ jobs.decide.outputs.touched }}
+      draft:
+        description: "'true' when code is 'false' because the pull request is a draft, so a skipped job can say why; otherwise 'false'"
+        value: ${{ jobs.decide.outputs.draft }}
 
 # No permissions block here: a called workflow may not ask for more than its
 # caller has, and listing a public pull request's files needs nothing more.
@@ -85,6 +89,7 @@ jobs:
       long_checks: ${{ steps.decide.outputs.long_checks }}
       full_suite: ${{ steps.decide.outputs.full_suite }}
       touched: ${{ steps.decide.outputs.touched }}
+      draft: ${{ steps.decide.outputs.draft }}
     steps:
       - id: decide
         env:
@@ -99,6 +104,25 @@ jobs:
           long_checks=true
           full_suite=true
           touched=
+          draft=false
+          # The labels as they are now, not as the event that started the
+          # run saw them: `gh pr create --label full-ci` opens the pull
+          # request and adds the label a moment later, so the "opened"
+          # event can carry none, and the run would take the short check
+          # while its checks still read green. A list that cannot be read
+          # keeps what the event said.
+          if [ "$EVENT" = "pull_request" ] && [ -n "$PULL_REQUEST" ]; then
+            if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/labels" --jq '.[].name'); then
+              if printf '%s\n' "$labels" | grep -qx 'full-ci'; then
+                FULL_CI_LABEL=true
+              else
+                FULL_CI_LABEL=false
+              fi
+              echo "labels now: $(printf '%s' "$labels" | tr '\n' ' ')"
+            else
+              echo "the pull request's labels could not be read; using the event's"
+            fi
+          fi
           # A pull request labelled full-ci runs the long checks too: with
           # no merge queue to run them before main, the label is what
           # tests a pull request in full before it lands.
@@ -108,6 +132,7 @@ jobs:
           if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
             echo "a draft: the code jobs wait until it is marked ready"
             code=false
+            draft=true
           elif [ "$EVENT" = "pull_request" ] && [ -n "$PULL_REQUEST" ]; then
             if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
               count=$(printf '%s\n' "$files" | grep -c . || true)
@@ -145,6 +170,7 @@ jobs:
           echo "code=$code dependencies=$dependencies long_checks=$long_checks full_suite=$full_suite touched=$touched"
           echo "full_suite=$full_suite" >> "$GITHUB_OUTPUT"
           echo "touched=$touched" >> "$GITHUB_OUTPUT"
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "dependencies=$dependencies" >> "$GITHUB_OUTPUT"
           echo "long_checks=$long_checks" >> "$GITHUB_OUTPUT"

@@ -41,8 +41,11 @@ mod prompt;
 mod replay;
 #[path = "interp/run_validate.rs"]
 mod run_validate;
+mod out_of_time;
 mod constant_eval;
 mod calc_rules;
+#[path = "interp/rule_check.rs"]
+mod rule_check;
 #[path = "interp/parallel_arms.rs"]
 mod parallel_arms;
 #[path = "interp/stack_room.rs"]
@@ -85,9 +88,10 @@ mod test_trace;
 
 pub use run_validate::{
     bind_and_run_agent, build_struct, run_agent, run_agent_answering_page, run_agent_reading_written_rows, run_agent_stepping,
-    run_agent_with_env,
+    run_agent_with_env, run_this_agent,
 };
 pub use tables::WrittenKeys;
+pub use out_of_time::out_of_time;
 pub use form::{refused_action_form, FormField};
 pub use constant_eval::evaluate_constant;
 pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded, hold_decoded_every, AlsoRefused, RuleRefusal, RulesRefused, Undecoded};
@@ -193,8 +197,9 @@ struct Interpreter<'ir> {
     env: Env,
     test_fallbacks: Option<Box<test_fallbacks::Fallbacks>>,
     /// The `caller:` line of the test this interpreter runs, set only on
-    /// the test's own interpreter and never passed to the agents it calls:
-    /// the calls it lists are the test's own.
+    /// the test's own interpreter and those of its `parallel` arms, and
+    /// never passed to the agents it calls: the calls it lists are the
+    /// test's own.
     test_caller: Option<&'ir corvid_ir::IrTestCaller>,
     types_by_id: HashMap<DefId, &'ir IrType>,
     tools_by_id: HashMap<DefId, &'ir IrTool>,
@@ -811,6 +816,15 @@ impl<'ir> Interpreter<'ir> {
         }
     }
 
+    /// A `match` arm is done, or its guard failed: the names its pattern
+    /// bound end with it.
+    fn end_arm_names(&mut self, names: &[corvid_resolve::LocalId]) {
+        for name in names {
+            self.env.unbind(*name);
+            self.local_names.remove(name);
+        }
+    }
+
     fn env_snapshot(&self) -> step::EnvSnapshot {
         step::snapshot_env(&self.env, &self.local_names)
     }
@@ -981,6 +995,12 @@ impl<'ir> Interpreter<'ir> {
                             .eval_higher_order_list_method(*kind, recv, arg_vals, expr.span)
                             .await
                             .map(ExprFlow::Value);
+                    }
+                    // `Person.name.check(value)`: the field's rule, held as
+                    // building a record holds it, with a refusal for an
+                    // answer in place of a stop.
+                    if *kind == Bmk::RuleCheck {
+                        return self.eval_rule_check(recv, args, expr.span).await.map(ExprFlow::Value);
                     }
                     // `T.from_json(text)` (B01): the target type is the
                     // `T` of the call's checked `Result<T, JsonError>`.
@@ -1427,12 +1447,13 @@ impl<'ir> Interpreter<'ir> {
                 Ok(ExprFlow::Value(eval_unop(*op, v, expr.span, true)?))
             },
 
-            // `match` (45i): evaluate the scrutinee once, then try
-            // each arm in order. Pattern bindings write into the flat
-            // function scope (Python-style); a failed guard leaves
-            // its bindings set, matching the flat-scope model. The
-            // checker's exhaustiveness pass makes the no-arm trap
-            // unreachable except through guards.
+            // `match`: evaluate the scrutinee once, then try each arm in
+            // order. The names a pattern binds are its arm's own (the
+            // resolver gives each arm locals nothing else reads), so they
+            // are bound for the guard and the result and gone after:
+            // a later lambda does not capture them, and the values they
+            // held are not kept alive. The checker's exhaustiveness pass
+            // makes the no-arm trap unreachable except through guards.
             IrExprKind::Match { scrutinee, arms } => {
                 let value = match self.eval_expr(scrutinee).await?.into_value() {
                     Ok(v) => v,
@@ -1443,6 +1464,7 @@ impl<'ir> Interpreter<'ir> {
                     if !pattern_matches(&arm.pattern, &value, &mut bindings) {
                         continue;
                     }
+                    let arm_names: Vec<corvid_resolve::LocalId> = bindings.iter().map(|(local_id, ..)| *local_id).collect();
                     for (local_id, name, v) in bindings {
                         self.env.bind(local_id, v);
                         self.local_names.insert(local_id, name);
@@ -1454,7 +1476,10 @@ impl<'ir> Interpreter<'ir> {
                         };
                         match g {
                             Value::Bool(true) => {}
-                            Value::Bool(false) => continue,
+                            Value::Bool(false) => {
+                                self.end_arm_names(&arm_names);
+                                continue;
+                            }
                             other => {
                                 return Err(InterpError::new(
                                     InterpErrorKind::TypeMismatch {
@@ -1466,7 +1491,9 @@ impl<'ir> Interpreter<'ir> {
                             }
                         }
                     }
-                    return self.eval_expr(&arm.body).await;
+                    let result = self.eval_expr(&arm.body).await;
+                    self.end_arm_names(&arm_names);
+                    return result;
                 }
                 Err(InterpError::new(
                     InterpErrorKind::DispatchFailed(
@@ -1915,21 +1942,17 @@ impl<'ir> Interpreter<'ir> {
                     // fallback.
                     match fallback {
                         Some(fallback) => {
-                            let notice = match &err.kind {
-                                // The notice says itself when its last
-                                // copy goes: at once here, or, in a
-                                // test, unless the test checks the answer.
-                                InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) => {
-                                    let notice = test_fallbacks::Notice::new(message);
-                                    if self.test_fallbacks.is_some() {
-                                        Some(notice)
-                                    } else {
-                                        drop(notice);
-                                        None
-                                    }
-                                }
-                                _ => None,
+                            // What the recorded answers have to say of
+                            // this failure: no answer for the question,
+                            // or an answer the prompt's type refused.
+                            let said = match &err.kind {
+                                InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) => Some(message.as_str()),
+                                _ => err.said_by_fallback.as_deref(),
                             };
+                            // The notice says itself when its last copy
+                            // goes: at once here, or, in a test, unless
+                            // the test checks the answer.
+                            let notice = said.map(test_fallbacks::Notice::new).filter(|_| self.test_fallbacks.is_some());
                             if let Some(local) = failure {
                                 let caught = self.failure_value(&err);
                                 self.env.bind(*local, caught);
@@ -1986,6 +2009,7 @@ impl<'ir> Interpreter<'ir> {
         if !closure.forwards() {
             self.spend_round(span)?;
         }
+        out_of_time::between_steps(self.runtime, span).await?;
         let mut call_env = Env::new();
         for (lid, v) in closure.env_cloned() {
             call_env.bind(lid, v);
@@ -2212,7 +2236,9 @@ impl<'ir> Interpreter<'ir> {
         if outside {
             *self.waiting_on.lock().expect("waiting-on marker poisoned") = Some(callee_name.to_string());
         }
-        let mut result = self.dispatch_evaluated_call(kind, callee_name, arg_values, result_ty, span).await;
+        let runtime = self.runtime;
+        let call = self.dispatch_evaluated_call(kind, callee_name, arg_values, result_ty, span);
+        let mut result = if outside { out_of_time::before_the_limit(runtime, span, call).await } else { call.await };
         if let Err(error) = &mut result {
             if outside && error.call.is_none() && error.is_outage() {
                 error.call = Some(callee_name.to_string());
@@ -3068,7 +3094,12 @@ async fn dispatch_stdlib_db_tool(
                     ))
                 }
             };
-            let params = extract_db_params(arg_values.get(2), callee_name, span)?;
+            // A parameter the database cannot take is the call's `Err`, as
+            // a statement it refuses is.
+            let params = match DbValue::from_params(&db_params_as_json(arg_values.get(2), callee_name, span)?) {
+                Ok(params) => params,
+                Err(e) => return Ok(Value::ResultErr(BoxedValue::new(Value::String(std::sync::Arc::from(e.to_string()))))),
+            };
             // Slice 47h: SQL/binding failures are Err VALUES. The
             // declared return is Result<T, String>; decode the ok
             // payload against T (the Result wrapper is typed-Value
@@ -3109,9 +3140,9 @@ async fn dispatch_stdlib_db_tool(
     }
 }
 
-/// Phase 33S3b — convert a `List<DbParam>` Corvid value into the
-/// typed `Vec<DbValue>` the runtime's `DbHandleRegistry::query` /
-/// `execute` expects. Each `DbParam` carries a `value_kind`
+/// A `List<DbParam>` Corvid value as the JSON
+/// [`DbValue::from_params`], the runtime's one rule, binds from; native
+/// code hands it the same. Each `DbParam` carries a `value_kind`
 /// discriminator naming which value field is valid; the typed
 /// `db_param_int` / `db_param_text` / `db_param_float` /
 /// `db_param_bool` / `db_param_null` constructors in `std/db.cor`
@@ -3125,11 +3156,11 @@ async fn dispatch_stdlib_db_tool(
 /// SQL string. The 33S3b plumbing test
 /// `db_param_text_with_sql_metacharacters_is_bound_as_data`
 /// pins this property.
-fn extract_db_params(
+fn db_params_as_json(
     arg: Option<&Value>,
     callee_name: &str,
     span: Span,
-) -> Result<Vec<DbValue>, InterpError> {
+) -> Result<Vec<serde_json::Value>, InterpError> {
     let Some(Value::List(items)) = arg else {
         return Err(InterpError::new(
             InterpErrorKind::Other(format!(
@@ -3140,40 +3171,15 @@ fn extract_db_params(
     };
     let mut out = Vec::new();
     for item in items.iter_cloned().into_iter() {
-        let Value::Struct(s) = item else {
+        if !matches!(item, Value::Struct(_)) {
             return Err(InterpError::new(
                 InterpErrorKind::Other(format!(
                     "{callee_name} list element is not a DbParam struct"
                 )),
                 span,
             ));
-        };
-        let value = s.with_fields(|fields| {
-            let value_kind = match fields.get("value_kind") {
-                Some(Value::String(s)) => s.to_string(),
-                _ => "Null".to_string(),
-            };
-            match value_kind.as_str() {
-                "Int" => match fields.get("int_value") {
-                    Some(Value::Int(n)) => DbValue::Integer(*n),
-                    _ => DbValue::Null,
-                },
-                "Float" => match fields.get("float_value") {
-                    Some(Value::Float(f)) => DbValue::Float(*f),
-                    _ => DbValue::Null,
-                },
-                "String" => match fields.get("string_value") {
-                    Some(Value::String(s)) => DbValue::Text(s.to_string()),
-                    _ => DbValue::Null,
-                },
-                "Bool" => match fields.get("bool_value") {
-                    Some(Value::Bool(b)) => DbValue::Bool(*b),
-                    _ => DbValue::Null,
-                },
-                _ => DbValue::Null,
-            }
-        });
-        out.push(value);
+        }
+        out.push(value_to_json(&item));
     }
     Ok(out)
 }

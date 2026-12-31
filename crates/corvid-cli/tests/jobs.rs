@@ -79,6 +79,22 @@ fn jobs_enqueue_and_run_one_persist_state() {
     );
 }
 
+/// A payload typed at the terminal that gives a key two values is refused
+/// by the key, and nothing is stored: the job would have run with the last.
+#[test]
+fn a_payload_that_gives_a_key_twice_is_not_enqueued() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("jobs.sqlite");
+    let enqueue = Command::new(corvid_bin())
+        .args(["jobs", "enqueue", "--state", state.to_str().unwrap(), "--task", "digest", "--payload", r#"{"to":{"team":"eng","team":"all"}}"#])
+        .output()
+        .expect("run jobs enqueue");
+    let stderr = String::from_utf8_lossy(&enqueue.stderr);
+    assert_eq!(enqueue.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("the jobs payload gives a key more than one value: `to.team`: Give one value here."), "{stderr}");
+    assert!(!state.exists(), "nothing is stored");
+}
+
 #[test]
 fn jobs_delay_persists_and_skips_until_ready() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1501,8 +1517,8 @@ fn jobs_run_reports_a_job_whose_agent_is_gone_and_does_not_run_it_again() {
 /// What a failed job's agent said can quote a value it was given, and the
 /// worker prints a dead-lettered job's reason as it happens. Every secret
 /// the worker's environment names is replaced before the reason is stored
-/// or printed: in the printed line, in `corvid jobs dlq` and in
-/// `corvid jobs inspect`. No assertion message here shows the output, so a
+/// or printed. A record an earlier release wrote holds the reason as it
+/// was, so every command that shows one replaces them again. No assertion message here shows the output, so a
 /// failure cannot print the value either.
 #[test]
 fn a_dead_lettered_jobs_reason_never_shows_a_secret() {
@@ -1547,10 +1563,20 @@ fn a_dead_lettered_jobs_reason_never_shows_a_secret() {
         .unwrap();
     assert!(!stored.contains(FAKE) && stored.contains("<redacted>"), "the stored reason holds the secret");
 
+    // The record as an earlier release wrote it.
+    Connection::open(&state)
+        .unwrap()
+        .execute("update queue_jobs set failure_fingerprint = ?1", [format!("the value \"{FAKE}\" breaks the rule")])
+        .unwrap();
     let dlq = corvid(&["jobs", "dlq", "--state", state_arg]);
     assert!(dlq.contains(&job_id) && dlq.contains("<redacted>"), "dlq lists the job with the reason replaced");
     assert!(!dlq.contains(FAKE), "dlq shows the secret");
     let inspect = corvid(&["jobs", "inspect", "--state", state_arg, "--job", &job_id]);
     assert!(inspect.contains("<redacted>"), "inspect shows the reason replaced");
     assert!(!inspect.contains(FAKE), "inspect shows the secret");
+    for command in ["explain", "export-trace"] {
+        let said = corvid(&["jobs", command, "--state", state_arg, "--job", &job_id]);
+        assert!(said.contains("<redacted>"), "{command} shows the reason replaced");
+        assert!(!said.contains(FAKE), "{command} shows the secret");
+    }
 }

@@ -6,6 +6,7 @@ type-checks it with the client's sources and the typed test program
 `corvid serve`, and runs the test under Node. A local proxy forwards the
 first event of a stream and then drops the connection, so the lost-
 connection case goes over a real socket rather than a stubbed fetch.
+CI runs it in the market watchlist job, which has Node and `tsc`.
 
     python scripts/verify_generated_route_stream.py --cli target/debug/corvid \
         --tsc path/to/node_modules/typescript/bin/tsc
@@ -21,11 +22,13 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
-import time
+from urllib.parse import urlsplit
 
 from serve_test_session import seed_session
+from verify_reading_list import serve
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / "sdk/typescript/client"
@@ -51,32 +54,9 @@ def build(cli, root, tsc):
     subprocess.run([*compiler, "-p", modules], check=True)
 
 
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def serve(cli, port, log, state, secret):
-    env = dict(os.environ, CORVID_HTTP_ALLOW="api.example.com", NO_PROXY="127.0.0.1",
-               CORVID_SERVE_DATA_DIR=str(state), CORVID_CSRF_SECRET=secret,
-               CORVID_OAUTH_GOOGLE_CLIENT_ID="fixture", CORVID_OAUTH_GOOGLE_CLIENT_SECRET="fixture")
-    process = subprocess.Popen(
-        [cli, "serve", SDK / "test/route_stream.cor", "--mode", "real", "--listen", f"127.0.0.1:{port}"],
-        cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=log)
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError("corvid serve exited before it was ready")
-        try:
-            connection = HTTPConnection("127.0.0.1", port, timeout=1)
-            connection.request("GET", "/healthz")
-            if connection.getresponse().status == 200:
-                return process
-        except OSError:
-            time.sleep(0.2)
-    process.kill()
-    raise RuntimeError("corvid serve did not become ready")
+def said(log):
+    log.seek(0)
+    return log.read()
 
 
 def dropping_proxy(upstream_port):
@@ -123,14 +103,17 @@ def main():
     with TemporaryDirectory() as tmp, ExitStack() as stack:
         root = Path(tmp)
         build(cli, root, args.tsc.resolve() if args.tsc else None)
-        port = free_port()
         log = open(root / "serve.log", "w+")
         stack.callback(log.close)
+        # Once the server has stopped: what it said, when a check failed.
+        stack.push(lambda failure, *_: failure and print("server log:\n" + said(log), file=sys.stderr))
         secret = secrets.token_hex(32)
         state = root / "state"
-        process = serve(cli, port, log, state, secret)
-        stack.callback(process.wait)
-        stack.callback(process.kill)
+        env = dict(os.environ, CORVID_HTTP_ALLOW="api.example.com", NO_PROXY="127.0.0.1",
+                   CORVID_SERVE_DATA_DIR=str(state), CORVID_CSRF_SECRET=secret,
+                   CORVID_OAUTH_GOOGLE_CLIENT_ID="fixture", CORVID_OAUTH_GOOGLE_CLIENT_SECRET="fixture")
+        url = stack.enter_context(serve(cli, ROOT, env, source=SDK / "test/route_stream.cor", mode="real", log=log))
+        port = urlsplit(url).port
         proxy = dropping_proxy(port)
         stack.callback(proxy.shutdown)
         # Send the complete small request in one write so an early MIME refusal
@@ -142,16 +125,12 @@ def main():
             response = connection.getresponse()
             assert response.status == 400 and json.load(response)["error"] == "unsupported_media_type"
         session = seed_session(state / "auth.sqlite", "route-reader", "public", secret)
-        run = subprocess.run(["node", root / "js/route-stream.js", f"http://127.0.0.1:{port}",
+        run = subprocess.run(["node", root / "js/route-stream.js", url,
                               f"http://127.0.0.1:{proxy.server_port}"],
-                             env=dict(os.environ, CORVID_TEST_COOKIE=session["Cookie"]))
-        log.flush()
-        log.seek(0)
-        server_log = log.read()
+                             env=dict(os.environ, CORVID_TEST_COOKIE=session["Cookie"]), timeout=120)
         if run.returncode:
-            raise RuntimeError(f"generated client failed ({run.returncode}); server log:\n{server_log}")
-        assert "http://127.0.0.1:9/Users/ops/vault/notes/7" in server_log, \
-            f"the operator's log keeps the full error: {server_log}"
+            raise RuntimeError(f"generated client failed ({run.returncode})")
+        assert "http://127.0.0.1:9/Users/ops/vault/notes/7" in said(log), "the operator's log keeps the full error"
 
 
 if __name__ == "__main__":

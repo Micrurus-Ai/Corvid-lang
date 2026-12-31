@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::route_runner_exports::{stop, RouteTable};
-use crate::granted_approval::{Call, GrantedApprover, NotGranted};
+use crate::granted_approval::{Call, DecidedBy, GrantedApprover, NotGranted};
 
 /// Set, to `1`, on a runner started to run a held request.
 pub const HELD_RUN_ENV: &str = "CORVID_HELD_RUN";
@@ -54,6 +54,9 @@ pub struct HeldRun {
     /// approved. Empty for a run that only checks the arguments.
     #[serde(default)]
     pub granted: Vec<Call>,
+    /// Whose decision each of them was.
+    #[serde(default)]
+    pub decided_by: DecidedBy,
     /// The id a next step the run reaches is queued under.
     #[serde(default)]
     pub next_id: String,
@@ -96,9 +99,8 @@ pub struct HeldCheck {
 pub struct GrantSeen {
     /// How many of the granted steps were reached and answered.
     pub answered: usize,
-    /// An `approve` that was not the step expected: `(label, arguments)`,
-    /// and the step that was expected.
-    pub not_granted: Option<(Call, Call)>,
+    /// An `approve` that was not the step expected.
+    pub not_granted: Option<NotGranted>,
     /// The `approve` reached after every granted step: the next step.
     pub next: Option<Call>,
     /// The role the next step's `approve` names with `by`, which decides it.
@@ -112,14 +114,12 @@ pub struct GrantSeen {
 
 impl GrantSeen {
     fn of(granted: &GrantedApprover) -> Self {
-        let not_granted = granted.not_granted().map(|NotGranted::Other { label, arguments, expected }| ((label, arguments), expected));
-        Self { answered: granted.answered(), not_granted, next: granted.next_step(), next_role: granted.next_step_role(), work_changed: granted.work_changed() }
+        Self { answered: granted.answered(), not_granted: granted.not_granted(), next: granted.next_step(), next_role: granted.next_step_role(), work_changed: granted.work_changed() }
     }
 
     /// The same as the approver the run saw, for the decision.
     pub fn onto(&self, granted: &GrantedApprover) {
-        let not_granted = self.not_granted.clone().map(|((label, arguments), expected)| NotGranted::Other { label, arguments, expected });
-        granted.settle(self.answered, not_granted, self.next.clone());
+        granted.settle(self.answered, self.not_granted.clone(), self.next.clone());
         granted.settle_next_role(self.next_role.clone());
         if let Some(call) = &self.work_changed {
             granted.refuse_changed_work(call.clone());
@@ -199,7 +199,7 @@ pub(super) fn select(table: &RouteTable) -> Option<usize> {
         // SAFETY: registers a plain function with the C library.
         unsafe { atexit(say_spent) };
     }
-    let granted = (!held.granted.is_empty()).then(|| Arc::new(GrantedApprover::steps(held.granted, held.next_id)));
+    let granted = (!held.granted.is_empty()).then(|| Arc::new(GrantedApprover::steps(held.granted, held.next_id).decided_by(held.decided_by)));
     let record_key = held.record_key;
     if RUNNING.set(Running { arguments: Mutex::new(held.arguments.into()), granted, check, record_key }).is_err() {
         stop("internal compiler error: a held request was read twice".into());

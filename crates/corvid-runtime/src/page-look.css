@@ -7,8 +7,10 @@
  *
  * The rule it is built on is restraint: the content is the page. Space
  * and type separate things before a line does, and a line before a box.
- * Controls are quiet until they are needed. There is one accent, used for
- * links, which are underlined. Focus is shown in ink and grey, and the button a form is for is ink.
+ * A control is drawn as what it is: a field is a filled box and a button a
+ * filled shape, so neither has to be found with the pointer. There is one
+ * accent, used for links, which are underlined. Focus is shown in ink and
+ * grey, and the button a form is for is ink.
  */
 :root {
   color-scheme: light dark;
@@ -58,6 +60,15 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* A page is never wider than its window because of its text: a word too
+   long for its line (a path, an address, a token) is wrapped where it is
+   drawn (`overflow-wrap` on the body, below). A word is broken only when it
+   cannot fit a line by itself, so a table still keeps its words whole and
+   scrolls in its own region. Inside a row or a grid a box is by default at
+   least as wide as its longest word, which would push the row past the
+   page; here it may be narrower, and the word wraps. Held, shape by shape,
+   by scripts/verify_page_look.py. */
+* { min-width: 0; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   background: var(--page);
@@ -65,6 +76,7 @@ body {
   font: 15px/1.55 var(--sans);
   letter-spacing: -.011em;
   margin: 0;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 body > header, body > footer, main { margin: 0 auto; max-width: 68rem; padding: 0 2rem; }
@@ -128,9 +140,19 @@ table { border-collapse: collapse; margin: 0 0 1.5rem; width: 100%; }
 caption { color: var(--soft); font-size: .8125rem; padding-bottom: .5rem; text-align: start; }
 th, td { border-bottom: 1px solid var(--hair); padding: .625rem .75rem .625rem 0; text-align: start; vertical-align: top; }
 th { color: var(--faint); font-size: .75rem; font-weight: 500; }
+/* A table is drawn in a region of its own (`ui.table`), which scrolls
+   sideways when the table is wider than the page: the page itself never
+   does. A button in a cell keeps its words on one line, since the table
+   may be as wide as it needs. */
+[data-corvid-table] { margin: 0 0 1.5rem; overflow-x: auto; }
+[data-corvid-table] > table { margin: 0; }
+[data-corvid-table]:focus-visible { outline-offset: -2px; }
+td button, th button { white-space: nowrap; }
 
 /* A tag says what kind of thing something is, in one of five quiet tones. */
-[data-corvid-tag] { background: var(--wash); border-radius: 999px; color: var(--soft); display: inline-block; font-size: .6875rem; font-weight: 600; letter-spacing: .01em; line-height: 1; padding: .3125rem .5625rem; white-space: nowrap; }
+/* It is as wide as its words, on one line, and no wider than what it is
+   in: only a tag longer than that wraps. */
+[data-corvid-tag] { background: var(--wash); border-radius: 999px; color: var(--soft); display: inline-block; font-size: .6875rem; font-weight: 600; letter-spacing: .01em; line-height: 1; max-width: 100%; padding: .3125rem .5625rem; width: max-content; }
 [data-corvid-tag="blue"] { background: rgba(0, 102, 204, .1); color: #0a58a8; }
 [data-corvid-tag="green"] { background: rgba(26, 127, 55, .11); color: #176b30; }
 [data-corvid-tag="amber"] { background: rgba(191, 115, 0, .13); color: #8a5300; }
@@ -154,26 +176,30 @@ mark {
   font-weight: 600;
   letter-spacing: .01em;
   line-height: 1;
+  max-width: 100%;
   padding: .25rem .5rem;
 }
 section section:has(> mark) { box-shadow: 0 0 0 1.5px var(--solid), var(--shadow); }
 
-/* Buttons are quiet: text, until the pointer or the keyboard is on them.
-   The button of a form with fields is the one the form is for, and it is
-   the only solid thing on the page. */
+/* A button is drawn as a button: a filled shape, the colour a field is,
+   with its words in ink, so it is told from the text beside it before the
+   pointer or the keyboard is on it. The button of a form with fields is
+   the one the form is for, and it is the only solid thing on the page. */
 button, input[type="submit"], input[type="reset"], input[type="button"] {
-  background: none;
+  background: var(--field);
   border: 0;
   border-radius: 7px;
-  color: var(--soft);
+  color: var(--ink);
   cursor: pointer;
   font: 500 .8125rem/1.2 var(--sans);
   letter-spacing: -.006em;
+  /* No wider than what it is in, so words too long for it wrap inside. */
+  max-width: 100%;
   padding: .375rem .625rem;
   transition: background-color .15s, color .15s;
 }
-button:hover, input[type="submit"]:hover, input[type="reset"]:hover, input[type="button"]:hover { background: var(--wash); color: var(--ink); }
-button:active { background: var(--hair); }
+button:hover, input[type="submit"]:hover, input[type="reset"]:hover, input[type="button"]:hover { background: var(--hair); color: var(--ink); }
+button:active { background: var(--ring); }
 button:disabled { cursor: default; opacity: .4; }
 form:has(label) button[type="submit"], form:has(label) button:not([type]) {
   background: var(--solid);
@@ -186,14 +212,21 @@ form:has(label) button[type="submit"]:hover, form:has(label) button:not([type]):
 /* A form that is only a button sits in the line with its neighbours. A
    form with fields is a column of them, and a form with one field puts
    its button beside it. */
-form { display: inline-block; margin: 0; vertical-align: top; }
+form { display: inline-block; margin: 0; max-width: 100%; vertical-align: top; }
 form:has(label) { display: grid; gap: 1rem; justify-items: start; margin: 0 0 1.5rem; max-width: 30rem; }
 form:has(label) > label, form:has(label) > fieldset { width: 100%; }
+/* A sentence under a field is as wide as its words and no wider than the
+   form, so a long word in it wraps. */
+form:has(label) > * { max-width: 100%; }
 /* One field and its button are one control: the field, with what it
    does written at its end. Nothing solid, so several of them on a page
    do not shout. */
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; gap: 0; margin: 0; max-width: 32rem; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; flex-wrap: wrap; gap: 0; margin: 0; max-width: 32rem; }
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label { flex: 1; min-width: 0; }
+/* The sentence a refused field is given goes under the control, on a line
+   of its own. In the row it took the field's room: on a phone the field
+   was left 47 px wide with the sentence drawn over it. */
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > p { flex: 0 0 100%; margin-top: .375rem; order: 1; }
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label > input { border-radius: 9px 0 0 9px; }
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button,
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover {
@@ -208,7 +241,9 @@ form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover {
 }
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover { background: var(--hair); }
 form p { margin: 0; }
-label { color: var(--soft); display: grid; font-size: .75rem; font-weight: 500; gap: .375rem; }
+/* A label's one column is as wide as the label, never as wide as its
+   longest word, or a long word would widen the field under it. */
+label { color: var(--soft); display: grid; font-size: .75rem; font-weight: 500; gap: .375rem; grid-template-columns: minmax(0, 1fr); }
 input, select, textarea {
   background: var(--field);
   border: 0;
@@ -223,7 +258,9 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 input:focus, input:focus-within, select:focus, textarea:focus { background: var(--surface); outline: 2px solid var(--ink); outline-offset: 0; }
 input:user-invalid, textarea:user-invalid, select:user-invalid { box-shadow: 0 0 0 1.5px var(--bad); }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); width: auto; }
-label:has(input[type="checkbox"], input[type="radio"]) { align-items: center; color: var(--ink); display: flex; font-size: .9375rem; font-weight: 400; gap: .5rem; }
+/* The words beside a box are a part of a row with no element of their own
+   to be made narrower, so here a word may be broken wherever it must be. */
+label:has(input[type="checkbox"], input[type="radio"]) { align-items: center; color: var(--ink); display: flex; font-size: .9375rem; font-weight: 400; gap: .5rem; overflow-wrap: anywhere; }
 textarea { min-height: 6rem; resize: vertical; }
 /* Long text, in a box as tall as what is written in it: one line when
    empty, and every line in view after that. Where a browser cannot size
@@ -267,7 +304,7 @@ form:has(> label:only-of-type):has(textarea[data-corvid-grows]) > button:hover {
 form:has(> label:only-of-type):has(textarea[data-corvid-grows]) > button:active { transform: scale(.94); }
 form:has(> label:only-of-type):has(textarea[data-corvid-grows]:invalid) > button { opacity: .28; }
 fieldset { border: 0; margin: 0; padding: 0; }
-legend { color: var(--soft); font-size: .75rem; font-weight: 500; margin-bottom: .375rem; padding: 0; }
+legend { color: var(--soft); font-size: .75rem; font-weight: 500; margin-bottom: .375rem; max-width: 100%; padding: 0; }
 
 details { margin: 0 0 1rem; }
 summary { color: var(--soft); cursor: pointer; font-size: .875rem; font-weight: 500; }
@@ -337,7 +374,9 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
 [data-corvid-card-columns] section section > h2, [data-corvid-card-columns] section section > h3 { order: -1; }
 [data-corvid-card-columns] section section > div:not(:first-of-type) { margin-top: .375rem; min-height: 1.5rem; }
 [data-corvid-card-columns] section section > :is(form, data) { order: 2; }
-[data-corvid-card-columns] section section button { color: var(--faint); font-size: .75rem; padding: .25rem 0; }
+/* A card's controls are the one place a button is words alone: they open
+   under the card's title when the card is reached, in one quiet line. */
+[data-corvid-card-columns] section section button { background: none; color: var(--faint); font-size: .75rem; padding: .25rem 0; }
 [data-corvid-card-columns] section section:hover button, [data-corvid-card-columns] section section:focus-within button { color: var(--soft); }
 [data-corvid-card-columns] section section button:hover, [data-corvid-card-columns] section section button:active { background: none; color: var(--ink); }
 /* A card is its title until it is needed: its controls open when the card
@@ -370,13 +409,19 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
 [data-corvid-activity] dd { color: var(--soft); }
 [data-corvid-activity] dd + dt { margin-left: 1.125rem; }
 [data-corvid-activity] article > p:last-child { align-self: center; grid-column: 2; grid-row: 1 / span 3; }
-[data-corvid-activity] button { box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); }
+[data-corvid-activity] button { background: none; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); }
+[data-corvid-activity] button:hover { background: var(--wash); }
 [data-corvid-activity] button[data-decision="confirm"] { background: var(--solid); box-shadow: none; color: var(--on-solid); }
 
 /* What just happened. Nothing is shown while there is nothing to say. */
 [role="status"], [role="alert"] { color: var(--soft); font-size: .8125rem; }
 [role="status"]:empty, [role="alert"]:empty { display: none; }
 [role="alert"] { color: var(--bad); }
+/* The page's own live region, first in `main`: what was just done, such
+   as "Add to inventory: done." It is on the page while empty, taking no
+   room, so a screen reader says the words when they arrive. */
+[data-corvid-notice] { background: var(--field); border-radius: 9px; color: var(--ink); font-size: .875rem; margin: 0 0 1.5rem; padding: .625rem .875rem; }
+[data-corvid-notice]:empty { margin: 0; padding: 0; }
 
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 ::selection { background: var(--ring); }

@@ -31,15 +31,17 @@ const MIGRATION_LOCK: i64 = 0x636f_7276_6964; // "corvid"
 pub(crate) fn connect(url: &str, engine: TableEngine) -> Result<Client> {
     let TableEngine::Postgres { tls, .. } = engine else { bail!("not a Postgres database") };
     let config = postgres::Config::from(corvid_runtime::tables::connection_config(url, tls).map_err(|e| anyhow::anyhow!("{e}"))?);
-    let client = if tls {
-        config.connect(VerifiedTls::new().map_err(|e| anyhow::anyhow!("{e}"))?)
+    if tls {
+        config.connect(VerifiedTls::new().map_err(|e| anyhow::anyhow!("{e}"))?).map_err(|e| connect_failed(e, tls))
     } else {
-        config.connect(postgres::NoTls)
-    };
-    client.map_err(|e| {
-        let hint = if tls { "; the `database` block says `tls: required`, so the server's certificate must verify" } else { "" };
-        anyhow::anyhow!("cannot connect to the Postgres database: {e}{hint}")
-    })
+        config.connect(postgres::NoTls).map_err(|e| connect_failed(e, tls))
+    }
+}
+
+/// What a person reads when the database cannot be reached, in the words a
+/// server says it in.
+fn connect_failed(error: postgres::Error, tls: bool) -> anyhow::Error {
+    anyhow::anyhow!(corvid_runtime::tables::connect_failure(&error, tls))
 }
 
 /// `corvid migrate status` and `up` against a Postgres database. Once

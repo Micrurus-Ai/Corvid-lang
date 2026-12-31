@@ -119,7 +119,10 @@ async fn both_stop(main: &str, sentence: &str) {
     let refused = interpreted.expect_err("the interpreter stops the run");
     assert!(refused.contains(sentence), "the interpreter said: {refused}");
     assert!(!succeeded, "the built binary stops: printed {printed}");
-    assert!(stderr.contains(&format!("corvid: runtime error: {sentence}")), "the built binary said: {stderr}");
+    // As the interpreter shows a run error: `error:`, the sentence, and
+    // where the value is written.
+    assert!(stderr.starts_with(&format!("error: {sentence}")), "the built binary said: {stderr}");
+    assert!(stderr.lines().nth(1).is_some_and(|line| line.trim_start().starts_with("--> ")), "the built binary names its place: {stderr}");
 }
 
 fn main_returning(body: &str) -> String {
@@ -247,4 +250,42 @@ async fn from_json_refuses_a_rule_checked_field_alike_on_both() {
     ))
     .await;
     assert!(answer.contains("a value the calc `valid_sku` accepts, which decoding cannot check yet"), "{answer}");
+}
+
+/// A calc rule on a `Float` field and on a `Bool` field: the built program
+/// hands the runtime the number and the yes-or-no as it hands it any
+/// value, so a value the rule accepts is built and one it refuses stops
+/// with the same sentence, as on the interpreter. Such a field once did
+/// not build.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_on_a_float_or_a_bool_holds_on_both() {
+    const READING: &str = "calc fraction(x: Float) -> Bool:
+    return x >= 0.0 and x <= 1.0
+
+calc agreed(yes: Bool) -> Bool:
+    return yes
+
+type Reading:
+    share: Float where fraction
+    signed: Bool where agreed
+
+agent amount(x: Float) -> Float:
+    return x
+
+agent answer(yes: Bool) -> Bool:
+    return yes
+
+";
+    let answer = same_answer(&format!("{READING}{}", main_returning("    reading = Reading(amount(0.25), answer(true))\n    return reading.share.to_string() + \" \" + reading.signed.to_string()\n"))).await;
+    assert_eq!(answer, "0.25 true");
+    both_stop(
+        &format!("{READING}{}", main_returning("    reading = Reading(amount(1.5), answer(true))\n    return reading.share.to_string()\n")),
+        "`Reading.share` must satisfy `fraction`, and this value does not: 1.5",
+    )
+    .await;
+    both_stop(
+        &format!("{READING}{}", main_returning("    reading = Reading(amount(0.5), answer(false))\n    return reading.share.to_string()\n")),
+        "`Reading.signed` must satisfy `agreed`, and this value does not: false",
+    )
+    .await;
 }

@@ -141,7 +141,7 @@ fn lower_stmt(
         let mut container = builder.use_var(var);
         for outer_index in indices {
             hold_next(true);
-            let slot = super::expr::checked_list_slot(builder, module, runtime, container, outer_index);
+            let slot = super::expr::checked_list_slot(builder, module, runtime, container, outer_index, *span);
             hold_next(false);
             container = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
         }
@@ -156,7 +156,7 @@ fn lower_stmt(
             };
             // Either operand can grow the list. Resolve the buffer only after both calls.
             hold_next(true);
-            let slot = super::expr::checked_list_slot(builder, module, runtime, container, index);
+            let slot = super::expr::checked_list_slot(builder, module, runtime, container, index, *span);
             hold_next(false);
             if let Some(op) = op.filter(|_| crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element))) {
                 // The slot's text is borrowed for the call; storing the
@@ -176,7 +176,7 @@ fn lower_stmt(
                         builder.switch_to_block(combine);
                         builder.seal_block(combine);
                         let old = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
-                        let combined = super::expr::combine_text_scalar_values(builder, module, runtime, op, element, &value.ty, old, item, *span)?;
+                        let combined = combine_held(builder, module, runtime, tested, op, element, &value.ty, old, item, *span)?;
                         builder.ins().jump(after, &[combined.into()]);
                         builder.switch_to_block(after);
                         builder.seal_block(after);
@@ -184,7 +184,7 @@ fn lower_stmt(
                     }
                     None => {
                         let old = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
-                        item = super::expr::combine_text_scalar_values(builder, module, runtime, op, element, &value.ty, old, item, *span)?;
+                        item = combine_held(builder, module, runtime, tested, op, element, &value.ty, old, item, *span)?;
                     }
                 }
             } else if let Some(op) = op {
@@ -240,13 +240,13 @@ fn lower_stmt(
                         builder.ins().brif(old, combine, &[], after, &[kept.into()]);
                         builder.switch_to_block(combine);
                         builder.seal_block(combine);
-                        let combined = super::expr::combine_text_scalar_values(builder, module, runtime, *op, element, &value.ty, old, item, *span)?;
+                        let combined = combine_held(builder, module, runtime, tested, *op, element, &value.ty, old, item, *span)?;
                         builder.ins().jump(after, &[combined.into()]);
                         builder.switch_to_block(after);
                         builder.seal_block(after);
                         item = builder.block_params(after)[0];
                     } else {
-                        item = super::expr::combine_text_scalar_values(builder, module, runtime, *op, element, &value.ty, old, item, *span)?;
+                        item = combine_held(builder, module, runtime, tested, *op, element, &value.ty, old, item, *span)?;
                     }
                 } else {
                     hold_next(true);
@@ -1319,7 +1319,7 @@ fn expr_mentions_local(expr: &IrExpr, target: LocalId) -> bool {
                     .any(|arm| expr_mentions_local(&arm.body, target))
                 || expr_mentions_local(else_body, target)
         }
-        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => false,
+        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear { .. } | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => false,
     }
 }
 
@@ -1460,4 +1460,33 @@ fn lower_atomic(
         builder.ins().call(stop, &[]);
     }
     Ok(outcome)
+}
+
+/// [`super::expr::combine_text_scalar_values`] for a step on a list's item
+/// or a map's value. When `tested` (a library call, whose statement is
+/// tested after it), the runtime may hold the step's failure, a `Decimal`
+/// past its digits or a `Duration` divided by zero, for that test to
+/// unwind the call; it would otherwise end the process that loaded the
+/// library.
+#[allow(clippy::too_many_arguments)]
+fn combine_held(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    tested: bool,
+    op: BinaryOp,
+    element: &Type,
+    item_ty: &Type,
+    old: ClValue,
+    item: ClValue,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    if tested {
+        super::expr::set_runtime_may_hold(builder, module, runtime, true);
+    }
+    let combined = super::expr::combine_text_scalar_values(builder, module, runtime, op, element, item_ty, old, item, span);
+    if tested {
+        super::expr::set_runtime_may_hold(builder, module, runtime, false);
+    }
+    combined
 }

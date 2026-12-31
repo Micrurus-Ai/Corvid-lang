@@ -24,6 +24,7 @@ pub(crate) fn cmd_schedule_run(
     max_runtime_ms: u64,
     max_missed_per_schedule: usize,
     tools_cdylib: Option<&Path>,
+    for_tests: bool,
 ) -> Result<u8> {
     use corvid_driver::compile_program_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
@@ -71,8 +72,9 @@ pub(crate) fn cmd_schedule_run(
         )
     })?;
     // Each schedule with the agent a job of it names: the one the compiler
-    // bound its target to, so an agent a `use ... as` name brings in is run
-    // by its own name, the one the program has it by.
+    // bound its target to, by its job name, so an agent a `use ... as` name
+    // brings in is run by its module and its own name, never taken for an
+    // agent of the same name in another file.
     let mut manifests = Vec::new();
     for (index, schedule) in program
         .file
@@ -92,7 +94,10 @@ pub(crate) fn cmd_schedule_run(
                 schedule.target.name,
             );
         };
-        let task = agent.agent_name(&program.resolved);
+        let task = match agent {
+            corvid_types::ScheduledAgent::Local(id) => program.ir.job_name_in(None, &program.resolved.symbols.get(id).name),
+            corvid_types::ScheduledAgent::Imported(target) => program.ir.job_name_in(Some(Path::new(&target.module_path)), &target.name),
+        };
         manifests.push((manifest_for(schedule, index, task)?, schedule.args.len()));
     }
     let ir = program.ir;
@@ -101,7 +106,7 @@ pub(crate) fn cmd_schedule_run(
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let job_executor = runtime.block_on(super::jobs::job_worker(ir, &source_text, source, queue.clone(), tools_cdylib, "corvid schedule run"))?;
+    let job_executor = runtime.block_on(super::jobs::job_worker(ir, &source_text, source, queue.clone(), tools_cdylib, "corvid schedule run", for_tests))?;
 
     println!("corvid schedule run");
     println!("state: {}", state.display());
@@ -133,6 +138,7 @@ pub(crate) fn cmd_schedule_run(
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
         .with_dead_letter_report(super::jobs::dead_letter_lines())
+        .with_lease_lost_report(super::jobs::lease_lost_lines())
         .with_lease_ttl_ms(lease_ttl_ms)
         .with_idle_poll_ms(poll_ms.min(200).max(50));
     let drain = pool.drain_handle();

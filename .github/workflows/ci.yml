@@ -73,6 +73,7 @@ jobs:
       SHORT_CHECK: ${{ needs.changes.outputs.full_suite == 'false' }}
       SKIPPED_FOR_DOCUMENTATION: ${{ (matrix.shard == 'native' && needs.changes.outputs.code == 'false') || (needs.changes.outputs.full_suite == 'false' && matrix.shard != 'rest') }}
       TOUCHED_PACKAGES: ${{ needs.changes.outputs.touched }}
+      DRAFT: ${{ needs.changes.outputs.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,8 +82,15 @@ jobs:
       - name: Nothing to test for a change to documentation alone, or in a pull request's short check
         if: env.SKIPPED_FOR_DOCUMENTATION == 'true'
         run: |
-          if [ "$SHORT_CHECK" = "true" ]; then
-            echo "A pull request runs the short check: this leg runs in full in the merge queue. Label the pull request full-ci and push to run it here."
+          if [ "$DRAFT" = "true" ]; then
+            echo "This pull request is a draft, so its native tests wait: they run in full when it is marked ready for review."
+          elif [ "$SHORT_CHECK" = "true" ]; then
+            # Said where the person merging looks, not only in the log: a
+            # leg that ran nothing passes in seconds, which reads like a
+            # full green run.
+            said="This leg ran no tests: the pull request runs the short check. Add the full-ci label to run it in full now."
+            echo "::warning title=workspace tests (${{ matrix.shard }}) not run::$said"
+            echo "**workspace tests (${{ matrix.shard }}): not run.** $said" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "The native shard reads no documentation, and this change is to documentation alone, so its tests are skipped."
           fi
@@ -119,10 +127,39 @@ jobs:
           df -h /
 
       - name: Install Rust toolchain
+        id: rust
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      # Every server a test builds compiles in this one folder, so the Rust
+      # libraries a server needs compile once in the run and not once per
+      # test (docs/proposals/a-server-build-reuses-its-dependencies.md). It
+      # is a build folder of its own, outside the workspace's `target`,
+      # which the tests read their own binaries and the runtime archive
+      # from. The week is part of the cache's key below: the generated
+      # program has no lockfile yet, so the libraries' versions move, and a
+      # cache kept longer would hold versions no build asks for.
+      - name: One folder for the servers the tests build
+        id: server-builds
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
+        run: |
+          echo "CORVID_SERVER_BUILD_CACHE=$RUNNER_TEMP/generated-servers" >> "$GITHUB_ENV"
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      # The libraries compiled there, kept from run to run for the two
+      # shards that build servers. Saved by the `cli` shard on `main` only,
+      # after anything a stopped build left of a server is removed (the
+      # step after the tests), so the cache holds the libraries and nothing
+      # else.
+      - name: Restore the libraries built servers share
+        id: server-libraries
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true' && (matrix.shard == 'cli' || matrix.shard == 'built-programs')
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/generated-servers
+          key: generated-server-libraries-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ steps.server-builds.outputs.week }}
 
       # Compiled dependencies, not only downloaded ones: each shard spent
       # about 10 of its 23 minutes compiling the same dependencies from
@@ -247,6 +284,24 @@ jobs:
           fi
           exit $EXIT
 
+      # What is kept is the libraries. A build removes what it compiled for
+      # its own program once the server is copied out, so this finds
+      # something only when a build was stopped part-way.
+      - name: Remove anything a stopped build left of a server, keeping the libraries
+        id: server-libraries-kept
+        if: matrix.shard == 'cli' && github.ref == 'refs/heads/main' && steps.server-libraries.outputs.cache-hit != 'true' && env.SKIPPED_FOR_DOCUMENTATION != 'true'
+        run: |
+          set -euo pipefail
+          find "$CORVID_SERVER_BUILD_CACHE" -name 'corvid_generated_*' -prune -exec rm -rf {} +
+          du -sh "$CORVID_SERVER_BUILD_CACHE"
+
+      - name: Save the libraries built servers share
+        if: steps.server-libraries-kept.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/generated-servers
+          key: ${{ steps.server-libraries.outputs.cache-primary-key }}
+
       # A core is named after the crashing thread (`%e`), and a test
       # thread's name holds `::` (`runtime::python...`), which an artifact
       # path refuses, so the upload failed and no core was kept.
@@ -339,6 +394,46 @@ jobs:
             echo "::error title=cargo test --workspace::the workspace did not check (${{ needs.workspace-check.result }}); see the 'cargo check --workspace' job"
             exit 1
           fi
+
+  both-engines:
+    # Every program with a `main` in the book, `examples/` and
+    # `tests/corpus` is run on the interpreter and as native code, and
+    # what each printed, how it ended and what its trace recorded are
+    # compared (scripts/both_engines.py). What native code refuses, what
+    # does not run unattended and what differs are three lists in
+    # tests/both_engines/ that may only shrink. It reads the book, so it
+    # runs for a change to documentation too, and waits for no other job.
+    name: every program runs alike on both engines
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-both-engines-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-both-engines-
+
+      # The library a native program links against, as a build of its
+      # own, so the file is on disk before corvid is built.
+      - name: Build the native runtime library
+        run: cargo build --locked -p corvid-native-runtime
+
+      - name: Build corvid
+        run: cargo build --locked -p corvid-cli --bin corvid
+
+      - name: The check's own tests
+        run: python3 scripts/test_both_engines.py
+
+      - name: Every program runs alike on both engines
+        run: python3 scripts/both_engines.py --cli target/debug/corvid
 
   postgres-tables:
     # The table tests against a real PostgreSQL, with pgvector for embedding
@@ -471,7 +566,7 @@ jobs:
         run: cargo test --locked -p corvid-runtime --features local-models --test model_calls --test tokenizer_calls
 
       - name: cargo test -p corvid-driver --features local-models (model, tokenizer, language, speech and reranker model imports)
-        run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports --test output_constraints --test speech_model_imports --test reranker_imports --test local_embeddings --test native_embedding_columns --test model_backends
+        run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports --test output_constraints --test speech_model_imports --test reranker_imports --test local_embeddings --test native_embedding_columns --test model_backends --test a_retried_job_repeats_no_paid_call
 
       - name: cargo test -p corvid-shadow-daemon --features local-models (a native shadow replay finds a local model)
         run: cargo test --locked -p corvid-shadow-daemon --features local-models --test native_replay_local_models
@@ -530,6 +625,12 @@ jobs:
       - name: cargo test -p corvid-runtime --lib a_closed_trace
         run: cargo test -p corvid-runtime --lib a_closed_trace
 
+      # A worker that loses a job's lease stops the job's runner and every
+      # process it started; on Windows they are held in a job object, which
+      # only Windows can show.
+      - name: cargo test -p corvid-cli --bin corvid native_jobs
+        run: cargo test -p corvid-cli --bin corvid native_jobs
+
       # A native refusal names a module's file with `/` on every system;
       # Windows writes `\` in a path, so only Windows shows a difference.
       - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
@@ -563,7 +664,14 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Platform parity runs in the merge queue
-        run: echo "Platform parity runs in the merge queue and on main, before this reaches main; for a change to documentation alone it does not run, since the installer, doctor and parity harness read none of it."
+        env:
+          DRAFT: ${{ needs.changes.outputs.draft }}
+        run: |
+          if [ "$DRAFT" = "true" ]; then
+            echo "This pull request is a draft, so platform parity waits: it runs when the pull request is marked ready for review, if it carries the full-ci label, and on main."
+          else
+            echo "Platform parity runs in the merge queue and on main, before this reaches main; for a change to documentation alone it does not run, since the installer, doctor and parity harness read none of it."
+          fi
 
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity
@@ -798,8 +906,8 @@ jobs:
       # corvid-lang.org's docs are built from a release tag, never from main.
       - name: The site's docs follow releases
         run: python3 scripts/test_release_site_docs.py
-      # @corvid-lang/client goes to npm with a release, and only then.
-      - name: The TypeScript client is published with a release
+      # The TypeScript packages go to npm with a release, and only then.
+      - name: The TypeScript packages are published with a release
         run: python3 scripts/test_publish_npm_client.py
       # A scheduled release build that fails, or publishes nothing on a
       # day main moved, opens an issue; the next one that publishes closes it.
@@ -833,12 +941,39 @@ jobs:
       - name: A refused form in a browser
         run: python3 scripts/verify_refused_form_in_a_browser.py --cli target/debug/corvid --channel chromium
 
+      # The pages Corvid generates, at a phone's width and a desk's: no
+      # page scrolls sideways, every page says its viewport, a row's button
+      # is named for its row, a sent form says so in a live region, Approve
+      # and Deny look like buttons, and a corrected field loses its mark. A
+      # word longer than the window (the path the development sign-in
+      # names, a token on a page) is wrapped and widens no page.
+      - name: Generated pages on a phone and with a screen reader
+        run: python3 scripts/verify_generated_pages_on_a_phone_and_with_a_screen_reader.py --cli target/debug/corvid --channel chromium
+
+      # Corvid's look, drawn in a real browser from the stylesheet alone:
+      # text and focus are readable in light and dark, a button is drawn
+      # as a button, and a word longer than the window is wrapped wherever
+      # the look draws text, so it never makes a page scroll sideways. It
+      # ran in no workflow but one a person starts; it runs here so a
+      # change to the look is held on every pull request.
+      - name: Corvid's look in a browser
+        run: python3 scripts/verify_page_look.py --channel chromium
+
       # A form's own check, before it is sent, says the sentence the server
       # would answer, in a real browser on `corvid serve` and on a built
       # server: the control's validation message is the server's refusal.
       # The servers' own test reads the sentences each control carries.
       - name: A form's own check says the rule's words in a browser
         run: python3 scripts/verify_form_check_says_the_rules_words.py --cli target/debug/corvid --channel chromium
+
+      # What a generated form tells the browser about its fields' rules, in
+      # a real browser on `corvid serve` and on a built server: the amount
+      # a field shows is one its rule accepts, a text's length is held in
+      # the server's characters and nothing pasted is cut, and a refused
+      # field is marked and described by its sentence, on the form drawn
+      # again and when the page shows the refusal without loading again.
+      - name: A generated form carries its rules to the browser
+        run: python3 scripts/verify_a_generated_form_carries_its_rules.py --cli target/debug/corvid --channel chromium
 
       # A page that edits a record in place, with optional fields, in a real
       # browser on `corvid serve` and on a built server: each optional
@@ -1224,6 +1359,59 @@ jobs:
           python -m pip install mypy==2.5.0 pyright==1.1.414
           cargo test -p corvid-abi --test generated_python_passes_type_checkers
 
+  python-bundle:
+    # A built program that carries its own Python (`[python] bundle`):
+    # built with the pinned standalone Python given as a file, copied, and
+    # run with nothing else to find. The 21 MB file is downloaded once and
+    # cached by its SHA-256, which the step checks before the test uses it,
+    # so the test itself never touches the network.
+    name: python-bundle
+    runs-on: ubuntu-latest
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
+    env:
+      BUNDLE_FILE: cpython-3.12.8+20241219-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+      BUNDLE_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20241219/cpython-3.12.8%2B20241219-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+      BUNDLE_SHA256: 698e53b264a9bcd35cfa15cd680c4d78b0878fa529838844b5ffd0cd661d6bc2
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-py-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-py-
+
+      - name: Cache the pinned standalone Python
+        uses: actions/cache@v6
+        with:
+          path: ~/python-bundle
+          key: python-bundle-${{ env.BUNDLE_SHA256 }}
+
+      - name: Fetch and check the pinned standalone Python
+        run: |
+          mkdir -p ~/python-bundle
+          [ -f ~/python-bundle/"$BUNDLE_FILE" ] || curl -fsSL --proto '=https' -o ~/python-bundle/"$BUNDLE_FILE" "$BUNDLE_URL"
+          echo "$BUNDLE_SHA256  $HOME/python-bundle/$BUNDLE_FILE" | sha256sum -c -
+
+      - name: Build the Python plugin
+        run: cargo build -p corvid-python
+
+      # With CORVID_REQUIRE_PYTHON_BUNDLE the test fails, never skips,
+      # when the file is not there.
+      - name: A built program runs its bundled Python
+        run: |
+          export CORVID_TEST_PYTHON_BUNDLE="$HOME/python-bundle/$BUNDLE_FILE"
+          export CORVID_REQUIRE_PYTHON_BUNDLE=1
+          cargo test -p corvid-cli --test a_built_program_carries_its_own_python -- --nocapture
+
   market-watchlist:
     # One app used from Python, TypeScript and an assistant: one renamed
     # field is caught by mypy, pyright and tsc, and every recording
@@ -1273,6 +1461,26 @@ jobs:
       # the packed file into a new project. It publishes nothing.
       - name: The TypeScript client installs from its package
         run: python scripts/verify_client_package.py --cli target/debug/corvid
+
+      # Calls a running `corvid serve` with the client it generates.
+      - name: The generated TypeScript client against a running server
+        timeout-minutes: 10
+        run: python scripts/verify_generated_route_stream.py --cli target/debug/corvid
+
+      # Packs `sdk/typescript/react`, and builds the starter on it. It
+      # publishes nothing.
+      - name: The React package installs, and the starter builds on it
+        timeout-minutes: 10
+        run: python scripts/verify_react_package.py --cli target/debug/corvid
+
+      # Runs the starter as its README says, and uses it with the keyboard
+      # alone in a real browser.
+      - name: The React starter in a browser
+        timeout-minutes: 10
+        run: |
+          python -m pip install --quiet playwright
+          python -m playwright install --with-deps chromium
+          python scripts/verify_the_starter_in_a_browser.py --cli target/debug/corvid --channel chromium
 
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static

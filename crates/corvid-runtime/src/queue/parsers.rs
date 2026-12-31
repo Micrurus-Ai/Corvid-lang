@@ -16,6 +16,15 @@ use super::model::{
     QueueScheduleManifest, ScheduleMissedPolicy,
 };
 
+/// A stored reason, with every secret this process knows replaced. The
+/// worker replaces them before it stores one, but a record an earlier
+/// release wrote can still quote one, so it is done here, where every
+/// command and every server reads it.
+fn read_reason(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
+    let reason: Option<String> = row.get(column)?;
+    Ok(reason.map(|reason| crate::redact::of_the_process().redact_within(&reason)))
+}
+
 pub(super) fn read_job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueueJob> {
     let status: String = row.get(4)?;
     let payload_json: String = row.get(2)?;
@@ -34,7 +43,7 @@ pub(super) fn read_job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueueJob
         output_kind: row.get(11)?,
         output_fingerprint: row.get(12)?,
         failure_kind: row.get(13)?,
-        failure_fingerprint: row.get(14)?,
+        failure_fingerprint: read_reason(row, 14)?,
         next_run_ms: row.get::<_, Option<i64>>(15)?.map(|value| value as u64),
         lease_owner: row.get(16)?,
         lease_expires_ms: row.get::<_, Option<i64>>(17)?.map(|value| value as u64),
@@ -90,7 +99,7 @@ pub(super) fn read_job_audit_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Jo
         approval_id: row.get(4)?,
         status_before: row.get(5)?,
         status_after: row.get(6)?,
-        reason: row.get(7)?,
+        reason: read_reason(row, 7)?,
         created_ms: row.get::<_, i64>(8)? as u64,
     })
 }

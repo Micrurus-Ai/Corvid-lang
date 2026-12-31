@@ -66,6 +66,8 @@ A connector operation that declares `-> Response<Body>` (or `Result<Response<Bod
 
 Call `from_json` on a type name, such as `Order.from_json(text)`. Use a type alias to decode a list or map, such as `type Orders = List<Order>`. A `JsonError` has the `String` fields `path`, `expected`, `found` and `message`. See the [public JSON mapping](stdlib/json.md#public-json-mapping).
 
+Call `check` on a field named through its record or table, such as `Person.name.check(text)`, to ask the field's `where` rule before storing a value. It is `Ok(text)` when the rule takes the value and `Err(refused)` when it does not. A `Refused` has the `String` fields `field`, `rule`, `message` and `found`. An action that returns it answers `400`. It runs alike on the interpreter, `corvid serve`, a native build and a built server. See [ask a rule before storing](field-rules.md#ask-a-rule-before-storing).
+
 ## [std/crypto](../../std/crypto.cor)
 
 - `type PasswordCost` with `memory_kib: Int`, `iterations: Int`, `lanes: Int`
@@ -228,8 +230,8 @@ The scene editor builds three example agents for its browser worker. The generat
 
 ### TypeScript browser route client
 
-- `CorvidClient.request<T>(method, path, body?, signal?): Promise<T>` fetches a JSON route and accepts an optional abort signal.
-- `CorvidClient.upload<T>(path, file, onProgress, signal?): Promise<T>` posts one multipart field named `file` with session credentials. The callback receives bytes sent and an optional total for the encoded request body. Success resolves to the JSON receipt. HTTP errors carry the status and parsed error body in `CorvidError`. Aborting rejects with the signal's reason.
+- `CorvidClient.request<T>(method, path, body?, signal?, returnedErrorStatus?): Promise<T>` fetches a JSON route and accepts an optional abort signal.
+- `CorvidClient.upload<T>(path, file, onProgress, signal?, returnedErrorStatus?): Promise<T>` posts one multipart field named `file` with session credentials. The callback receives bytes sent and an optional total for the encoded request body. Success resolves to the JSON receipt. HTTP errors carry the status and parsed error body in `CorvidError`. Aborting rejects with the signal's reason.
 - `CorvidClient.routeStream<T>(path, signal?): AsyncGenerator<T>` reads JSON items from a Corvid GET route returning `Stream<T>`. Each `chunk` yields its JSON item and `completed` ends iteration. A `failed` event, malformed JSON or a truncated stream rejects the iteration. Cancellation rejects with the signal's reason. Breaking from the loop closes the reader.
 - Generated `api.route(route, ...args)` calls the `routeStream<T>(route, shape, args)` overload. Its iterator exposes `chunk`, `completed`, `failed` and `interrupted` events. Calling `result()` consumes the remaining stream and resolves to `null` on completion or rejects on failure or interruption.
 - `useCorvidPaginated(fetchPage)` supplies `(cursor?, signal?)` to the page loader. Reset aborts a pending request and starts the first page. Unmount aborts the active request. A failure retains earlier pages so `loadMore()` can retry the same cursor.

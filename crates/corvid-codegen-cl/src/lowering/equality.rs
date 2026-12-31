@@ -67,6 +67,12 @@ impl LayoutTable<'_, '_> {
             // Native local models NL-1 — a tensor compares by element
             // type, shape and elements in the runtime.
             Type::Tensor { .. } | Type::Embedding(_) => (Layout::Tensor, vec![]),
+            // std:db — two handles are equal when they hold one connection.
+            Type::DbHandle => (Layout::DbHandle, vec![]),
+            // std:json — two values are equal when their JSON is.
+            Type::JsonValue => (Layout::JsonValue, vec![]),
+            // std:json — two builders are equal when they are one builder.
+            Type::JsonBuilder => (Layout::JsonBuilder, vec![]),
             // A grounded number is held as a pointer to its number; any
             // other grounded value is held as the value it grounds, its
             // sources kept beside it by address.

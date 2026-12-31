@@ -1,30 +1,43 @@
 {
   "name": "@corvid-lang/react",
   "version": "0.1.0",
-  "description": "Optional React hooks over a Corvid application — useCorvidAgent, useCorvidRouteStream, useCorvidStream, useCorvidApprovals, useCorvidPaginated. Generic implementations specialized by the types `corvid contract ts-client` generates, built on @corvid-lang/client.",
-  "type": "module",
-  "main": "src/index.ts",
-  "types": "src/index.ts",
-  "exports": {
-    ".": "./src/index.ts"
-  },
-  "sideEffects": false,
-  "scripts": {
-    "test:streams": "tsx --test tests/route-stream.test.ts",
-    "test:pagination": "tsx --test tests/pagination.test.ts"
+  "description": "React hooks and starter components for Corvid apps: call an action, read a stream, decide approvals and page through results, typed by the client `corvid contract ts-client` writes.",
+  "keywords": ["corvid", "react", "hooks", "typescript", "typed-api"],
+  "homepage": "https://github.com/Micrurus-Ai/Corvid-lang/tree/main/sdk/typescript/react#readme",
+  "bugs": "https://github.com/Micrurus-Ai/Corvid-lang/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Micrurus-Ai/Corvid-lang.git",
+    "directory": "sdk/typescript/react"
   },
   "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "files": [
-    "src"
+    "dist"
   ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc --project tsconfig.build.json",
+    "test": "tsx --test tests/route-stream.test.ts tests/pagination.test.ts tests/agent-form.test.ts"
+  },
   "peerDependencies": {
-    "@corvid-lang/client": "*",
-    "react": ">=18"
+    "@corvid-lang/client": "0.1.0",
+    "react": "^18.0.0 || ^19.0.0"
   },
   "devDependencies": {
-    "@types/react": "^18.3.0",
-    "react": "^18.3.0",
-    "react-test-renderer": "^18.3.0",
-    "tsx": "^4.20.0"
+    "@corvid-lang/client": "file:../client",
+    "@types/react": "18.3.0",
+    "react": "18.3.0",
+    "react-test-renderer": "18.3.0",
+    "tsx": "4.20.0",
+    "typescript": "5.9.3"
   }
 }

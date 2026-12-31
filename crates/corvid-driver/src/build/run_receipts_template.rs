@@ -17,7 +17,7 @@
 #[allow(dead_code)]
 mod runs {
     use super::{
-        complete, failure_body, refusal_status, AppState, HandlerError, HandlerOutput, SignInEnvelope, SignInEnvelopeBody, ANSWER_EXIT, HANDLER, HANDLER_FAILED_DETAIL,
+        complete, failure_body, refusal_status, AppState, HandlerError, HandlerOutput, SignInEnvelope, SignInEnvelopeBody, ANSWER_EXIT, handler_command, HANDLER_FAILED_DETAIL,
         HANDLER_NOT_STARTED_DETAIL, ROUTES,
     };
     use axum::extract::{Path, State};
@@ -25,7 +25,7 @@ mod runs {
     use axum::response::Response;
     use std::collections::HashMap;
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -57,6 +57,10 @@ mod runs {
     const ITEMS_KEPT_LIMIT_BYTES: usize = __ITEMS_KEPT_LIMIT_BYTES__;
     const ITEMS_NOT_KEPT: &str = __ITEMS_NOT_KEPT__;
     const STREAM_ENDED_UNSAID: &str = __STREAM_ENDED_UNSAID__;
+    // The word a streamed run's result says it ended with, as the runtime
+    // writes it (`streamed_result::ENDED_COMPLETED`, `ENDED_FAILED`).
+    const ENDED_COMPLETED: &str = __ENDED_COMPLETED__;
+    const ENDED_FAILED: &str = __ENDED_FAILED__;
 
     /// What the runner said when it admitted the run.
     #[derive(serde::Deserialize)]
@@ -228,11 +232,11 @@ mod runs {
             }
             result.insert("items_sent".into(), self.sent.into());
             let (state, word, detail) = if self.last == STREAM_COMPLETED {
-                (SUCCEEDED, "completed", None)
+                (SUCCEEDED, ENDED_COMPLETED, None)
             } else if self.last == STREAM_FAILED {
-                (FAILED, "failed", Some(self.detail.clone().unwrap_or_default()))
+                (FAILED, ENDED_FAILED, Some(self.detail.clone().unwrap_or_default()))
             } else {
-                (FAILED, "failed", Some(STREAM_ENDED_UNSAID.to_string()))
+                (FAILED, ENDED_FAILED, Some(STREAM_ENDED_UNSAID.to_string()))
             };
             result.insert("ended".into(), word.into());
             if let Some(detail) = detail {
@@ -356,7 +360,7 @@ mod runs {
                 Some(status) => (status, kept(out.stdout.trim().as_bytes())),
                 None => (500, failure("handler_failed", HANDLER_FAILED_DETAIL)),
             },
-            Err(HandlerError::TimedOut(_)) | Err(HandlerError::Spawn(_)) => (500, failure("handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL)),
+            Err(HandlerError::TimedOut { .. }) | Err(HandlerError::CallerLeft(_)) | Err(HandlerError::Spawn(_)) => (500, failure("handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL)),
         }
     }
 
@@ -449,12 +453,12 @@ mod runs {
     static CHECKER: Mutex<Option<Checker>> = Mutex::new(None);
 
     fn start_checker() -> Option<Checker> {
-        let mut child = Command::new(HANDLER)
+        let mut child = handler_command().and_then(|mut command| command
             .env(RUN_CHECK_ENV, "serve")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()
+            .spawn())
             .ok()?;
         let input = child.stdin.take()?;
         let output = std::io::BufReader::new(child.stdout.take()?);
@@ -577,7 +581,7 @@ mod runs {
         let mut response = Sse::new(tokio_stream::wrappers::ReceiverStream::new(delivered)).into_response();
         let headers = response.headers_mut();
         if let Ok(value) = HeaderValue::from_str(&request_id) {
-            headers.insert("x-corvid-request-id", value);
+            headers.insert(super::answer_headers::REQUEST_ID, value);
         }
         private(headers);
         response

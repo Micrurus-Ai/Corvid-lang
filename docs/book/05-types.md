@@ -309,11 +309,12 @@ lists) with structural key equality and insertion-order iteration.
 `Map<String, V>` round-trips with JSON objects. Values with
 non-comparable types work as keys too (structural equality).
 
-When building for Python, a map literal with `String`, `Int` or `Bool` keys
-creates a Python dictionary. A Python caller can use the returned dictionary
-directly. Keys retain their first insertion position when a later entry
-replaces the value. Use the interpreter for structural keys, Corvid map
-methods, map mutation and lookups that need Corvid's `Option` semantics.
+Earlier releases could build a program to Python, where a map literal
+became a Python dictionary. That build target was retired: it could not
+express tables, decimals, time, conflicts or most of the standard library.
+Build natively with `corvid build`, run the program with `corvid run`, or
+serve it with `corvid serve`. To call Python code from Corvid, see
+`import python` in [Modules](06-modules.md).
 
 For `Map<String, String>`, `length()` counts distinct keys.
 `contains_key(key)` also finds keys whose value is the empty string.
@@ -578,6 +579,51 @@ A table row read from the database is checked too, so a row written
 outside the program cannot hand on a value its column forbids. Native
 code checks refinements the same way and stops with the same message,
 so a refined program compiles with `corvid build`.
+
+### Ask a rule before storing
+
+A stop is right when the program computed the value wrongly. It is the
+wrong answer when the value came from a person and the program only
+tidied it: they sent `" a "`, the program trimmed it to `"a"`, and the
+field wants two characters. Writing the rule a second time as an `if`
+would work until the day the rule changes. Ask the field instead:
+
+```corvid
+type Person:
+    name: String where len_between(2, 60)
+
+agent tidy_name(name: String) -> Result<String, Refused>:
+    return Person.name.check(name.trim())
+
+agent greet(name: String) -> String:
+    return match Person.name.check(name.trim()):
+        Ok(kept) -> "Hello, " + kept
+        Err(refused) -> refused.message
+```
+
+`Person.name.check(value)` asks the rule `Person.name` declares, a
+built-in rule or a calc of your own. It is `Ok(value)` when the rule
+takes the value and `Err(refused)` when it does not, and it stores
+nothing. `Refused` is a built-in record with four fields, all text:
+
+| Field | Holds | For `"a"` above |
+| --- | --- | --- |
+| `field` | the field's name | `name` |
+| `rule` | the rule as written | `len_between(2, 60)` |
+| `message` | the sentence a person reads, or your words after `else` | `Write text of 2 to 60 characters.` |
+| `found` | the value, as it is shown in a refusal | `"a"` |
+
+An action that returns the refusal answers the caller `400`, in the
+shape a refused input has, and a posted form comes back with the
+sentence beside the field: see
+[the field rules reference](../reference/field-rules.md#ask-a-rule-before-storing).
+A value nobody asked about still stops the run, as above.
+
+Only `check` makes a `Refused`. A field with no rule has nothing to
+ask, and a field that holds a `Secret` is not asked, because a refusal
+shows the value: each is a compile error that says so. Asking a rule
+runs the same on `corvid run`, on `corvid serve`, in a native build
+(`corvid build`) and on a built server.
 
 ### A calc as the rule
 

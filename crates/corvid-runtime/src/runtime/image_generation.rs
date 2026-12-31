@@ -54,7 +54,7 @@ impl Runtime {
         let painter = match provider {
             "openai" => crate::llm::providers::provider_named("openai")
                 .and_then(|provider| provider.key_from_env())
-                .map(|key| Arc::new(OpenAiPainter::new(key, model_id)) as Arc<dyn Painter>),
+                .map(|key| Arc::new(OpenAiPainter::new(key, model_id).trusting(&self.http_trust)) as Arc<dyn Painter>),
             _ => None,
         };
         models.insert(
@@ -97,6 +97,7 @@ impl Runtime {
         let call = MediaCall {
             label,
             kind: "image",
+            paid: super::paid_calls::PaidCall::Image,
             identity: model.identity(),
             inputs: vec![serde_json::json!({ "prompt": prompt })],
             backend: format!("{}:{}", model.provider, model.model_id),
@@ -147,7 +148,7 @@ impl OpenAiPainter {
             api_key: api_key.into(),
             model: model.into(),
             base_url: crate::rag::OPENAI_EMBEDDING_BASE.to_string(),
-            client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default(),
+            client: provider_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
 
@@ -155,6 +156,18 @@ impl OpenAiPainter {
         self.base_url = base_url.into();
         self
     }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = provider_client(trust);
+        self
+    }
+}
+
+/// The client an image provider is called with: drawing can take minutes.
+fn provider_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust.client_builder().timeout(std::time::Duration::from_secs(300)).build().expect("reqwest client builds with default config")
 }
 
 impl Painter for OpenAiPainter {
@@ -168,9 +181,9 @@ impl Painter for OpenAiPainter {
                 .json(&serde_json::json!({ "model": self.model, "prompt": prompt, "size": size, "quality": quality, "n": 1, "output_format": format.name }))
                 .send()
                 .await
-                .map_err(|error| format!("the request to the provider failed: {}", crate::http_redact::redacted(error)))?;
+                .map_err(|error| crate::http_trust::refused_or(error, "POST", |error| format!("the request to the provider failed: {error}")))?;
             let status = response.status();
-            let body = response.text().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::http_redact::redacted(error)))?;
+            let body = response.text().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::library_error::message(&error)))?;
             if !status.is_success() {
                 return Err(format!("the provider answered HTTP {status}: {body}"));
             }

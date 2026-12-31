@@ -4,30 +4,12 @@
 //! built and where a field is assigned. A value that breaks one stops the program with the
 //! interpreter's message, `` `Search.limit`: Write a number between 1 and 50
 //! (this value is 500, which `between(1, 50)` refuses) ``: the compiler embeds the text before and after
-//! the value, and a runtime handler writes the three and exits. A refined
+//! the value, and a runtime handler writes the three and exits, with
+//! where the value is written as the interpreter shows it. A refined
 //! parameter is checked the same way when a call starts. In a library a
 //! record's check may hold its failure for the host instead (LF-3c).
 
 use super::*;
-
-/// The runtime handler for an `Int` outside its `between` bounds.
-const INT_HANDLER: &str = "corvid_refinement_violated_int";
-/// The runtime handler for a `String` outside its `len_between` bounds or
-/// blank where its rule is `not_blank`.
-const TEXT_HANDLER: &str = "corvid_refinement_violated_text";
-/// In a library build, the handlers that hold the failure when the code
-/// tests the slot after the construction, and otherwise stop as above
-/// (library failures LF-3c).
-const INT_HOLD_HANDLER: &str = "corvid_refinement_hold_int";
-const TEXT_HOLD_HANDLER: &str = "corvid_refinement_hold_text";
-/// The handlers for a `Decimal` outside its `between` bounds, which show it
-/// as its exact text, unquoted, as the interpreter shows a number.
-const DECIMAL_HANDLER: &str = "corvid_refinement_violated_decimal";
-const DECIMAL_HOLD_HANDLER: &str = "corvid_refinement_hold_decimal";
-/// The runtime's exact compare of a `Decimal` with its bounds, by the rule
-/// the interpreter asks (`Refinement::admits_decimal`).
-const DECIMAL_OUTSIDE: &str = "corvid_decimal_outside";
-const DECIMAL_BREAKS_PLACES: &str = "corvid_decimal_breaks_places";
 
 /// Check `value`, about to become `owner.field`, against the field's
 /// refinement. A field without one, or of a type the refinement does not
@@ -45,13 +27,17 @@ pub(in crate::lowering) fn hold_refinement(
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &field.refinement else { return Ok(()) };
+    // A server's log names the `check` that would have answered the caller
+    // when the stop is on a field `check` can ask (`rule_to_ask`).
+    let slot = format!("{owner}.{}", field.name);
+    let asked = corvid_ir::rule_can_be_asked(runtime.ir_types.values(), owner, &field.name).then_some(slot.as_str());
     if let Some(rule) = refinement.calc() {
-        return emit_rule_check(builder, module, runtime, owner, field, rule, value, holds, span);
+        return emit_rule_check(builder, module, runtime, owner, field, rule, value, holds, asked, span);
     }
     // The interpreter's sentence, from its one copy: the author's words
     // when the rule has them, else the plain sentence a server says.
-    let (prefix, suffix) = corvid_ast::rule_refusal(&format!("{owner}.{}", field.name), refinement, field.ty.rule_measures());
-    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, &suffix, holds, span)
+    let (prefix, suffix) = corvid_ast::rule_refusal(&slot, refinement, field.ty.rule_measures());
+    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, &suffix, holds, asked, span)
 }
 
 /// Check `value`, the argument for parameter `param` of `callable`,
@@ -71,7 +57,7 @@ pub(in crate::lowering) fn hold_parameter_refinement(
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &param.refinement else { return Ok(()) };
     let (prefix, suffix) = corvid_ast::argument_refusal(&param.name, refinement, param.ty.rule_measures(), callable);
-    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, span)
+    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, None, span)
 }
 
 /// Stop with `prefix`, the value and `suffix` when `value`, of type `ty`,
@@ -89,6 +75,7 @@ fn emit_refinement_check(
     prefix: &str,
     suffix: &str,
     holds: bool,
+    asked: Option<&str>,
     span: Span,
 ) -> Result<(), CodegenError> {
     use corvid_ast::Refinement;
@@ -109,19 +96,20 @@ fn emit_refinement_check(
             } else {
                 value
             };
-            emit_refinement_check(builder, module, runtime, refinement, inner, held, prefix, suffix, holds, span)?;
+            emit_refinement_check(builder, module, runtime, refinement, inner, held, prefix, suffix, holds, asked, span)?;
             builder.ins().jump(after, &[]);
             builder.switch_to_block(after);
             builder.seal_block(after);
             return Ok(());
         }
     }
+    let calls = &runtime.refinements;
     let mut prefix = prefix.to_string();
     let mut suffix = suffix.to_string();
     // `blank`, when the rule refuses blank text: 1 when this text is.
     let mut blank = None;
     let (measured, shown, min, max, handler) = match (refinement, untainted(ty)) {
-        (Refinement::Between { min, max, .. }, Type::Int) => (value, value, *min, *max, if holds { INT_HOLD_HANDLER } else { INT_HANDLER }),
+        (Refinement::Between { min, max, .. }, Type::Int) => (value, value, *min, *max, if holds { calls.hold_int } else { calls.violated_int }),
         (Refinement::LenBetween { .. } | Refinement::NotBlank { .. }, Type::String) => {
             let count = module.declare_func_in_func(runtime.string_char_len, builder.func);
             let call = builder.ins().call(count, &[value]);
@@ -134,7 +122,7 @@ fn emit_refinement_check(
                 let call = builder.ins().call(is_blank, &[value]);
                 blank = Some(builder.inst_results(call)[0]);
             }
-            (length, value, min, max, if holds { TEXT_HOLD_HANDLER } else { TEXT_HANDLER })
+            (length, value, min, max, if holds { calls.hold_text } else { calls.violated_text })
         }
         // A list's length is the first word of its header, as `.len()`
         // reads it; it is shown as its count, as the interpreter shows it.
@@ -142,23 +130,17 @@ fn emit_refinement_check(
             let length = builder.ins().load(I64, MemFlags::trusted(), value, 0);
             prefix.push_str("a list of ");
             suffix.insert_str(0, " items");
-            (length, length, *min as i64, *max as i64, if holds { INT_HOLD_HANDLER } else { INT_HANDLER })
+            (length, length, *min as i64, *max as i64, if holds { calls.hold_int } else { calls.violated_int })
         }
         // A `Decimal` is held as its exact text; the runtime compares it with
         // the bounds as written and answers 1 when it is outside them.
         (Refinement::DecimalBetween { min, max, .. }, Type::Decimal) => {
             let min = lower_string_literal(builder, module, runtime, &min.to_string(), span)?;
             let max = lower_string_literal(builder, module, runtime, &max.to_string(), span)?;
-            let mut signature = module.make_signature();
-            signature.params.extend([AbiParam::new(I64), AbiParam::new(I64), AbiParam::new(I64)]);
-            signature.returns.push(AbiParam::new(I64));
-            let outside = module
-                .declare_function(DECIMAL_OUTSIDE, Linkage::Import, &signature)
-                .map_err(|e| CodegenError::cranelift(format!("declare {DECIMAL_OUTSIDE}: {e}"), span))?;
-            let outside = module.declare_func_in_func(outside, builder.func);
+            let outside = module.declare_func_in_func(calls.decimal_outside, builder.func);
             let call = builder.ins().call(outside, &[value, min, max]);
             let flag = builder.inst_results(call)[0];
-            (flag, value, 0, 0, if holds { DECIMAL_HOLD_HANDLER } else { DECIMAL_HANDLER })
+            (flag, value, 0, 0, if holds { calls.hold_decimal } else { calls.violated_decimal })
         }
         // At most `places` decimal places, joined to a range or not: the
         // runtime counts the places as written and compares the bounds
@@ -173,16 +155,10 @@ fn emit_refinement_check(
             let max = lower_string_literal(builder, module, runtime, &max, span)?;
             let places = builder.ins().iconst(I64, i64::from(*places));
             let ranged = builder.ins().iconst(I64, ranged);
-            let mut signature = module.make_signature();
-            signature.params.extend([AbiParam::new(I64); 5]);
-            signature.returns.push(AbiParam::new(I64));
-            let breaks = module
-                .declare_function(DECIMAL_BREAKS_PLACES, Linkage::Import, &signature)
-                .map_err(|e| CodegenError::cranelift(format!("declare {DECIMAL_BREAKS_PLACES}: {e}"), span))?;
-            let breaks = module.declare_func_in_func(breaks, builder.func);
+            let breaks = module.declare_func_in_func(calls.decimal_breaks_places, builder.func);
             let call = builder.ins().call(breaks, &[value, places, ranged, min, max]);
             let flag = builder.inst_results(call)[0];
-            (flag, value, 0, 0, if holds { DECIMAL_HOLD_HANDLER } else { DECIMAL_HANDLER })
+            (flag, value, 0, 0, if holds { calls.hold_decimal } else { calls.violated_decimal })
         }
         // A calc rule is run, not measured (`emit_rule_check`); the checker
         // refuses one on a parameter.
@@ -216,21 +192,18 @@ fn emit_refinement_check(
     builder.seal_block(stop);
     let prefix = lower_string_literal(builder, module, runtime, prefix, span)?;
     let suffix = lower_string_literal(builder, module, runtime, suffix, span)?;
-    let mut signature = module.make_signature();
-    signature.params.extend([AbiParam::new(I64), AbiParam::new(I64), AbiParam::new(I64)]);
-    let handler = module
-        .declare_function(handler, Linkage::Import, &signature)
-        .map_err(|e| CodegenError::cranelift(format!("declare {handler}: {e}"), span))?;
     let handler = module.declare_func_in_func(handler, builder.func);
+    let place = super::super::runtime_call::emit_stop_place(builder, module, runtime, span)?;
     if holds {
         // The runtime may hold only during this call: the arguments were
         // lowered before, with nothing testing the slot after them.
         super::set_runtime_may_hold(builder, module, runtime, true);
-        builder.ins().call(handler, &[prefix, shown, suffix]);
+        builder.ins().call(handler, &[prefix, shown, suffix, place]);
         super::set_runtime_may_hold(builder, module, runtime, false);
         builder.ins().jump(held, &[]);
     } else {
-        builder.ins().call(handler, &[prefix, shown, suffix]);
+        emit_breached_at(builder, module, runtime, asked, span)?;
+        builder.ins().call(handler, &[prefix, shown, suffix, place]);
         builder.ins().trap(clir::TrapCode::unwrap_user(3));
     }
 
@@ -254,6 +227,7 @@ fn emit_rule_check(
     rule: &corvid_ast::CalcRule,
     value: ClValue,
     holds: bool,
+    asked: Option<&str>,
     span: Span,
 ) -> Result<(), CodegenError> {
     let missing = || CodegenError::cranelift(format!("internal compiler error: the calc rule `{}` is not compiled", rule.name), span);
@@ -264,7 +238,8 @@ fn emit_rule_check(
     let slot_text = lower_string_literal(builder, module, runtime, &slot, span)?;
     let rule_text = lower_string_literal(builder, module, runtime, &rule.name, span)?;
     let begin = module.declare_func_in_func(runtime.rules.begin, builder.func);
-    builder.ins().call(begin, &[slot_text, rule_text]);
+    let place = super::super::runtime_call::emit_stop_place(builder, module, runtime, span)?;
+    builder.ins().call(begin, &[slot_text, rule_text, place]);
     // The calc takes its parameter as any call does: a parameter it owns
     // is given a reference of its own, and one it borrows is lent.
     let borrowed = runtime
@@ -297,18 +272,38 @@ fn emit_rule_check(
     let before = lower_string_literal(builder, module, runtime, &before, span)?;
     let after = lower_string_literal(builder, module, runtime, &after, span)?;
     let stop = module.declare_func_in_func(runtime.rules.refused, builder.func);
+    // The runtime shows the value as its public JSON, read from one word.
+    let value = crate::lowering::public_json::value_word(builder, value);
     if holds {
         super::set_runtime_may_hold(builder, module, runtime, true);
-        builder.ins().call(stop, &[value, plan, plan_len, table, before, after]);
+        builder.ins().call(stop, &[value, plan, plan_len, table, before, after, place]);
         super::set_runtime_may_hold(builder, module, runtime, false);
         builder.ins().jump(held, &[]);
     } else {
-        builder.ins().call(stop, &[value, plan, plan_len, table, before, after]);
+        emit_breached_at(builder, module, runtime, asked, span)?;
+        builder.ins().call(stop, &[value, plan, plan_len, table, before, after, place]);
         builder.ins().trap(clir::TrapCode::unwrap_user(3));
     }
 
     builder.switch_to_block(held);
     builder.seal_block(held);
+    Ok(())
+}
+
+/// Name the field `asked`, `Type.field`, before a stop on its rule, so a
+/// server's log can name the `check` that would have answered the caller
+/// (`corvid_rule_breached_at`). Nothing for a field `check` cannot ask.
+fn emit_breached_at(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    asked: Option<&str>,
+    span: Span,
+) -> Result<(), CodegenError> {
+    let Some(slot) = asked else { return Ok(()) };
+    let slot = lower_string_literal(builder, module, runtime, slot, span)?;
+    let named = module.declare_func_in_func(runtime.refinements.breached_at, builder.func);
+    builder.ins().call(named, &[slot]);
     Ok(())
 }
 

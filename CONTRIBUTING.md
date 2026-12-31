@@ -281,6 +281,8 @@ The generated Swift and Kotlin SDKs are compiled and run by `crates/corvid-abi/t
 
 The tests look for Cargo's output through the `corvid-test-paths` crate, so `CARGO_TARGET_DIR` and `build.target-dir` work as long as the build and the test run use the same setting.
 
+A test that builds a server (`corvid build --target=server`) compiles a small Rust program. The tests that build one through `serve_support::built_server` compile them all in one folder, `generated-servers` inside Cargo's build directory, so the Rust libraries a server needs compile once and each later test compiles only its own program. A test that builds its server another way compiles those libraries again each time, unless `CORVID_SERVER_BUILD_CACHE` names a folder to share, as CI sets it: `CORVID_SERVER_BUILD_CACHE=$PWD/target/generated-servers cargo test -p corvid-cli --test native_routes`. Give a new test `built_server`.
+
 ### Git
 
 - Branch off `main`. One pull request per piece of work.

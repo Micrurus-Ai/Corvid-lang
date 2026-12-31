@@ -14,7 +14,7 @@ use corvid_types::Type;
 pub struct ProgramSources {
     /// The root file.
     pub root: ShownSource,
-    /// Each imported module's file, by the path `IrFile::agent_sources`
+    /// Each imported module's file, by the path `IrFile::agent_modules`
     /// names it with.
     pub modules: std::collections::HashMap<std::path::PathBuf, ShownSource>,
     /// The project the program belongs to: the nearest directory above the
@@ -50,11 +50,15 @@ pub struct IrFile {
     pub types: Vec<IrType>,
     pub tools: Vec<IrTool>,
     pub prompts: Vec<IrPrompt>,
-    /// The file of each agent that came from an imported module, by
-    /// agent name; an agent of the root file is not listed. A span is an
-    /// offset into its agent's file, so this says which file a run
-    /// error's span is in.
-    pub agent_sources: std::collections::HashMap<String, std::path::PathBuf>,
+    /// The module each agent of an imported module came from, by the
+    /// agent's id, which no two agents share; an agent of the root file is
+    /// not listed. It is the one record of an agent's file, asked through
+    /// [`IrFile::agent_module`]. A span is an offset into its agent's
+    /// file, so this says which file a run error's span is in
+    /// ([`IrFile::place_of`]). A job names an imported agent by its module
+    /// ([`IrFile::job_name`]), so two agents of one name in two files are
+    /// two jobs' agents.
+    pub agent_modules: std::collections::HashMap<DefId, std::path::PathBuf>,
     /// The file of each type, tool and prompt that came from an imported
     /// module, by name, so a refusal of one is shown in its own file. A
     /// name declared in more than one file maps to `None`: which file it
@@ -142,6 +146,9 @@ pub struct IrAction {
     /// `runs at once: N` on the action (DC-2): at most N of its durable runs
     /// busy at once, within the server's count.
     pub runs_at_once: Option<u32>,
+    /// `timeout:` among the action's first lines: replaces the server's
+    /// limit for this action.
+    pub timeout: Option<corvid_ast::RequestTimeout>,
     pub span: Span,
 }
 
@@ -304,6 +311,10 @@ pub struct IrServer {
     /// `page language: "fr"`, checked as a `Locale` is: the language both
     /// servers write on a page that does not say its own.
     pub page_language: Option<String>,
+    /// `timeout: 30s` or `timeout: none`: how long each request may run,
+    /// checked to 1..=3600 seconds. `None` when the server does not say,
+    /// which the checker warns about.
+    pub timeout: Option<corvid_ast::RequestTimeout>,
     pub span: Span,
 }
 
@@ -353,6 +364,8 @@ pub struct IrRoute {
     /// B16): `corvid serve` checks the provider's signature over the raw
     /// body before decoding it or running the handler.
     pub verified: Option<IrWebhookVerification>,
+    /// `timeout:` as the route's first line: replaces the server's limit.
+    pub timeout: Option<corvid_ast::RequestTimeout>,
     pub span: Span,
 }
 
@@ -1372,7 +1385,10 @@ pub enum IrOutage {
     /// `Bool`: an outage is unwinding.
     Pending,
     /// `Bool`, always `true`: a `try` took the outage, which is forgotten.
-    Clear,
+    /// `by_fallback` when its `else` answers in the outage's place, so a
+    /// question nobody recorded an answer for says a fallback answered it,
+    /// as on the interpreter; not before a retry or when an `Err` stands.
+    Clear { by_fallback: bool },
     /// The value an unwinding function returns, or a `try` starts from:
     /// zero bits of the expression's type, which nothing reads.
     Unwind,
@@ -2073,18 +2089,6 @@ pub enum IrCallKind {
 /// Where each line of `source` starts, for [`IrFile::line_starts`].
 pub fn line_starts_of(source: &str) -> Vec<u32> {
     std::iter::once(0).chain(source.match_indices('\n').map(|(at, _)| at as u32 + 1)).collect()
-}
-
-impl IrFile {
-    /// Where `span` is in the file of `agent`, as a person reads it
-    /// ([`corvid_ast::place_lines`]): an agent from an imported module is
-    /// shown in that module, as `IrFile::agent_sources` names it, and any
-    /// other in the root file. `None` when the program has no sources or
-    /// the span names nothing in them.
-    pub fn place_of(&self, agent: Option<&str>, span: corvid_ast::Span) -> Option<String> {
-        let module = agent.and_then(|agent| self.agent_sources.get(agent));
-        self.sources.as_ref()?.place_of(module.map(|path| path.as_path()), span)
-    }
 }
 
 impl ProgramSources {

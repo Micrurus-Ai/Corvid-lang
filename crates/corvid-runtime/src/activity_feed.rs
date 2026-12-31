@@ -14,8 +14,9 @@ use serde_json::json;
 
 use crate::activity::ActivityStore;
 
-/// The `Cache-Control` every feed answer is sent with: it is one person's.
-pub const CACHE_CONTROL: &str = "private, no-store";
+/// The `Cache-Control` every feed answer is sent with: it is one person's
+/// (`answer_headers::PRIVATE`).
+pub const CACHE_CONTROL: &str = crate::answer_headers::PRIVATE;
 
 /// How many entries a list answers when the caller names no `limit`.
 pub const DEFAULT_LISTED: usize = 50;
@@ -80,7 +81,7 @@ pub fn unknown_activity() -> FeedAnswer {
 /// The answer when the store cannot be read. The reason goes to the
 /// server's log, never to the caller.
 pub fn store_failure(error: crate::errors::RuntimeError) -> FeedAnswer {
-    eprintln!("corvid: the activity store failed: {error}");
+    say!("corvid: the activity store failed: {error}");
     FeedAnswer { status: 500, body: json!({ "error": "activity_unavailable" }) }
 }
 
@@ -127,7 +128,7 @@ pub fn undo_answered(
 ) -> FeedAnswer {
     let recorded = |undo: serde_json::Value| {
         if let Err(error) = store.set_undo(id, &undo) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     };
     match outcome {
@@ -140,7 +141,7 @@ pub fn undo_answered(
             FeedAnswer { status: 409, body: json!({ "tag": "variant", "type": "Conflict", "variant": "Changed", "fields": current }) }
         }
         Err(reason) => {
-            eprintln!("corvid: undo of {id} failed: {reason}");
+            say!("corvid: undo of {id} failed: {reason}");
             FeedAnswer { status: 500, body: json!({ "error": "undo_failed" }) }
         }
     }

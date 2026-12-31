@@ -95,15 +95,50 @@ impl<'a> Checker<'a> {
                     .map(|alias| alias.name.clone())
                     .unwrap_or_else(|| item.name.name.clone());
                 if modules.lookup_imported_use(&lifted).is_none() {
-                    self.errors.push(TypeError::new(
-                        TypeErrorKind::UnknownImportMember {
-                            alias: module_label.clone(),
-                            name: item.name.name.clone(),
-                        },
-                        item.span,
-                    ));
+                    // What the name is in the imported file decides what is
+                    // said: a table (never importable), a declaration that
+                    // is not `public`, or no declaration at all.
+                    let name = item.name.name.clone();
+                    let imported = modules.lookup_root_import(&import.module);
+                    let is_table = imported.is_some_and(|module| {
+                        module.file.decls.iter().any(|decl| matches!(decl, Decl::Table(table) if table.name().name == name))
+                    });
+                    let is_declared = imported.is_some_and(|module| module.resolved.symbols.lookup_def(&name).is_some());
+                    let kind = if is_table {
+                        TypeErrorKind::ImportedNameIsATable { module: module_label.clone(), name }
+                    } else if is_declared {
+                        TypeErrorKind::ImportedDeclIsPrivate { alias: module_label.clone(), name }
+                    } else {
+                        TypeErrorKind::UnknownImportMember { alias: module_label.clone(), name }
+                    };
+                    self.errors.push(TypeError::new(kind, item.span));
                 }
             }
+        }
+    }
+
+    /// Says that `name`, which a `use` list lifts into this file, names
+    /// nothing in the module it is lifted from, at one place it is read.
+    /// The import line has said so already (`validate_import_use_items`),
+    /// and that one error is the whole of it: a second at every place the
+    /// name is read only repeats it. So this adds an error only when the
+    /// import line gave none, and names the module as the import does.
+    pub(super) fn report_unresolved_use(&mut self, name: &str, span: Span) {
+        let lifted_by = self.file.decls.iter().find_map(|decl| {
+            let Decl::Import(import) = decl else { return None };
+            let item = import.use_items.iter().find(|item| item.alias.as_ref().map_or(&item.name.name, |alias| &alias.name) == name)?;
+            let module = import.alias.as_ref().map_or_else(|| import.module.clone(), |alias| alias.name.clone());
+            Some((module, item.name.name.clone()))
+        });
+        let (module, declared_as) = lifted_by.unwrap_or_else(|| ("this file's imports".to_string(), name.to_string()));
+        let said = self.errors.iter().any(|error| match &error.kind {
+            TypeErrorKind::UnknownImportMember { name, .. }
+            | TypeErrorKind::ImportedDeclIsPrivate { name, .. }
+            | TypeErrorKind::ImportedNameIsATable { name, .. } => *name == declared_as,
+            _ => false,
+        });
+        if !said {
+            self.errors.push(TypeError::new(TypeErrorKind::UnknownImportMember { alias: module, name: declared_as }, span));
         }
     }
 
@@ -316,13 +351,7 @@ impl<'a> Checker<'a> {
             for arg in args {
                 let _ = self.check_expr(arg);
             }
-            self.errors.push(TypeError::new(
-                TypeErrorKind::UnknownImportMember {
-                    alias: "<import use>".to_string(),
-                    name: name.to_string(),
-                },
-                callee_span,
-            ));
+            self.report_unresolved_use(name, callee_span);
             return Type::Unknown;
         };
         let Some(module) = modules.lookup_by_path(&target.module_path) else {
@@ -353,16 +382,59 @@ impl<'a> Checker<'a> {
             },
         );
         let _ = def_id;
+        // Each diagnostic of the call names it as the file wrote it, and,
+        // when that is another name (`use nightly as overnight`), says what
+        // it stands for, so the reader is never pointed at a name their
+        // file does not contain.
+        let stands_for = (name != target.export.name)
+            .then(|| self.what_a_use_name_stands_for(name, target.export.kind, &target.export.name));
+        let (errors_before, warnings_before) = (self.errors.len(), self.warnings.len());
         let result = self.check_imported_decl_call(
             module,
             target.export.def_id,
             target.export.kind,
             &target.export.name,
+            name,
             args,
             call_span,
         );
+        if let Some(sentence) = stands_for {
+            let named = format!("`{name}`");
+            for error in &mut self.errors[errors_before..] {
+                if error.stands_for.is_none() && error.message().contains(&named) {
+                    error.stands_for = Some(sentence.clone());
+                }
+            }
+            for warning in &mut self.warnings[warnings_before..] {
+                if warning.stands_for.is_none() && warning.message().contains(&named) {
+                    warning.stands_for = Some(sentence.clone());
+                }
+            }
+        }
         self.note_grounded_imported_call(callee_span, target.export.kind, &result);
         result
+    }
+
+    /// "`overnight` is the agent `nightly` from `./jobs`": what `written`,
+    /// a name a `use ... as` brought in, stands for, in the words the
+    /// import line has.
+    fn what_a_use_name_stands_for(&self, written: &str, kind: DeclKind, declared: &str) -> String {
+        let from = self.file.decls.iter().find_map(|decl| match decl {
+            Decl::Import(import)
+                if import
+                    .use_items
+                    .iter()
+                    .any(|item| item.alias.as_ref().is_some_and(|alias| alias.name == written)) =>
+            {
+                Some(import.module.clone())
+            }
+            _ => None,
+        });
+        let word = decl_word(kind);
+        match from {
+            Some(module) => format!("`{written}` is the {word} `{declared}` from `{module}`"),
+            None => format!("`{written}` is the {word} `{declared}`"),
+        }
     }
 
     pub(super) fn check_imported_call(
@@ -460,8 +532,9 @@ impl<'a> Checker<'a> {
                     },
                 };
                 self.imported_calls.insert(callee_span, target);
-                let result =
-                    self.check_imported_decl_call(module, export.def_id, export.kind, &export.name, args, call_span);
+                let result = self.check_imported_decl_call(
+                    module, export.def_id, export.kind, &export.name, &export.name, args, call_span,
+                );
                 self.note_grounded_imported_call(callee_span, export.kind, &result);
                 Some(result)
             }
@@ -517,16 +590,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A call of the module's `name`, which the file wrote as `written`
+    /// (the same name, or the one a `use ... as` gave it). Diagnostics say
+    /// `written`; what the call means (its approval label, the type it
+    /// builds) goes by `name`.
+    #[allow(clippy::too_many_arguments)]
     fn check_imported_decl_call(
         &mut self,
         module: &ResolvedModule,
         def_id: DefId,
         kind: DeclKind,
         name: &str,
+        written: &str,
         args: &[Expr],
         span: Span,
     ) -> Type {
-        self.warn_if_retired(name, imported_decl(module, def_id), span);
+        self.warn_if_retired(written, imported_decl(module, def_id), span);
         match kind {
             DeclKind::Tool => {
                 let Some(Decl::Tool(tool)) = imported_decl(module, def_id) else {
@@ -537,8 +616,8 @@ impl<'a> Checker<'a> {
                 };
                 // The one check a tool call has, with the tool's types
                 // and effects read in the module that declares it.
-                self.check_external_call(
-                    name, &tool.params, tool.effect, &tool.effect_row, &tool.return_ty, args, span, Some(module),
+                self.check_external_call_written_as(
+                    name, written, &tool.params, tool.effect, &tool.effect_row, &tool.return_ty, args, span, Some(module),
                 )
             }
             DeclKind::Prompt => {
@@ -548,7 +627,7 @@ impl<'a> Checker<'a> {
                     }
                     return Type::Unknown;
                 };
-                let arg_types = self.check_args_collecting_types(name, &prompt.params, args, true, Some(module));
+                let arg_types = self.check_args_collecting_types(written, &prompt.params, args, true, Some(module));
                 self.callee_reads_confidence(args);
                 self.bump_effect(WeakEffect::Llm);
                 let ret = self.imported_type_ref_to_type(&prompt.return_ty, module);
@@ -558,7 +637,7 @@ impl<'a> Checker<'a> {
                 let Some(Decl::Fn(function)) = imported_decl(module, def_id) else {
                     return Type::Unknown;
                 };
-                self.check_args_against_imported_params(name, &function.params, args, module);
+                self.check_args_against_imported_params(written, &function.params, args, module);
                 if is_std_ui(&module.path) {
                     self.check_bound_control(&function.name.name, args);
                 }
@@ -571,7 +650,7 @@ impl<'a> Checker<'a> {
                     }
                     return Type::Unknown;
                 };
-                self.check_args_against_imported_params(name, &agent.params, args, module);
+                self.check_args_against_imported_params(written, &agent.params, args, module);
                 // Tainted methods TM-1: a branch an untrusted value chose
                 // may not reach an approval-requiring call through an
                 // agent it calls, in this file or another.
@@ -581,7 +660,7 @@ impl<'a> Checker<'a> {
                     })
                 {
                     self.errors.push(TypeError::with_guarantee(
-                        TypeErrorKind::UntrustedBranchDangerousCall { callee: name.to_string(), through: None },
+                        TypeErrorKind::UntrustedBranchDangerousCall { callee: written.to_string(), through: None },
                         span,
                         "taint.untrusted_cannot_reach_dangerous",
                     ));
@@ -604,7 +683,7 @@ impl<'a> Checker<'a> {
                 if args.len() != ty.fields.len() {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::ArityMismatch {
-                            callee: name.to_string(),
+                            callee: written.to_string(),
                             expected: ty.fields.len(),
                             got: args.len(),
                         },
@@ -617,7 +696,7 @@ impl<'a> Checker<'a> {
                         let arg_ty = self.check_expr_as(arg, Some(&field_ty));
                         if !arg_ty.is_assignable_to(&field_ty) {
                             self.errors.push(TypeError::new(
-                                self.mismatch(&field_ty, &arg_ty, format!("field `{}` of `{name}`", field.name.name)),
+                                self.mismatch(&field_ty, &arg_ty, format!("field `{}` of `{written}`", field.name.name)),
                                 arg.span(),
                             ));
                         }
@@ -675,6 +754,16 @@ impl<'a> Checker<'a> {
                 let _ = self.check_expr(arg);
             }
         }
+    }
+}
+
+/// The word a sentence uses for a declaration of `kind`: the keyword that
+/// declares it (`calc` for a function), else the word every message uses
+/// (`DeclKind::label`).
+pub(super) fn decl_word(kind: DeclKind) -> &'static str {
+    match kind {
+        DeclKind::Fn => "calc",
+        kind => kind.label(),
     }
 }
 

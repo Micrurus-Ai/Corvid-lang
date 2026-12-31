@@ -85,6 +85,8 @@ mod loop_ownership;
 mod text_scalar_maps;
 #[path = "parity/int_and_bool_maps.rs"]
 mod int_and_bool_maps;
+#[path = "parity/large_maps.rs"]
+mod large_maps;
 #[path = "parity/citations.rs"]
 mod citations;
 #[path = "parity/grounded_comparisons.rs"]
@@ -93,6 +95,18 @@ mod grounded_comparisons;
 mod refinements;
 #[path = "parity/nested_match.rs"]
 mod nested_match;
+#[path = "parity/methods_in_arms.rs"]
+mod methods_in_arms;
+#[path = "parity/maps_in_arms.rs"]
+mod maps_in_arms;
+#[path = "parity/field_compound_order.rs"]
+mod field_compound_order;
+#[path = "parity/shorthand_fields.rs"]
+mod shorthand_fields;
+#[path = "parity/functions_in_arms.rs"]
+mod functions_in_arms;
+#[path = "parity/failures_in_arms.rs"]
+mod failures_in_arms;
 #[path = "parity/comparison_literals.rs"]
 mod comparison_literals;
 #[path = "parity/unwrap_or.rs"]
@@ -189,7 +203,8 @@ fn build_native_to_disk(
     if let Err(reason) = corvid_driver::native_ability_with_tools(ir, !extra_tool_libs.is_empty()) {
         panic!("`corvid build` refuses this parity program, so its parity test proves nothing a developer can build: {reason}");
     }
-    corvid_codegen_cl::build_native_to_disk(ir, module_name, bin_path, extra_tool_libs)
+    // Built for tests: a parity program is started with test switches set.
+    corvid_codegen_cl::build_native_to_disk_with(ir, module_name, bin_path, extra_tool_libs, corvid_codegen_cl::BuiltFor::for_tests())
 }
 
 /// No parity file calls the code generator's builder itself, which would

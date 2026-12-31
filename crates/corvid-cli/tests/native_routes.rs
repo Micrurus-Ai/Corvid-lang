@@ -146,10 +146,22 @@ fn write_program(dir: &Path, source: &str) -> PathBuf {
 }
 
 fn build_server(dir: &Path, source: &Path) -> std::process::Output {
+    build_server_with(dir, source, &[])
+}
+
+/// The built server for a test that sets a test switch, such as the mock
+/// model: only a server built for tests reads one, as only
+/// `corvid serve --for-tests` does.
+fn build_server_for_tests(dir: &Path, source: &Path) -> std::process::Output {
+    build_server_with(dir, source, &["--for-tests"])
+}
+
+fn build_server_with(dir: &Path, source: &Path, flags: &[&str]) -> std::process::Output {
     Command::new(corvid_bin())
         .arg("build")
         .arg(source)
         .arg("--target=server")
+        .args(flags)
         .current_dir(dir)
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
         .output()
@@ -180,7 +192,7 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     assert!(built.status.success(), "server build failed:\nstdout={}\nstderr={}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     let (_built_server, built_addr) = start_built(dir.path());
 
-    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
+    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
 
@@ -282,7 +294,8 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     let page = request(&built_addr, "GET", "/");
     // A part of a page is sent as a whole page, named by its heading.
     assert!(page.body.starts_with("<!doctype html><html><head>") && page.body.contains("<title>Shop</title>"), "{page:?}");
-    assert!(page.body.ends_with("<body><main><h1>Shop</h1></main></body></html>"), "{page:?}");
+    let notice = corvid_runtime::page_look::NOTICE_REGION;
+    assert!(page.body.ends_with(&format!("<body><main>{notice}<h1>Shop</h1></main></body></html>")), "{page:?}");
     assert!(page.content_type.starts_with("text/html"), "{page:?}");
 }
 
@@ -440,7 +453,7 @@ fn a_built_server_streams_a_routes_items_as_corvid_serve_does() {
     let built = build_server(dir.path(), &source);
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let (_built_server, built_addr) = start_built(dir.path());
-    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
+    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
 
@@ -467,7 +480,7 @@ fn a_client_that_leaves_a_built_servers_stream_stops_its_runner() {
     let built = build_server(dir.path(), &source);
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let (_server, addr) = start_built(dir.path());
-    let runner = dir.path().join("target").join("bin").join("shop");
+    let runner = dir.path().join("target").join("bin").join("shop-routes");
     let running = || {
         Command::new("pgrep").arg("-f").arg(runner.to_str().unwrap()).output().map(|out| !out.stdout.is_empty()).unwrap_or(false)
     };
@@ -560,11 +573,11 @@ const MOCK_MODEL: [(&str, &str); 7] = [
 fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limit() {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = write_program(dir.path(), STOPS);
-    let built = build_server(dir.path(), &source);
+    let built = build_server_for_tests(dir.path(), &source);
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let (_built_server, built_addr) = start_built_with(dir.path(), &MOCK_MODEL);
     let mut serve = Command::new(corvid_bin());
-    serve.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(MOCK_MODEL);
+    serve.arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(MOCK_MODEL);
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
@@ -797,12 +810,13 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
             ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
             ("CORVID_CSRF_SECRET", secret),
             ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+            ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://127.0.0.1")),
             ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
         ],
     );
     let mut serve = Command::new(corvid_bin());
     serve
-        .arg("serve")
+        .arg("serve").arg("--for-tests")
         .arg(&source)
         .arg("--listen")
         .arg("127.0.0.1:0")
@@ -810,6 +824,7 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
         .env("CORVID_SERVE_DATA_DIR", &data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
@@ -954,11 +969,12 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
         ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
         ("CORVID_CSRF_SECRET", std::ffi::OsStr::new(serve_support::CSRF_SECRET)),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://127.0.0.1")),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
     ];
     let (_built_server, built_addr) = start_built_with(dir.path(), &env);
     let mut serve = Command::new(corvid_bin());
-    serve.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(env);
+    serve.arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(env);
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
@@ -992,7 +1008,7 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
     let (status, location, _, _) = sign_in_request(&built_addr, "GET", "/auth/google/login", &nobody);
     assert_eq!(status, 302);
     let location = location.expect("a redirect to the provider");
-    assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2Flocalhost%2Fauth%2Fgoogle%2Fcallback"), "{location}");
+    assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2F127.0.0.1%2Fauth%2Fgoogle%2Fcallback"), "{location}");
 
     // The page to return to once signed in is kept alike by both servers,
     // in a cookie only the sign-in routes are sent; another site never is.
@@ -1121,13 +1137,16 @@ fn both_servers(dir: &Path, source: &Path, data: &Path) -> ((ChildGuard, String)
 
 /// [`both_servers`], each started with `env` too.
 fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)]) -> ((ChildGuard, String), (ChildGuard, String)) {
-    let built = build_server(dir, source);
+    // `env` may set a test switch, such as the mock model, which only a
+    // server built for tests reads.
+    let built = if env.is_empty() { build_server(dir, source) } else { build_server_for_tests(dir, source) };
     assert!(built.status.success(), "server build failed:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     let secret = std::ffi::OsStr::new(serve_support::CSRF_SECRET);
     let mut built_env = vec![
         ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
         ("CORVID_CSRF_SECRET", secret),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://localhost")),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
     ];
     built_env.extend(env.iter().map(|(name, value)| (*name, std::ffi::OsStr::new(*value))));
@@ -1135,7 +1154,7 @@ fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)
     let mut serve = Command::new(corvid_bin());
     serve
         .envs(env.iter().copied())
-        .arg("serve")
+        .arg("serve").arg("--for-tests")
         .arg(source)
         .arg("--listen")
         .arg("127.0.0.1:0")
@@ -1143,6 +1162,7 @@ fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://localhost")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     ((ChildGuard(served), format!("127.0.0.1:{port}")), built)
@@ -1361,6 +1381,8 @@ fn a_browser_is_answered_alike_by_both_servers() {
     let vic = serve_support::seed_actor(&data, "vic", "viewer");
     let without_the_permission = [&browser[..], &vic[..]].concat();
     let elsewhere = vec![browser[0].clone(), ("Referer".to_string(), "http://elsewhere.example/steal".to_string())];
+    // A form posted from the page a refused form is drawn again on.
+    let drawn_again = vec![browser[0].clone(), ("Referer".to_string(), "http://localhost/actions/spend".to_string())];
     // The page that refused them, reloaded: "Back" would answer the same.
     let reloading = [&[browser[0].clone(), ("Referer".to_string(), "http://localhost/ledger".to_string())][..], &vic[..]].concat();
 
@@ -1386,7 +1408,14 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a page with a query nobody is signed in for", "GET", "/mine?tab=2", JSON, "", browser.clone(), 303, Some("/auth/google/login?next=%2Fmine%3Ftab%3D2"), &[]),
         ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login?next=%2F%3Ffrom%3Dform\""]),
         // A form posted to an action.
-        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
+        // Back to its page, with the mark that lets the page say it was sent.
+        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form#corvid-done"), &[]),
+        // A form drawn again after a refusal is posted from the address it
+        // posts to, and says the page it was first on: that page is the
+        // way back. It was the action's own address, which answers `405`.
+        ("a corrected form that ran", "POST", "/actions/spend", FORM, "corvid_back=%2Fledger%3Fmonth%3D3&amount=3", signed_in(&drawn_again), 303, Some("/ledger?month=3#corvid-done"), &[]),
+        ("a form from an action's address that names no page", "POST", "/actions/spend", FORM, "amount=3", signed_in(&drawn_again), 303, Some("/#corvid-done"), &[]),
+        ("a form on a page cannot choose where its sender goes", "POST", "/actions/spend", FORM, "corvid_back=%2Fledger&amount=3", signed_in(&browser), 303, Some("/?from=form#corvid-done"), &[]),
         ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
         ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>Share did not run</h1>"]),
         ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>Sign in to continue</h1>", "Spend needs you to be signed in."]),
@@ -1588,7 +1617,8 @@ fn every_app_has_an_icon_from_both_servers() {
         let answer = request(addr, "GET", FAVICON_PATH);
         // Its text is a part of a page, sent as a whole page.
         assert_eq!(answer.status, 200, "{server}: {answer:?}");
-        assert!(answer.body.ends_with("<body><main>the author's icon</main></body></html>"), "{server}: {answer:?}");
+        let notice = corvid_runtime::page_look::NOTICE_REGION;
+        assert!(answer.body.ends_with(&format!("<body><main>{notice}the author's icon</main></body></html>")), "{server}: {answer:?}");
     }
 }
 
@@ -1762,8 +1792,42 @@ server board:
     // A built server answers retried calls once, as `corvid serve` does.
     assert!(!said.contains("retries answered for"), "a program that keeps answers for retries is served: {said}");
     assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
+    // What `corvid serve` runs is pointed to it.
+    let follow = said.split("[E1002]").find(|refusal| refusal.contains("action `follow`")).expect("follow is refused");
+    assert!(follow.contains("serve it with `corvid serve`, which runs it as written"), "{follow}");
     assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");
     assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");
+}
+
+/// Neither server takes a file in an action yet, so a program whose
+/// action does is refused by name, with the sentence the checker and the
+/// built server share, not with an internal error, and is not sent to
+/// `corvid serve`, which does not take it either.
+#[test]
+fn an_action_that_takes_a_file_is_refused_by_name() {
+    let source = r#"
+type Scan:
+    @upload(max_bytes: 32, mime: "text/csv")
+    sheet: Upload<Csv>
+
+action scan(new: Scan) -> Int requires anyone:
+    return new.sheet.size()
+
+traces: none
+
+server files:
+    timeout: 30s
+    route GET "/hooks" -> json String:
+        return "ok"
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write_program(dir.path(), source);
+    let out = build_server(dir.path(), &path);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "the build should refuse: {said}");
+    assert!(said.contains("an action does not take a file on either server yet; a route that takes `body Upload<Format>` does"), "{said}");
+    assert!(!said.contains("internal compiler error"), "{said}");
+    assert!(!said.contains("corvid serve"), "{said}");
 }
 
 /// A built server serves a `live` route that lets anyone watch. One that
@@ -1878,7 +1942,7 @@ agent main() -> String:
     assert!(built.status.success(), "server build failed:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     let (_built, built_addr) = start_built(dir.path());
     let mut serve = Command::new(corvid_bin());
-    serve.arg("serve").arg(&path).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
+    serve.arg("serve").arg("--for-tests").arg(&path).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");

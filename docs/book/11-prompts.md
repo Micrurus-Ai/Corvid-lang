@@ -179,6 +179,19 @@ documents exactly which sampling produced the recorded response.
 Ranges are compile-checked: temperature 0..=2, top_p 0..=1,
 max_tokens a positive integer.
 
+A call's `max_tokens` is also what `@budget` counts for its answer, by
+the same rule: the prompt's own when it sets one, even where the
+model's is smaller, else the limit of the model the call goes to. So a
+model that declares `max_tokens` bounds the answers of every prompt
+routed to it, and no prompt has to repeat it. A prompt that can go to
+one of several models is counted at the dearest of them, each at its
+own limit and price. If one of them declares no limit and neither does
+the prompt, the bound is unknown and warning `W0252` names that model.
+A model declared in a module you import is counted by its price and its
+limit, as one in your own file is.
+A prompt with no routing clause runs on the deployment's default model,
+and its request carries only a limit the prompt sets.
+
 ## Model routing
 
 Routing is declarative — the policy reads in one line, and every
@@ -210,8 +223,9 @@ concurrently and votes (optionally weighting by calibration accuracy,
 with a disagreement-escalation fallback), `rollout` sends a
 percentage of calls to a variant for A/B comparison, and
 `adversarial` runs propose / challenge / adjudicate across three
-models. Ensembles cost every member; adversarial costs three calls —
-the budget checker counts all of them.
+models. Ensembles cost every member; adversarial costs what its three
+stage prompts cost, each with its own model, limit and input. The budget
+checker counts all of them.
 
 ## Judged output guards
 
@@ -457,9 +471,13 @@ agent brief(text: String) -> String:
   `corvid run`, `corvid serve` and the other commands read it from the
   program's project. A compiled binary reads the `corvid.toml` beside
   it, which `corvid build` copies there, and never one near the
-  directory it is started in. `CORVID_CONFIG=<file>` names another
-  file; a named file that is missing or broken stops the program at
-  start, naming it, and is never priced as if it were absent.
+  directory it is started in. It starts only with the file it was built
+  with: one that another build, or an edit, put there after it stops it
+  at start, naming the file, so its budget is never counted with prices
+  it was not built with. `CORVID_CONFIG=<file>` names another file,
+  which is taken as it is; a named file that is missing or broken stops
+  the program at start, naming it, and is never priced as if it were
+  absent.
 
 ## Failover
 
@@ -479,8 +497,20 @@ fall_back_to = ["anthropic_deep"]
   output format, privacy tier, jurisdiction, features and context. One that
   does not, or that names no model, is refused when `corvid.toml` is read,
   naming what it breaks.
-- Each move is traced as `llm.provider_failover`, and the call is priced
-  as the model that answered.
+- Each move is traced as `llm.provider_failover`. The models are tried in
+  the order written, each once, and a fallback's own fallbacks are not
+  followed. A call that failed is not charged; the answer is charged at the
+  price of the model that gave it.
+- `@budget` counts the move: while compiling, a call is counted at the
+  dearest model it can reach, at the prices your project's `corvid.toml`
+  gives, so a budget its fallback could pass does not compile. The compiler
+  sees only that file. A deployment that runs with another one
+  (`CORVID_CONFIG`) is held by the budget while the program runs, and its
+  server works the published bound out again when it starts, from the file
+  it runs with. The contract's `models` list says which prices and fallbacks
+  its bounds were worked out from.
+- A streamed prompt and a `with batch` call do not move: the call fails. A
+  streamed prompt is still counted as if it could.
 
 ## Replay
 
@@ -521,6 +551,7 @@ prompt answer(question: String) -> Stream<String>:
 traces: none
 
 server answers:
+    timeout: 30s
     route GET "/answer/{question}" -> json Stream<String>:
         return try answer(path.question) timeout 700 on error retry 2 times backoff linear 1
 ```
@@ -583,6 +614,16 @@ agent caption_file(path: String) -> Result<String, String>:
 ```
 
 Configure the project's I/O root and select a model that accepts images. Paths passed to `io_read_image` resolve under that root. Corvid checks the file signature for PNG or JPEG and accepts up to 8 MiB per file. The provider receives the image as a media part in the user message.
+
+#### What an image counts for in a budget
+
+A provider shrinks a large image to fit its limit, so one image on a given model can only take so many tokens. Corvid counts every image at that most, the model's ceiling, never at a typical size, so a budget that holds by the count holds for any image:
+
+- `@budget` adds each image's ceiling to the worst case it checks at compile time, at the model's input price. The text around it counts `[image]` where the template places the picture.
+- The interpreter and a built program count an image at the same ceiling when they choose a model and estimate a call.
+- A model has a ceiling when it is declared with `provider: anthropic` or `provider: openai` and a `name:` that provider lists. A Claude model counts 1,568 tokens per image before Claude 4.7 and 4,784 from Claude 4.7 on. An OpenAI model counts by its family's rule at the detail Corvid sends (`auto`): from 1,190 for `gpt-5.1` to 73,800 for `gpt-4.1-nano`.
+- These numbers come from Anthropic's vision page and OpenAI's images and vision guide, read on 2026-12-28. Every family and its figure is in `crates/corvid-ast/src/image_ceiling.rs`, the one table all of the above reads. After each call the runtime checks the provider's own count against the ceilings, and says so on standard error if a provider counted more.
+- A model with no published ceiling (another provider, or a family the table does not list) leaves an image's worst case unknown. Such a budget is not checked at compile time; it is held at run time against what each call actually cost. Stating a model's own ceiling in its declaration is not built yet.
 
 ### Reading a page selected by the user
 

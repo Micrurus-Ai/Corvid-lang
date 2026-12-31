@@ -13,6 +13,8 @@ never enabled by `cargo test`, `corvid test`, or `corvid run` on a clean clone.
 - `real`: live local-provider mode. The app may call Ollama only when every
   required environment variable below is present.
 
+`CORVID_TEST_MOCK_LLM` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../docs/book/15-testing.md#test-switches).
+
 ## Required Environment
 
 Real mode requires all of:

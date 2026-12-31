@@ -88,7 +88,9 @@ pub fn lower_with_modules(
         // A module's agents keep spans in the module's own file, so a run
         // error inside one is shown there (first-hour audit, stumble 16).
         for agent in &module_ir.agents {
-            ir.agent_sources.insert(agent.name.clone(), module.path.clone());
+            // By id, which no two agents share, so a job of this agent is
+            // never taken for one of the same name in another file.
+            ir.agent_modules.insert(agent.id, module.path.clone());
         }
         ir.agents.extend(module_ir.agents);
         // A module's connectors travel with the operations its agents call,
@@ -188,15 +190,22 @@ pub fn is_synthetic_agent_name(name: &str) -> bool {
 impl IrFile {
     /// The agents a person wrote in the program's own file, in order: not
     /// those of an imported module (`std:ui` alone has about two hundred),
-    /// and not the ones the compiler makes for a route or a `live`
-    /// declaration. The names a message offers when it lists a program's
-    /// agents, for `corvid run` and for a native build alike.
+    /// not the ones the compiler makes for a route or a `live`
+    /// declaration, and not a `calc` or an `action`: both are kept in
+    /// `agents` so every engine runs them one way, and neither is an agent
+    /// to the person who wrote it. The names a message offers when it
+    /// lists a program's agents, for `corvid run` and for a native build
+    /// alike.
     pub fn own_agent_names(&self) -> Vec<String> {
+        self.own_agents().map(|agent| agent.name.clone()).collect()
+    }
+
+    /// The agents [`own_agent_names`](Self::own_agent_names) names.
+    pub fn own_agents(&self) -> impl Iterator<Item = &IrAgent> {
         self.agents
             .iter()
-            .filter(|agent| !self.agent_sources.contains_key(&agent.name) && !is_synthetic_agent_name(&agent.name))
-            .map(|agent| agent.name.clone())
-            .collect()
+            .filter(|agent| !self.agent_modules.contains_key(&agent.id) && !is_synthetic_agent_name(&agent.name))
+            .filter(|agent| !agent.pure_fn && !self.actions.iter().any(|action| action.agent == agent.id))
     }
 }
 
@@ -262,6 +271,9 @@ struct Lowerer<'a> {
     imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
     stream_views: &'a HashMap<Span, String>,
     blank_forms: &'a HashMap<Span, Type>,
+    /// [`Checked::rule_checks`]: the field each `Type.field.check(value)`
+    /// asks.
+    rule_checks: &'a HashMap<Span, (Type, String)>,
     calc_rules: &'a HashMap<Span, DefId>,
     /// [`Checked::test_caller_calls`]: the calls tests with a `caller:`
     /// line make to actions directly.
@@ -305,7 +317,7 @@ impl<'a> Lowerer<'a> {
     fn lowered_refinement(&self, refinement: &Option<corvid_ast::Refinement>, ty: &Type) -> Option<corvid_ast::Refinement> {
         match refinement {
             Some(corvid_ast::Refinement::Calc(rule)) => Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule {
-                def_id: self.calc_rules.get(&rule.span).map(|id| id.0),
+                def_id: self.calc_rules.get(&rule.span).map(|id| self.remap_def_id(*id).0),
                 ..rule.clone()
             })),
             // On an `Option<Decimal>` too: the rule is said of the value it
@@ -370,6 +382,7 @@ impl<'a> Lowerer<'a> {
             imported_def_ids,
             stream_views: &checked.stream_views,
             blank_forms: &checked.blank_forms,
+            rule_checks: &checked.rule_checks,
             calc_rules: &checked.calc_rules,
             test_caller_calls: &checked.test_caller_calls,
             imported_calls: &checked.imported_calls,
@@ -612,6 +625,7 @@ impl<'a> Lowerer<'a> {
                             approval: spec.approval.clone(),
                             assistants: spec.assistants.clone(),
                             runs_at_once: spec.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
+                            timeout: spec.timeout.clone(),
                             span: spec.span,
                         });
                     }
@@ -669,7 +683,8 @@ impl<'a> Lowerer<'a> {
                         name: m.name.name.clone(),
                         temperature: get("temperature"),
                         top_p: get("top_p"),
-                        max_tokens: get("max_tokens").map(|n| n as u64),
+                        // Read by the rule the `@budget` bound reads it by.
+                        max_tokens: corvid_ast::declared_max_tokens(m),
                         context_window: get("context_window").map(|n| n as u64),
                         provider: name_of("provider"),
                         provider_model: name_of("name"),
@@ -760,7 +775,7 @@ impl<'a> Lowerer<'a> {
         IrFile {
             root_dir: None,
             source_path: None,
-            agent_sources: Default::default(),
+            agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
             sources: None,
@@ -930,6 +945,7 @@ impl<'a> Lowerer<'a> {
             retries_answered_ms: s.retries_answered.as_ref().and_then(|kept| corvid_types::run_retention::retries_answered_millis(kept).ok()),
             runs_at_once: s.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
             page_language: s.page_language.as_ref().map(|declared| declared.tag.clone()),
+            timeout: s.timeout.clone(),
             span: s.span,
         }
     }
@@ -976,6 +992,7 @@ impl<'a> Lowerer<'a> {
                 // The checker refused an unusable window before lowering.
                 window_secs: corvid_types::webhook::window_seconds(clause).ok().flatten(),
             }),
+            timeout: r.timeout.clone(),
             span: r.span,
         }
     }
@@ -1929,7 +1946,8 @@ impl<'a> Lowerer<'a> {
                             let value = match &f.value {
                                 Some(v) => self.lower_expr(v),
                                 // Shorthand reads the local of the
-                                // same name.
+                                // same name, with the type the checker
+                                // gave that read.
                                 None => IrExpr {
                                     kind: match self.bindings.get(&f.name.span) {
                                         Some(Binding::Local(id)) => IrExprKind::Local {
@@ -1941,7 +1959,7 @@ impl<'a> Lowerer<'a> {
                                             name: f.name.name.clone(),
                                         },
                                     },
-                                    ty: Type::Unknown,
+                                    ty: self.remap_value_type(self.types.get(&f.name.span).cloned().unwrap_or(Type::Unknown)),
                                     span: f.name.span,
                                 },
                             };
@@ -2542,6 +2560,9 @@ impl<'a> Lowerer<'a> {
                 return rewrite;
             }
             if let Some(rewrite) = self.tokenizer_call(target, field, args) {
+                return rewrite;
+            }
+            if let Some(rewrite) = self.try_rule_check_call(field, args) {
                 return rewrite;
             }
             if let Some(rewrite) = self.try_table_query(callee, args) {
@@ -3207,6 +3228,28 @@ impl<'a> Lowerer<'a> {
             kind: sig.kind,
             receiver: Box::new(self.lower_expr(first)),
             args: rest.iter().map(|a| self.lower_expr(a)).collect(),
+        })
+    }
+
+    /// `Person.name.check(value)`: a field's rule, asked through its type
+    /// (`docs/proposals/ask-a-rule-before-storing.md`). The checker
+    /// resolved the field and recorded it where `check` is written; the
+    /// value becomes the receiver, and the two arguments name the field:
+    /// the declaring type's id in the merged program, and the field's
+    /// name.
+    fn try_rule_check_call(&self, method: &Ident, args: &[Expr]) -> Option<IrExprKind> {
+        let (owner, field) = self.rule_checks.get(&method.span)?;
+        let [value] = args else { return None };
+        let owner = match self.remap_struct_type(owner.clone()) {
+            Type::Struct(id) => id,
+            Type::ImportedStruct(imported) => imported.def_id,
+            _ => return None,
+        };
+        let literal = |literal: IrLiteral, ty: Type| IrExpr { kind: IrExprKind::Literal(literal), ty, span: method.span };
+        Some(IrExprKind::BuiltinMethod {
+            kind: corvid_types::BuiltinMethodKind::RuleCheck,
+            receiver: Box::new(self.lower_expr(value)),
+            args: vec![literal(IrLiteral::Int(i64::from(owner.0)), Type::Int), literal(IrLiteral::String(field.clone()), Type::String)],
         })
     }
 

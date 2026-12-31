@@ -57,13 +57,14 @@ impl Drop for Served {
 fn start(dir: &Path) -> Served {
     let (child, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
+            .arg("serve").arg("--for-tests")
             .arg(dir.join("main.cor"))
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", "priced")
             .env("CORVID_TEST_MOCK_LLM", "1")

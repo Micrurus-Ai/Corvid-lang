@@ -89,4 +89,12 @@ pub trait RagEmbedder: Send + Sync {
         &'a self,
         texts: &'a [String],
     ) -> BoxFuture<'a, Result<Vec<EmbeddingVector>, RuntimeError>>;
+
+    /// This embedder again, its HTTPS client made to trust the certificate
+    /// authorities `[http] trust` names besides the built-in roots, or
+    /// `None` for one that calls no server (a local model, a test's).
+    /// `RuntimeBuilder::build` calls it on the embedder it is given.
+    fn trusting(&self, _trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn RagEmbedder>> {
+        None
+    }
 }

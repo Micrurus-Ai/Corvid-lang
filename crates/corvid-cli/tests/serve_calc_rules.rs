@@ -114,7 +114,7 @@ fn a_json_body_is_held_to_its_rules() {
     // named in `rule`, for a developer, and never in the words.
     let (status, _, refused) = post("/order", json!({"sku": "SKU-123456", "pairs": 3}));
     assert_eq!((status, refused["field"].as_str()), (400, Some("Order.pairs")), "{refused}");
-    assert!(refused.get("message").is_none(), "{refused}");
+    assert_eq!(refused["message"], "This value is not accepted.", "the first entry's sentence: {refused}");
     assert_eq!((refused["detail"].as_str(), refused["rule"].as_str()), (Some("`pairs`: This value is not accepted."), Some("even")), "{refused}");
 
     // A record inside a list is held too.
@@ -127,7 +127,7 @@ fn a_json_body_is_held_to_its_rules() {
     // A body of the wrong shape is still the decoder's own answer.
     let (status, _, shape) = post("/order", json!({"sku": 7, "pairs": 2}));
     assert_eq!((status, shape["error"].as_str()), (400, Some("invalid_body")), "{shape}");
-    assert!(shape.get("rule").is_none(), "{shape}");
+    assert!(shape.get("field").is_none() && shape["expected"].is_string(), "{shape}");
 }
 
 #[test]
@@ -414,7 +414,8 @@ fn the_keys_outside_the_list_describe_the_first_refused_value_when_a_rule_of_the
         // was sent and never by the type that declares it, with the count
         // of the rest: the same line however the values arrived.
         assert_eq!(refused["detail"], format!("`{first_path}`: Use the format SKU-123456 (1 more value was refused.)"), "{sent_as}: {refused}");
-        for key in ["path", "expected", "found", "parameter"] {
+        assert_eq!(refused["path"], first_path, "{sent_as}: `path` is the first entry's: {refused}");
+        for key in ["expected", "found", "parameter"] {
             assert!(refused.get(key).is_none(), "{sent_as}: `{key}` would describe the second entry: {refused}");
         }
     }

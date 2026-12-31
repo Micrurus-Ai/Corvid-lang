@@ -13,7 +13,7 @@ impl<'ir> Interpreter<'ir> {
         &mut self,
         prompt: &'ir IrPrompt,
         callee_name: &str,
-        prompt_tokens: u64,
+        prompt_tokens: corvid_runtime::PromptSize,
         completion_tokens: u64,
         span: Span,
     ) -> Result<Option<String>, InterpError> {
@@ -135,7 +135,7 @@ impl<'ir> Interpreter<'ir> {
             sampling,
             messages: segments.flatten(),
         };
-        self.require_price_under_budget(&req.model, span)?;
+        self.require_price_under_budget(&req.model, false, span)?;
         let chunk_stream = self.runtime.call_llm_stream(req).await
             .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
 
@@ -266,7 +266,7 @@ impl<'ir> Interpreter<'ir> {
             sampling,
             messages: segments.flatten(),
         };
-        self.require_price_under_budget(&req.model, span)?;
+        self.require_price_under_budget(&req.model, false, span)?;
         let chunk_stream = self.runtime.call_llm_stream(req).await
             .map_err(|err| InterpError::new(InterpErrorKind::Runtime(err), span))?;
 

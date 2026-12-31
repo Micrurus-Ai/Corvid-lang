@@ -6,6 +6,10 @@
 //! See `ARCHITECTURE.md` §4.
 
 mod counted_range;
+mod agent_files;
+pub use agent_files::AgentFile;
+mod entry_agent;
+pub use entry_agent::StartedBy;
 pub use counted_range::counted_range;
 mod imports;
 mod live_query;
@@ -19,7 +23,9 @@ pub use source_hash::{combined_source_hash, declaration_identity, declarations_n
 pub mod parallel_profile;
 mod expr_visit;
 mod form_numbers;
+mod rule_check;
 pub use form_numbers::{form_number, IrForm, IrFormTarget};
+pub use rule_check::{rule_can_be_asked, rule_check_field, rule_check_slot};
 mod secret_types;
 mod native_table;
 pub use native_table::table_not_native;
@@ -32,10 +38,14 @@ pub use stream_answer::streamed_item;
 mod sampling;
 pub use provider_cache::IrCachePoint;
 pub use sampling::IrSampling;
+mod declared_type;
+pub use declared_type::{declared_type, declared_type_id};
 mod plain_variants;
 pub use plain_variants::has_plain_variants;
 mod type_names;
 pub use type_names::type_name_among;
+mod job_names;
+pub use job_names::{job_target, module_job_name, JobTarget};
 pub mod readable_label;
 pub mod types;
 
@@ -72,6 +82,9 @@ mod tests {
 
     #[path = "lower_replay.rs"]
     mod lower_replay;
+
+    #[path = "agent_files.rs"]
+    mod agent_files;
 
     #[path = "lower_imports.rs"]
     mod lower_imports;

@@ -1,4 +1,4 @@
-//! A name keeps one type inside a branch, a loop or a match arm
+//! A name keeps one type inside a branch or a loop
 //! (`checker/branch_bindings.rs`). Each refused program here passed the
 //! checker before and could return a value of the wrong type.
 
@@ -260,24 +260,8 @@ fn a_name_given_another_type_inside_a_nested_branch_is_refused() {
     );
 }
 
-/// A pattern binds a name as `=` does; an arm that does not run leaves the
-/// earlier value.
-#[test]
-fn a_name_a_match_arm_binds_with_another_type_is_refused() {
-    refused_once(
-        "agent pick(found: Option<String>) -> Int:
-    word = 1
-    n = match found:
-        Some(word) -> 0
-        None -> 1
-    return word
-",
-        "match arm",
-    );
-}
-
-/// A name new to the `match` is each arm's own: two arms may bind it to two
-/// types, and each arm reads its own.
+/// A pattern's name is its arm's own: two arms may bind it to two types,
+/// and each arm reads its own.
 #[test]
 fn two_arms_may_bind_one_new_name_to_two_types() {
     checks(
@@ -301,48 +285,72 @@ fn two_arms_may_bind_one_new_name_to_two_types() {
     );
 }
 
-/// The errors of the kind a read outside the arms gets.
-fn read_refusals(src: &str) -> Vec<(String, String)> {
-    check(src)
-        .errors
-        .into_iter()
-        .filter_map(|e| match e.kind {
-            TypeErrorKind::LocalTypeDependsOnArm { name, types } => Some((name, types)),
-            _ => None,
-        })
-        .collect()
-}
-
-/// After the `match`, a name its arms gave two types could hold either:
-/// with `r` an `Err`, `return v` returned the `String`.
+/// An arm's name is new each time the arm is checked: in a loop, in an
+/// `if`, and beside a guarded arm that binds the same name with another
+/// type, nothing is carried from one arm, or one pass, to another.
 #[test]
-fn a_name_two_arms_gave_two_types_is_refused_after_the_match() {
-    let src = "agent pick(r: Result<Int, String>) -> Int:
-    n = match r:
-        Ok(v) -> 1
-        Err(v) -> 2
-    return v
-";
-    assert_eq!(read_refusals(src), vec![("v".to_string(), "`Int` and `String`".to_string())]);
-    assert!(refusals(src).is_empty(), "the arms themselves are not refused");
-    // Bound again outside every block, it holds one type from there.
+fn an_arms_name_takes_nothing_from_another_arm_or_another_pass() {
     checks(
-        "agent pick(r: Result<Int, String>) -> Int:
-    n = match r:
-        Ok(v) -> 1
-        Err(v) -> 2
-    v = 5
-    return v
+        "agent total(items: List<Result<Int, String>>, flag: Bool) -> Int:
+    sum = 0
+    for item in items:
+        if flag:
+            sum = sum + match item:
+                Ok(v) -> v
+                Err(v) -> v.length()
+    return sum
 ",
     );
-    // A name the arms gave one type is read after the `match` as before.
     checks(
-        "agent pick(r: Result<Int, Int>) -> Int:
+        "agent pick(r: Result<Int, String>) -> Int:
+    return match r:
+        Ok(v) if v > 10 -> 1
+        Err(v) -> v.length()
+        Ok(v) -> v + 100
+",
+    );
+}
+
+/// A read of an arm's name outside the arm, and a pattern that takes a
+/// name already in use, are the resolver's to refuse (`arm_names.rs` in
+/// `corvid-resolve`), each once. Before, the first two checked and the
+/// third was refused as a change of type (E0271).
+#[test]
+fn a_pattern_name_outside_its_arm_and_a_pattern_reusing_a_name_are_refused() {
+    let codes = |src: &str| -> Vec<&'static str> { super::resolve_errors(src).iter().map(|e| e.kind.code()).collect() };
+    assert_eq!(
+        codes(
+            "agent pick(r: Result<Int, Int>) -> Int:
     n = match r:
         Ok(v) -> 1
         Err(v) -> 2
     return v
-",
+"
+        ),
+        ["E0346"]
+    );
+    assert_eq!(
+        codes(
+            "agent pick(r: Result<Int, String>) -> Int:
+    return match r:
+        Ok(v) if v > 10 -> 1
+        Ok(_) -> v + 100
+        Err(_) -> 2
+"
+        ),
+        ["E0346"]
+    );
+    assert_eq!(
+        codes(
+            "agent pick(found: Option<String>) -> Int:
+    word = 1
+    n = match found:
+        Some(word) -> 0
+        None -> 1
+    return word
+"
+        ),
+        ["E0347"]
     );
 }
 
@@ -399,165 +407,6 @@ fn correct_programs_still_check() {
     return match r:
         Ok(v) -> v
         Err(reason) -> 0
-",
-    );
-}
-
-/// A later arm is tried only when every earlier arm failed. An arm that
-/// matched with no guard ran, and a pattern binds its names only when it
-/// matches whole, so only an earlier arm whose guard failed hands a later
-/// arm its binding. Here that is the guarded `Ok(v)`, an `Int`, never the
-/// `String` the unguarded `Err(v)` binds.
-#[test]
-fn a_later_arm_reads_the_name_only_a_guarded_arm_hands_it() {
-    let src = "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        Err(v) -> 2
-        Ok(_) -> v + 100
-";
-    checks(src);
-    // It is read as the `Int`, not as the last arm's `String`.
-    let src = "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        Err(v) -> 2
-        Ok(_) -> v.length()
-";
-    assert!(!check(src).errors.is_empty(), "an `Int` has no `length`, for:\n{src}");
-    // Two guarded arms that give it one type, each read in a later arm.
-    checks(
-        "agent pick(r: Result<Int, Int>) -> Int:
-    return match r:
-        Ok(n) if n > 10 -> 1
-        Err(n) if n > 10 -> 2
-        _ -> n
-",
-    );
-}
-
-/// What stays refused: guarded arms that give the name two types, a name
-/// an earlier `match` left with another type, and a read after the
-/// `match`, where every arm can hand it on.
-#[test]
-fn a_later_arm_is_refused_where_the_arms_that_hand_it_on_differ() {
-    let src = "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        Err(v) if v == \"stop\" -> 2
-        Ok(_) -> 3
-        Err(_) -> v.length()
-";
-    assert_eq!(read_refusals(src), vec![("v".to_string(), "`Int` and `String`".to_string())]);
-    let src = "agent pick(first: Result<String, String>, r: Result<Int, String>) -> Int:
-    a = match first:
-        Ok(v) -> 1
-        Err(e) -> 2
-    return match r:
-        Ok(v) if v > 10 -> a
-        _ -> v + 1
-";
-    assert_eq!(read_refusals(src), vec![("v".to_string(), "`String` and `Int`".to_string())]);
-    let src = "agent pick(r: Result<Int, String>) -> Int:
-    n = match r:
-        Ok(v) if v > 10 -> 1
-        Err(v) -> 2
-        Ok(_) -> v + 100
-    return v
-";
-    assert_eq!(read_refusals(src), vec![("v".to_string(), "`Int` and `String`".to_string())]);
-}
-
-/// The names refused as having no value in an arm.
-fn no_value_refusals(src: &str) -> Vec<String> {
-    check(src)
-        .errors
-        .into_iter()
-        .filter_map(|e| match e.kind {
-            TypeErrorKind::LocalMayHaveNoValueInArm { name } => Some(name),
-            _ => None,
-        })
-        .collect()
-}
-
-/// A name only an earlier arm's pattern gives a value has none in a later
-/// arm that a value can reach without that pattern matching. These passed
-/// the checker before, and `corvid run` stopped with "local binding is
-/// unbound" when the arm ran that way.
-#[test]
-fn a_later_arm_reading_a_name_no_arm_on_its_way_bound_is_refused() {
-    // Only an unguarded arm binds it, and an arm that matched with no
-    // guard ran: the `Err` arm never finds `v`.
-    let src = "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) -> 1
-        Err(e) -> v + 100
-";
-    assert_eq!(no_value_refusals(src), vec!["v".to_string()]);
-    // An `Err` reaches `_` without passing `Ok(v)`.
-    let src = "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        _ -> v + 100
-";
-    assert_eq!(no_value_refusals(src), vec!["v".to_string()]);
-    // Each guarded arm takes only some of the values the last one does.
-    let src = "agent pick(r: Option<Int>) -> Int:
-    return match r:
-        Some(1) if 2 > 1 -> 1
-        Some(v) if v > 10 -> 2
-        None -> 0
-        Some(2) -> 3
-        Some(_) -> v
-";
-    assert_eq!(no_value_refusals(src), Vec::<String>::new(), "every `Some` passed `Some(v)`");
-    let src = "agent pick(r: Option<Int>) -> Int:
-    return match r:
-        Some(5) if 2 > 1 -> 1
-        Some(n) -> n
-        None -> 0
-";
-    assert!(no_value_refusals(src).is_empty(), "nothing reads a name it was not given");
-}
-
-/// Where every value the arm takes passed an earlier pattern that binds
-/// the name and whose guard failed, the name has that value.
-#[test]
-fn a_later_arm_reads_a_name_every_value_on_its_way_bound() {
-    // `Ok(_)` takes only values `Ok(v)` took.
-    checks(
-        "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        Ok(_) -> v + 100
-        Err(_) -> 2
-",
-    );
-    // `_` takes what `Err(_)` did not: only an `Ok`, which passed `Ok(v)`.
-    checks(
-        "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        Err(_) -> 2
-        _ -> v + 100
-",
-    );
-    // A name with a value before the `match` always has one.
-    checks(
-        "agent pick(r: Result<Int, Int>) -> Int:
-    n = 7
-    return match r:
-        Ok(n) if n > 10 -> 1
-        _ -> n
-",
-    );
-    // Bound again in the arm, it has that value.
-    checks(
-        "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        Err(v) -> v.length()
-        _ -> 0
 ",
     );
 }

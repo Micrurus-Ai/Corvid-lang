@@ -169,11 +169,7 @@ fn to_json(v: &Value) -> serde_json::Value {
         // handle. The typed-Value dispatch path is the ONLY way to
         // produce a `Value::DbHandle`; that's what makes the
         // opacity guarantee structural rather than documentary.
-        Value::DbHandle(inner) => serde_json::json!({
-            "tag": "db_handle_opaque_sentinel",
-            "handle_id": inner.handle_id,
-            "path": inner.path,
-        }),
+        Value::DbHandle(inner) => inner.recorded(),
         // Phase 33R5b-a — `Value::JsonValue`'s payload IS the JSON
         // shape; the round trip is lossless. Unlike DbHandle there
         // is no opacity gate because there is no underlying
@@ -181,17 +177,10 @@ fn to_json(v: &Value) -> serde_json::Value {
         // serde_json::Value is structurally necessary because the
         // returned `serde_json::Value` is owned by the caller.
         Value::JsonValue(value) => (**value).clone(),
-        // Phase 33R5b-a — `Value::JsonBuilder` is a process-
-        // internal mutation surface. Emit a snapshot of the
-        // current state for trace-debug visibility. There is no
-        // `json_to_value` round-trip for JsonBuilder (the type
-        // is constructed only by `json_object_new`).
-        Value::JsonBuilder(builder) => match builder.lock() {
-            Ok(map) => serde_json::Value::Object((*map).clone()),
-            Err(_) => serde_json::json!({
-                "tag": "json_builder_poisoned",
-            }),
-        },
+        // A builder is written as the fields it holds now, by the
+        // runtime's one rule, which native code writes too. It is never
+        // read back: only `json_object_new` makes one.
+        Value::JsonBuilder(builder) => corvid_runtime::json::builder_fields(builder),
         // A held file is never put in JSON whole; its size and digest are
         // what a trace may hold.
         Value::HeldUpload(held) => serde_json::json!({ "size": held.size(), "sha256": held.sha256_hex() }),
@@ -635,6 +624,7 @@ fn type_label(t: &Type) -> String {
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
         Type::TextChunk => "TextChunk".into(),
+        Type::Refused => "Refused".into(),
         Type::ModelOutputs(outputs) => outputs.type_name().into(),
         Type::Embedding(of) => format!("Embedding<{}>", of.model).into(),
         Type::Decimal => "Decimal".into(),
@@ -868,26 +858,19 @@ pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) 
         Value::OptionSome(held) => return refinement_breach_of(refinement, &held.get()),
         _ => {}
     }
-    // A list is shown by its length: its items may be large, and the
-    // length is what the refinement measures.
-    if let Value::List(list) = value {
-        let length = list.len() as u64;
-        return (!refinement.admits_length(length)).then(|| format!("a list of {length} items"));
-    }
-    // A `Decimal` is compared exactly, and shown as the number it is in
-    // the program, `0.009`, as an `Int` is: the compiler's own message for
-    // a constant outside the range shows it so.
-    if let Value::Decimal(amount) = value {
-        return (!refinement.admits_decimal(amount)).then(|| amount.to_string());
-    }
-    let admitted = match value {
-        Value::Int(n) => refinement.admits_int(*n),
-        Value::String(s) => refinement.admits_text(s),
+    // What the rule measures, and how a refusal shows it, are the one rule
+    // native code reads too (`corvid_public_json::rule_breach`).
+    use corvid_public_json::RuleSubject;
+    let subject = match value {
+        Value::List(list) => RuleSubject::Items(list.len() as u64),
+        Value::Decimal(amount) => RuleSubject::Decimal(amount),
+        Value::Int(n) => RuleSubject::Int(*n),
+        Value::String(s) => RuleSubject::Text(s),
         // Form/type mismatches are rejected at typecheck; anything
         // else reaching here has no value check.
-        _ => true,
+        _ => RuleSubject::Unmeasured,
     };
-    (!admitted).then(|| value_to_json(value).to_string())
+    corvid_public_json::rule_breach(refinement, subject)
 }
 
 /// Enforce a field's declared rule after its structural decode by the

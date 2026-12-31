@@ -122,6 +122,11 @@ returns the stored row with its number and revision 1.
   `id` included. It is how a row already read is rebuilt, as in
   `Card { column: "Done", ..card }`.
 - A field's `where` rule holds for a row that is added, as for any other.
+  A value that breaks it stops the run and stores nothing. To answer a
+  caller instead, ask the rule first: `Card.title.check(title)` is
+  `Ok(title)` or `Err(refused)`, and an action that returns the refusal
+  answers `400` naming the field
+  ([ask a rule before storing](field-rules.md#ask-a-rule-before-storing)).
 - `numbered` is for the table's one key, an `Int`.
 
 A replay returns the row the run was given, number included, and opens
@@ -790,6 +795,50 @@ writes return the recorded outcomes, and the database is never opened.
 A replayed run whose table operations differ from the recording stops
 with a divergence naming the operation.
 
+## In a durable job
+
+A durable job that fails runs again from its first line. Each table
+operation an earlier attempt finished is answered as it was then, and is
+not made again:
+
+- A write answers the outcome it had: the stored row with its number and
+  revision, or the conflict (`Taken`, `Changed`, `Deleted`).
+- A read answers the rows it returned.
+- An operation is matched by its table, what it does and its arguments,
+  and by how many identical operations came before it in the attempt.
+
+An operation the earlier attempt had not reached is made, and sees the
+table as it is now.
+
+A write is recorded in its own database, in a table named
+`corvid_job_writes`, in the same transaction as the write: both are kept
+or neither is, wherever the job stops.
+
+| Where the operation is | Its record |
+| --- | --- |
+| A write outside an `atomic:` block | `corvid_job_writes`, in a transaction the write and its record share |
+| A write inside an `atomic:` block | `corvid_job_writes`, in the block's transaction, with the block's earlier reads |
+| A read inside a block, after a write | `corvid_job_writes`, in the block's transaction |
+| A read outside a block, or in a block that writes nothing | The job's journal, in the queue |
+
+The table is made the first time a job writes to the database:
+
+```sql
+CREATE TABLE IF NOT EXISTS "corvid_job_writes" (
+    "job" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "outcome" TEXT NOT NULL,
+    PRIMARY KEY ("job", "label")
+);
+```
+
+A database whose role may not create a table needs this statement run
+once by a role that may; until then a job's write fails, naming the
+table, and nothing is written. `corvid migrate plan` does not write the
+statement yet. A finished job's rows are not removed yet.
+
+Outside a durable job nothing is recorded and no such table is made.
+
 ## Storage
 
 | Field type | SQLite column | Postgres column |
@@ -945,12 +994,17 @@ tables to the declarations. It runs the new migration on that database
 before writing it, so a plan that would fail is never written. Review
 it, then apply it with `corvid migrate up`, passing the database the
 `location` names. `migrate up` runs each migration in one transaction,
-so a migration that fails changes nothing. A program that uses a table
-no migration created fails with a message naming these commands.
+so a migration that fails changes nothing. A program whose table no
+migration created does not start, and says these commands.
 
-`corvid serve` checks before it listens. It asks each database whether
-it holds every table the program declares, its own and those of the
-modules it imports, and refuses to start when one is missing:
+### What is checked before a program starts
+
+`corvid serve` checks before it listens, and `corvid run` and `corvid act`
+before any of the program runs, on the interpreter and as native code
+alike. Each asks every database whether it holds every table the program
+declares, its own and those of the modules it imports, whether or not this
+run would use it, and refuses to start when one is missing. The words are
+the same under each command's own name:
 
 ```text
 error: `corvid serve` did not start: table `Ticket` of database `desk` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
@@ -970,8 +1024,42 @@ start, because nothing is known about its tables: it is named in a
 warning, and each request that uses it fails with the database named
 until it can be reached. The live check also names missing columns.
 
-For a SQLite program, `migrate status`, `migrate up` and `serve` also
-compare the declarations with the result of replaying the migration
+A column the program declares and the stored table does not have is
+called absent, by the start check and by an operation that meets one in a
+table changed while the program runs:
+
+```text
+error: `corvid run` did not start: table `Book` of database `library` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+`corvid test` is not stopped, because a test has a database of its own,
+made from the declarations.
+
+A program built with `corvid build` makes the same check when it starts,
+before its entry agent runs, as a built server and a built job runner do.
+It carries its tables' declarations, reads `migrations/` beside it at each
+start, and refuses in the same words under the name it was started as:
+
+```text
+`main` did not start: table `Book` of database `library` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+It exits 1, as `corvid run` does for this refusal.
+
+A library built with `--target=cdylib` or `--target=staticlib` makes the
+same check at its first call, since a library has no start of its own. A
+refusal is the call's failure: the call returns `RuntimeError` with the
+refusal's words, under the name of the library's file, and the agent does
+not run. Each call asks again until the tables are ready, so the host can
+migrate and call again without reloading the library. It reads
+`migrations/` from the host's working directory:
+
+```text
+`libbooks` did not start: table `Book` of database `library` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+For a SQLite program, `migrate status`, `migrate up`, `serve`, `run` and
+`act` also compare the declarations with the result of replaying the migration
 files in memory. Changing `Ticket.customer` from `String` to `Int` can
 leave the same column name in place. These commands give the planner's
 reason for refusing that conversion. Add a new column, fill it from the
@@ -979,17 +1067,27 @@ old one after checking the values, then retire the old column.
 
 The check includes indexes and embedding models. It writes no files.
 When a change has no migration, status and up exit 1. Up first applies
-pending files, and those changes stay applied. Serve looks in
-`migrations/` under the working directory and stops before listening.
+pending files, and those changes stay applied. `serve`, `run` and `act`
+look in `migrations/` under the working directory and stop before
+listening or running.
 With `--database` alone there is no program to compare.
 
 A database changed by hand after its migrations ran is caught at start.
-`serve`, `jobs run`, a built server and a built job runner compare each
+`serve`, `run`, `act`, `jobs run`, a built server and a built job runner compare each
 stored table with its declaration, on SQLite and Postgres, and refuse
 with what is stored and what is declared:
 
 ```text
 error: `corvid serve` did not start: database `desk` is not stored as declared: table `Note`: column `text` is stored as an optional `String`; the program declares `String`; the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`
+```
+
+On Postgres the server cannot replay the migrations, so it cannot tell
+whether the program or the database is what changed. It says what is
+different, and then what to do in either case. A query you added that
+needs an index is told this way too:
+
+```text
+error: `corvid serve` did not start: database `depot` is not stored as declared: table `Job` has no index on (ridden_km), which the queries in `GET /brakes` need; if the program changed since its last migration, run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`; if the database was changed outside its migrations, put it back as they made it
 ```
 
 For Postgres only `plan` replays the files, because the other commands
@@ -1053,6 +1151,78 @@ migration has run; the planner does nothing for a name no longer stored.
 A name in either clause cannot also be a declared field, and each stored
 name appears in one clause. `retired` written without a colon is the
 clause, so a table may still have a field named `retired: Bool`.
+
+### Changing a column's type
+
+A stored `copies: String` cannot become `copies: Int` in one migration,
+because a row may hold text that is not a number:
+
+```text
+refused: table `Shelf`: column `copies` changes from `String` to `Int`, which does not convert every stored value exactly; add a new column, fill it from this one, then retire this one
+plan: no migration written; change the declarations as each refusal says, then plan again
+```
+
+The rows that exist are filled by the program, in three steps.
+
+**1. Add the new column as an `Option`, beside the old one.** Then
+`corvid migrate plan` and `corvid migrate up`. Stored rows have `None`
+in it.
+
+**2. Fill it.** An agent reads each row that has no value yet and saves
+it with one. What to do with a value that does not convert is the
+program's decision, so it is written here: this one leaves the row
+alone and lists it.
+
+```corvid
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+
+table Shelf:
+    key shelf: Int
+    title: String
+    copies: String
+    copy_count: Option<Int>
+
+agent fill(row: Shelf) -> Bool:
+    return match row.copies.parse_int():
+        Ok(count) -> match Shelf.save(Shelf { copy_count: Some(count), ..row }):
+            Ok(_) -> true
+            Err(_) -> false
+        Err(_) -> false
+
+agent main() -> String:
+    filled = 0
+    for row in Shelf.where(s -> s.copy_count == None):
+        if fill(row):
+            filled = filled + 1
+    left = Shelf.where(s -> s.copy_count == None)
+    return filled.to_string() + " filled; still to fill: " + left.map(s -> s.title + " (" + s.copies + ")").join(", ")
+```
+
+```text
+1 filled; still to fill: Read next (many)
+```
+
+Run it until nothing is left to fill, deciding each row it lists. A row
+another request changed while the agent ran is not saved over
+(`Shelf.save` gives `Err`), and the next run fills it.
+
+**3. Make the new column required and retire the old one.**
+
+```corvid-fragment
+table Shelf:
+    key shelf: Int
+    title: String
+    copy_count: Int
+    retired copies
+```
+
+`corvid migrate plan` writes one migration for both, and `corvid migrate
+up` fails, changing nothing, while any row still has no value: fill
+that row, then run it again. To give the new column the old name, plan a
+last migration once `retired copies` is out of the source:
+`copies: Int renamed from copy_count`.
 
 ### Several databases
 

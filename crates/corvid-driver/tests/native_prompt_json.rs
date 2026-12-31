@@ -8,7 +8,7 @@
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, run_ir_with_runtime};
 use corvid_runtime::{MockAdapter, Runtime};
 use corvid_trace_schema::{read_events_from_path, TraceEvent};
 
@@ -91,7 +91,7 @@ async fn structured_prompts_read_the_same_on_both_tiers() {
     );
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, PROGRAM, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, PROGRAM, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -133,7 +133,7 @@ async fn a_reply_missing_a_field_is_refused_on_both_tiers() {
     assert!(error.to_string().contains("score"), "{error}");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")
@@ -175,7 +175,7 @@ async fn repairs_follow_with_repair_on_both_tiers() {
     assert!(interpreted_calls[1].starts_with("Score \"great\"\n\nYour previous response was:\n\"very good\""), "{interpreted_calls:?}");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -192,7 +192,7 @@ async fn repairs_follow_with_repair_on_both_tiers() {
     let no_repair = program.replace("    with repair 1\n", "");
     let ir = compile_to_ir_with_config_at_path(&no_repair, &source, None).expect("program compiles");
     std::fs::write(&source, &no_repair).unwrap();
-    let binary = build_or_get_cached_native(&source, &no_repair, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, &no_repair, &ir, None).expect("native build").path;
     let once_trace = traces.path().join("once.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &once_trace)
@@ -249,7 +249,7 @@ async fn a_reply_that_breaks_a_rule_is_told_the_one_sentence_on_both_tiers() {
         assert!(interpreted_calls[1].contains(&format!("{sentence}\nRespond again")), "the retry: {}", interpreted_calls[1]);
         assert!(error.contains(sentence), "the interpreter's stop: {error}");
 
-        let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+        let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
         let native_trace = traces.path().join("native.jsonl");
         let output = Command::new(&binary)
             .env("CORVID_TRACE_PATH", &native_trace)
@@ -311,7 +311,7 @@ async fn sampling_reaches_the_model_on_both_tiers() {
     assert_eq!(interpreted, Some(serde_json::json!({"temperature": 0.3, "max_tokens": 50})));
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -386,7 +386,7 @@ async fn a_guarded_route_chooses_the_same_arm_on_both_tiers() {
     );
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -425,7 +425,7 @@ async fn a_route_with_no_matching_arm_fails_on_both_tiers() {
     assert!(error.contains("answer"), "{error}");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", r#"{"answer": "because"}"#)
@@ -483,7 +483,7 @@ async fn a_route_guard_that_calls_a_tool_runs_natively() {
     assert_eq!(interpreted_arms, vec![("careful".to_string(), Some(0))]);
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, TOOL_GUARD_SRC, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, TOOL_GUARD_SRC, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -552,7 +552,7 @@ agent main() -> String:
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")
@@ -684,7 +684,7 @@ agent main() -> String:
     let interpreted_args = shown(runtime.tracer().path());
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -764,7 +764,7 @@ agent main() -> String:
     let interpreted_steps = steps(runtime.tracer().path());
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -835,7 +835,7 @@ async fn a_rollout_makes_the_same_choices_on_both_tiers() {
     assert!(interpreted_record.contains(&"chose bold for always (100% bold, else steady)".to_owned()), "{interpreted_record:#?}");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -899,7 +899,7 @@ async fn a_judges_guard_asks_the_same_questions_on_both_tiers() {
         let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await;
         let interpreted_calls = calls(runtime.tracer().path());
 
-        let binary = build_or_get_cached_native(&source, &program, &ir, None).expect("native build").path;
+        let binary = build_or_get_cached_native_for_tests(&source, &program, &ir, None).expect("native build").path;
         let native_trace = traces.path().join("native.jsonl");
         let replies = serde_json::json!({
             "summarise": [answer.clone(), answer.clone()],
@@ -1000,7 +1000,7 @@ async fn a_provider_cache_marks_the_same_point_on_both_tiers() {
     assert_eq!(interpreted_points.iter().map(|(_, bytes)| *bytes).collect::<Vec<_>>(), [Some(fixed), None]);
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -1080,7 +1080,7 @@ async fn a_required_capability_selects_the_same_model_on_both_tiers() {
     assert!(selected(&interpreted_record, "routed").contains("selected large"), "{interpreted_record:#?}");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -1161,7 +1161,7 @@ async fn progressive_stages_escalate_alike_on_both_tiers() {
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -1234,7 +1234,7 @@ async fn progressive_stages_count_a_grounded_arguments_confidence_alike() {
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -1302,7 +1302,7 @@ async fn an_adversarial_pipeline_runs_alike_on_both_tiers() {
     assert_eq!(interpreted_record[4], "verify: completed, contradiction=true");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let replies = serde_json::json!({ "propose_answer": "yes", "critique": "untested", "weigh": verdict });
     let output = Command::new(&binary)
@@ -1391,7 +1391,7 @@ async fn an_ensemble_votes_alike_on_both_tiers() {
     assert!(interpreted_record.0.iter().any(|line| line.starts_with("split: ") && line.contains("escalated to Some(\"judge\")")), "{:#?}", interpreted_record.0);
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let replies = r#"{"answer@a": "alpha", "answer@b": "beta", "answer@c": "beta", "split@a": "left", "split@b": "right", "split@judge": "final"}"#;
     let output = Command::new(&binary)
@@ -1474,7 +1474,7 @@ async fn role_messages_are_sent_alike_on_both_tiers() {
     assert!(interpreted_requests[1]["cache_point"].is_null());
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -1537,7 +1537,7 @@ async fn a_conversation_with_history_is_sent_alike_on_both_tiers() {
     assert!(interpreted_requests[0]["rendered"].as_str().unwrap().starts_with("[system] Be terse.\n[user] What is the capital"), "{}", interpreted_requests[0]["rendered"]);
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -1615,7 +1615,7 @@ async fn an_ensemble_votes_on_a_record_alike_on_both_tiers() {
     assert!(interpreted_votes[0].contains(r#"{"ok":true,"reason":"tested"} won at 0.66"#), "{interpreted_votes:#?}");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let replies = serde_json::json!({ "review@a": yes, "review@b": no, "review@c": yes_reordered });
     let output = Command::new(&binary)
@@ -1661,7 +1661,7 @@ async fn the_default_models_context_window_applies_on_both_tiers() {
     assert_eq!(roles(&interpreted_requests[0]), ["system", "assistant", "user", "user"]);
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let requests = dir.path().join("requests.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "tight")
@@ -1738,7 +1738,7 @@ agent main() -> String:
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")
@@ -1828,7 +1828,7 @@ agent main() -> String:
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")
@@ -1916,7 +1916,7 @@ agent main() -> String:
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")
@@ -2039,7 +2039,7 @@ agent main() -> String:
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let replies = serde_json::json!({ "find_row": row, "find_nicks": [["tit", null]] });
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
@@ -2186,7 +2186,7 @@ agent main() -> String:
     let corvid_driver::Value::String(interpreted) = interpreted else { panic!("a String, got {interpreted:?}") };
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")

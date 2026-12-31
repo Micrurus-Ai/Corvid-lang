@@ -78,7 +78,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             web,
             with_python_tools,
         }) => cmd_new(&name, with_python_tools, web),
-        Some(Command::Check { file }) => cmd_check(&resolve_project_source(file)?),
+        Some(Command::Check { file, native }) => cmd_check(&resolve_project_source(file)?, native),
         Some(Command::Graph { file, agent, format }) => {
             graph_cmd::run_graph(&resolve_project_source(file)?, agent.as_deref(), format)
         },
@@ -125,6 +125,8 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             all_artifacts,
             sign,
             key_id,
+            python_from,
+            for_tests,
         }) => {
             let file = resolve_project_source(file)?;
             cmd_build(
@@ -136,6 +138,8 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 all_artifacts,
                 sign.as_deref(),
                 key_id.as_deref(),
+                python_from.as_deref(),
+                for_tests,
             )
         }
         Some(Command::Run {
@@ -145,25 +149,30 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             mode,
             live,
             record,
+            for_tests,
+            show_engine,
             args,
         }) => {
             let file = resolve_project_source(file)?;
+            if record {
+                crate::answers_cmd::refuse_without_a_trace(&file)?;
+            }
             if live {
                 // One run asks the configured model (B21), as
                 // `CORVID_MODEL` overrides the model for one run.
                 std::env::set_var("CORVID_ANSWERS", "live");
             }
-            let code = cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), &args)?;
+            let code = cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), show_engine, &args, for_tests)?;
             if record {
                 crate::answers_cmd::record_from_last_run(&file)?;
             }
             Ok(code)
         }
-        Some(Command::Act { action, file, json, mode, server, token_file, fields }) => {
+        Some(Command::Act { action, file, json, mode, server, token_file, for_tests, fields }) => {
             let file = resolve_project_source(file)?;
             let remote = server.zip(token_file);
             let remote = remote.as_ref().map(|(server, token)| crate::act_remote::Remote { server: server.as_str(), token_file: token.as_path() });
-            crate::act_cmd::cmd_act(&file, &action, json.as_deref(), mode.as_deref(), remote, &fields)
+            crate::act_cmd::cmd_act(&file, &action, json.as_deref(), mode.as_deref(), remote, for_tests, &fields)
         }
         Some(Command::Serve {
             access_log,
@@ -174,6 +183,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             with_tools_cdylib,
             mode,
             dev_sign_in,
+            for_tests,
         }) => {
             let file = resolve_project_source(file)?;
             let composed_listen = compose_serve_listen(&listen, host.as_deref(), port);
@@ -184,6 +194,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 mode.as_deref(),
                 access_log,
                 dev_sign_in,
+                for_tests,
             )
         }
         Some(Command::Dev { file, listen, out }) => {
@@ -650,6 +661,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 max_runtime_ms,
                 max_missed_per_schedule,
                 with_tools_cdylib,
+                for_tests,
             } => crate::commands::schedule::cmd_schedule_run(
                 &source,
                 &state,
@@ -659,6 +671,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 max_runtime_ms,
                 max_missed_per_schedule,
                 with_tools_cdylib.as_deref(),
+                for_tests,
             ),
         },
         Some(Command::Jobs { command }) => match command {
@@ -710,6 +723,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 idle_poll_ms,
                 max_runtime_ms,
                 with_tools_cdylib,
+                for_tests,
             } => cmd_jobs_run(
                 &state,
                 source.as_deref(),
@@ -718,6 +732,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 idle_poll_ms,
                 max_runtime_ms,
                 with_tools_cdylib.as_deref(),
+                for_tests,
             ),
             JobsCommand::Replay {
                 source,

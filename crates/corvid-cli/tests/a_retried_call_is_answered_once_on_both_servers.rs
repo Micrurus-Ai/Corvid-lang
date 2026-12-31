@@ -59,6 +59,7 @@ fn settings<'a>(command: &'a mut Command, data: &Path) -> &'a mut Command {
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
 }
 
@@ -129,6 +130,7 @@ fn the_calls(port: u16, ana: &[(String, String)], bo: &[(String, String)]) -> Ve
         call(port, "move_card", json!({"card": 4, "to": "Done"}), &keyed(ana, "move-3-done")),
         call(port, "move_card", move_3.clone(), &keyed(bo, "move-3-done")),
         call(port, "ping", json!({}), &[("Idempotency-Key".to_string(), "p1".to_string())]),
+        call(port, "ping", json!({}), &keyed(ana, "p-signed")),
         call(port, "move_card", move_3.clone(), &keyed(ana, "two words")),
         call(port, "move_card", move_3, ana),
     ]
@@ -143,6 +145,17 @@ fn the_streamed_calls(port: u16, ana: &[(String, String)]) -> (Vec<Answered>, us
     (keyed_calls, runs, call(port, "count", json!({"from": 1}), ana))
 }
 
+/// A keyed call sent while another process writes the store of kept
+/// answers for longer than a call waits for it (five seconds): what it was
+/// answered, and how many of the person's calls have run by then. Sent
+/// after the store exists.
+fn the_call_to_a_busy_store(port: u16, data: &Path, ana: &[(String, String)]) -> (Answered, usize) {
+    let other = rusqlite::Connection::open(data.join("answered_calls.sqlite")).expect("the store is in the data directory");
+    other.execute_batch("begin immediate").expect("the other process begins writing");
+    let answered = call(port, "move_card", json!({"card": 9, "to": "Done"}), &keyed(ana, "move-9-done"));
+    (answered, history(port, ana))
+}
+
 #[test]
 fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -155,11 +168,13 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     let from_serve = the_calls(served.1, &serve_ana, &serve_bo);
     let serve_runs = (history(served.1, &serve_ana), history(served.1, &serve_bo));
     let serve_streamed = the_streamed_calls(served.1, &serve_ana);
+    let serve_busy = the_call_to_a_busy_store(served.1, &serve_data, &serve_ana);
     drop(served);
     let server = built(dir.path(), &built_data);
     let from_built = the_calls(server.1, &built_ana, &built_bo);
     let built_runs = (history(server.1, &built_ana), history(server.1, &built_bo));
     let built_streamed = the_streamed_calls(server.1, &built_ana);
+    let built_busy = the_call_to_a_busy_store(server.1, &built_data, &built_ana);
 
     let codes: Vec<(u16, bool, Option<&str>)> = from_serve.iter().map(|answer| (answer.status, answer.replayed, answer.body["error"].as_str())).collect();
     assert_eq!(
@@ -169,6 +184,7 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
             (200, true, None),
             (422, false, Some("idempotency_key_reused")),
             (200, false, None),
+            (400, false, Some("retries_need_sign_in")),
             (400, false, Some("retries_need_sign_in")),
             (400, false, Some("invalid_idempotency_key")),
             (200, false, None),
@@ -196,6 +212,18 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     assert_eq!((unkeyed.status, unkeyed.media_type.as_deref()), (200, Some("text/event-stream")), "without a key the stream is sent: {unkeyed:?}");
     assert_eq!((&built_streamed.0, built_streamed.1), (&serve_streamed.0, serve_streamed.1), "the built server refuses as corvid serve does");
     assert_eq!((built_streamed.2.status, &built_streamed.2.media_type), (unkeyed.status, &unkeyed.media_type), "and streams the unkeyed call alike");
+
+    // A keyed call that finds the store busy for the whole of its wait is
+    // told so and is not run, so its caller can send it again: the store
+    // is not broken, and nothing of the call was kept.
+    let busy = Answered {
+        status: 503,
+        replayed: false,
+        media_type: Some("application/json".into()),
+        body: json!({"error": "store_busy", "detail": "the store that keeps answers for retried calls is busy, so this call was not run; send it again with the same `Idempotency-Key`"}),
+    };
+    assert_eq!(serve_busy, (busy, serve_runs.0 + 1), "corvid serve ran nothing more than ana's two calls and her one unkeyed stream");
+    assert_eq!(built_busy, serve_busy, "the built server refuses as corvid serve does, and runs nothing");
 
     // Kept in the data directory, so a retry after a restart is still
     // answered once.
@@ -237,4 +265,94 @@ fn retries_sent_at_once_to_a_built_server_run_the_action_once() {
             _ => panic!("a call at once with one key is run, replayed or told to retry: {answer:?}"),
         }
     }
+}
+
+/// A built server forgets an answer once its declared time has passed: the
+/// next call with a key sweeps the kept answers older than
+/// `retries answered for:`, so the store neither grows without end nor
+/// keeps an action's answer longer than the source says. The first call's
+/// row is aged in place, so the test does not wait a day.
+#[test]
+fn a_built_server_forgets_an_answer_once_its_time_has_passed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    let data = dir.path().join("state");
+    let (ana, _) = people(&data);
+    let server = built(dir.path(), &data);
+    let port = server.1;
+    assert_eq!(call(port, "move_card", json!({"card": 1, "to": "Done"}), &keyed(&ana, "old-call")).status, 200);
+    let store = rusqlite::Connection::open(data.join("answered_calls.sqlite")).expect("the store is in the data directory");
+    let kept = |key: &str| -> i64 { store.query_row("select count(*) from answered_calls where key = ?1", [key], |row| row.get(0)).unwrap() };
+    assert_eq!(kept("old-call"), 1, "the first call's answer is kept");
+    // Two days ago: past the 24 hours the program keeps answers for.
+    store.execute("update answered_calls set started_ms = started_ms - 172800000 where key = 'old-call'", []).unwrap();
+    assert_eq!(call(port, "move_card", json!({"card": 2, "to": "Done"}), &keyed(&ana, "new-call")).status, 200);
+    assert_eq!(kept("old-call"), 0, "an answer past its time is forgotten");
+    assert_eq!(kept("new-call"), 1, "an answer within its time is kept");
+    // The old key is a first call again.
+    let again = call(port, "move_card", json!({"card": 1, "to": "Done"}), &keyed(&ana, "old-call"));
+    assert!(again.status == 200 && !again.replayed, "{again:?}");
+}
+
+/// A built server keeps an answer when the store is busy for longer than
+/// one wait. Keeping runs once the action has run, so giving up would
+/// leave the key held as running and let the action run again once it
+/// counts as unfinished: opening the store shares the patience saving the
+/// answer has, as `corvid serve`'s saving does. The keeping run is started
+/// as the server starts it, while another writer holds the store for more
+/// than one wait.
+#[test]
+fn a_built_server_keeps_an_answer_past_a_busy_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    let data = dir.path().join("state");
+    let (ana, _) = people(&data);
+    let server = built(dir.path(), &data);
+    // A first call makes the store; its row is then marked as running.
+    assert_eq!(call(server.1, "move_card", json!({"card": 5, "to": "Done"}), &keyed(&ana, "kept-late")).status, 200);
+    drop(server);
+    let store = data.join("answered_calls.sqlite");
+    rusqlite::Connection::open(&store)
+        .unwrap()
+        .execute_batch("update answered_calls set status = null, headers = null, body = null where key = 'kept-late'")
+        .unwrap();
+    let (actor, action): (String, String) = rusqlite::Connection::open(&store)
+        .unwrap()
+        .query_row("select actor_id, action from answered_calls where key = 'kept-late'", [], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+
+    // Another writer holds the store for longer than one wait.
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let holder = {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            let other = rusqlite::Connection::open(&store).unwrap();
+            other.execute_batch("begin immediate").unwrap();
+            held_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(6500));
+            other.execute_batch("commit").unwrap();
+        })
+    };
+    held_rx.recv().unwrap();
+    let runner = dir.path().join("target").join("bin").join(if cfg!(windows) { "main-routes.exe" } else { "main-routes" });
+    let given = json!({ "call": { "actor": actor, "action": action, "key": "kept-late" }, "status": 200, "headers": [], "body": "Im1vdmVkIg" });
+    let mut keeping = settings(&mut Command::new(&runner), &data)
+        .env("CORVID_KEEP_ANSWER", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the runner starts");
+    {
+        use std::io::Write;
+        keeping.stdin.take().unwrap().write_all(given.to_string().as_bytes()).unwrap();
+    }
+    let out = keeping.wait_with_output().unwrap();
+    holder.join().unwrap();
+    assert!(out.status.success(), "the answer is kept once the store is free: {}", String::from_utf8_lossy(&out.stderr));
+    let status: Option<i64> = rusqlite::Connection::open(&store)
+        .unwrap()
+        .query_row("select status from answered_calls where key = 'kept-late'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(status, Some(200), "the answer is kept");
 }

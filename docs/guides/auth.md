@@ -23,6 +23,9 @@ action add_note(text: String, by: Caller) -> String requires permission("notes.w
 traces: none
 
 server notes:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html requires anyone:
         return match actor:
             Some(person) -> "Signed in as " + person.id
@@ -137,7 +140,7 @@ A program with an `identity` block needs each provider's client id and secret to
 corvid serve main.cor --dev-sign-in
 ```
 
-A server built with `corvid build main.cor --target=server` takes the same flag, with the same rules below: `./target/server/main_server --dev-sign-in`. It listens where `CORVID_HOST` says, and keeps the people it signs in under `CORVID_SERVE_DATA_DIR`, which a built server that signs people in always has.
+A server built with `corvid build main.cor --target=server` takes the same flag, with the same rules below: `./target/server/main_server --dev-sign-in`. It listens where `CORVID_HOST` and `CORVID_PORT` say. A built server is told where to keep what it knows, so it also needs `CORVID_SERVE_DATA_DIR=<directory>`, where the people it signs in survive a restart, or `CORVID_SERVE_STATE=memory`, where they last while the server runs. [Building and starting a server](../book/16-building.md#building-and-starting-a-server) has the whole start.
 
 Open `/auth/dev` (the app's own sign-in link leads there too), type a name, tick the roles you want from the ones the `identity` block declares, and you are signed in with an ordinary session. Sign in under a second name to be a second person, for example to review an approval the first one asked for.
 
@@ -165,7 +168,7 @@ A role taken away applies at once: the person's sessions end, and their next req
 
 ## An assistant acting for a person
 
-When the `identity` block says how long a grant may last (`delegation: up_to 8 hours`), a signed-in person can grant an assistant some of the actions offered to assistants, with `POST /__delegations`. The answer carries a token, shown once; the assistant sends it as `Authorization: Bearer <token>`. Each call is checked against what the grant names, what the source offers to assistants, and what the person may do at that moment. Revoking the grant (`DELETE /__delegations/<id>`) stops it at once.
+When the `identity` block says how long a grant may last (`delegation: up_to 8 hours`), a signed-in person can grant an assistant some of the actions offered to assistants, with `POST /__delegations`. The answer carries a token, shown once; the assistant sends it as `Authorization: Bearer <token>`. Each call is checked against what the grant names, what the source offers to assistants, and what the person may do at that moment. Revoking the grant (`DELETE /__delegations/<id>`) stops it at once. A script can use a grant too: [the generated Python client](other-languages.md#use-your-app-from-python) takes one as `grant=`.
 
 ## Approvals
 
@@ -185,7 +188,7 @@ Each reads the queue `corvid serve` keeps in `CORVID_SERVE_DATA_DIR`, or the fil
 - **Each provider's credentials**, from its own console: `CORVID_OAUTH_GOOGLE_CLIENT_ID` and `CORVID_OAUTH_GOOGLE_CLIENT_SECRET`, with the provider's name in place of `GOOGLE` for another.
 - **`CORVID_SERVE_DATA_DIR`**, where people, sessions and the approval queue are kept. Without it `corvid serve` keeps them in memory and they are gone when it stops.
 - **`CORVID_CSRF_SECRET`**, the secret CSRF tokens are signed with. Without it, `corvid serve` makes one and keeps it in the data directory (`csrf-secret`), so a signed-in person can still write after a restart. Only the server's own user can read that file, on Unix and on Windows, and a server refuses to start on one other users can read: delete it, and the next start makes a new one. With no data directory it makes a new one each start, as its sessions are new too. Set it when several copies of the server must agree.
-- **`CORVID_PUBLIC_URL`**, the address people reach the application at, so sign-in returns there.
+- **`CORVID_PUBLIC_URL`**, the address people reach the application at, which a provider sends a person back to once they sign in. A server whose provider's credentials are set does not start without it, since it never takes that address from a request: a request's `Host` is whatever the caller wrote. It must be an `https://` address, or an `http://` address of this computer (`127.0.0.1`, `[::1]` or `localhost`) to try a provider locally, such as `CORVID_PUBLIC_URL=http://127.0.0.1:8080`. A server that signs in only through `--dev-sign-in` needs none.
 
 A server built with `corvid build --target=server` that has signed-in routes is what you deploy, so it does not choose where sign-ins, approvals and held requests are kept: you do. Set `CORVID_SERVE_DATA_DIR` to a directory to keep them across restarts, or `CORVID_SERVE_STATE=memory` to keep them only while the server runs, as `corvid serve` does with no directory. With neither, or both, it refuses to start and names both. Told to keep nothing, it makes a directory only its own user can read, for that run alone, and removes it when it stops on Ctrl-C or SIGTERM. Its CSRF secret follows `corvid serve`'s rule: `CORVID_CSRF_SECRET` when set, otherwise the one kept in its data directory. It names every setting that is missing, all at once.
 

@@ -1,0 +1,2 @@
+agent main(x: Float) -> Float:
+    return 1.0 / (x - 1.5)

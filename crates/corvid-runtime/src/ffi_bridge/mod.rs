@@ -42,21 +42,28 @@
 
 use crate::abi::CorvidString;
 use crate::errors::RuntimeError;
-use std::path::PathBuf;
 
 mod equality;
 mod list_sort;
 mod number_text;
 mod number_method_exports;
+mod stop_place;
+pub use stop_place::{stop_place_record, STOP_PLACE_HEADER_BYTES};
+mod rule_check_exports;
 pub(crate) mod outage;
 mod durable_job;
+pub use durable_job::WORKER_HOLDS_INPUT_ENV;
+mod python_host_exports;
+mod server_start_exports;
 mod run_check_exports;
 mod run_progress_exports;
 pub use run_check_exports::RUN_CHECK_ENV;
 mod private_dir_exports;
 pub use private_dir_exports::PRIVATE_DIR_ENV;
 mod process_end;
+pub mod build_mark;
 mod job_runner_exports;
+mod entry_argument_exports;
 mod start_tables;
 // A streaming agent's body runs as a coroutine, which needs corosensei.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
@@ -94,6 +101,7 @@ pub use live_listen_exports::{LIVE_LISTEN_ENV, SESSION_LINE};
 mod ready_check_exports;
 pub use ready_check_exports::READY_CHECK_ENV;
 mod contract_check_exports;
+mod server_entry_check_exports;
 pub use contract_check_exports::CONTRACT_CHECK_ENV;
 mod action_caller_exports;
 mod action_endpoint_exports;
@@ -110,7 +118,7 @@ mod held_record_exports;
 pub use approval_wait_exports::{corvid_route_hold_argument, corvid_route_join_waiting};
 mod browser_answer_exports;
 mod form_exports;
-pub use action_endpoint_exports::{ACTIVITY_END_CALLER_LEFT_ENV, ACTIVITY_END_ITEMS_ENV, ACTIVITY_LINE, ADMITTED_LINE, RETURNED_ERROR_LINE};
+pub use action_endpoint_exports::{ACTIVITY_ENDED_LINE, ACTIVITY_END_CALLER_LEFT_ENV, ACTIVITY_END_ITEMS_ENV, ACTIVITY_LINE, ADMITTED_LINE, RETURNED_ERROR_LINE, RETURNED_REFUSAL_MARK};
 pub use retried_call_exports::{KEEP_ANSWER_ENV, KEEP_LINE};
 pub use upload_route_exports::HELD_UPLOADS_CHECK_ENV;
 pub use approval_wait_exports::KEPT_UPLOADS_CHECK_ENV;
@@ -125,10 +133,15 @@ pub(crate) mod budget_exports;
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod arm_scheduler;
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
+pub mod work_stack;
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod parallel_run;
 mod waiting;
 pub use waiting::{before_model_call, before_tool_call, wait};
 mod secret_object;
+mod db_handle_object;
+mod json_value_object;
+mod json_builder_object;
 pub mod tensor_object;
 pub mod model_exports;
 mod media_exports;
@@ -141,7 +154,8 @@ mod bytes;
 // slices have a settled home and the `SurfaceNotImplemented`
 // helper is reachable from regression tests.
 mod currency;
-mod db_exports;
+pub mod db_exports;
+pub mod json_builder_exports;
 mod decimal;
 mod http_exports;
 mod io_exports;
@@ -154,10 +168,12 @@ mod prompt_stream_object;
 mod stream_fan_out;
 mod state;
 mod refinement_hold;
+mod request_deadline;
 pub mod rule_budget;
 mod library_float_arguments;
 pub mod call_depth;
 mod rule_refusal;
+mod rule_to_ask;
 mod rule_entries;
 mod decoded_rules;
 mod strings;
@@ -176,7 +192,7 @@ pub(crate) use state::bridge;
 pub use state::{
     corvid_bench_approval_wait_ns, corvid_bench_json_bridge_ns, corvid_bench_mock_dispatch_ns,
     corvid_bench_prompt_wait_ns, corvid_bench_tool_wait_ns, corvid_bench_trace_overhead_ns,
-    corvid_runtime_embed_init_default, corvid_runtime_init,
+    corvid_library_declared, corvid_runtime_embed_init_default, corvid_runtime_init,
     corvid_runtime_probe, corvid_runtime_shutdown, runtime,
 };
 pub(crate) use state::embedded_start;
@@ -224,14 +240,14 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
     // check rather than slicing into a null pointer.
     let name: &str = unsafe {
         if name_ptr.is_null() || name_len == 0 {
-            eprintln!("corvid_tool_call_sync_int: null/empty tool name");
+            say!("corvid_tool_call_sync_int: null/empty tool name");
             return i64::MIN;
         }
         let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
         match std::str::from_utf8(name_bytes) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("corvid_tool_call_sync_int: invalid UTF-8 in tool name: {e}");
+                say!("corvid_tool_call_sync_int: invalid UTF-8 in tool name: {e}");
                 return i64::MIN;
             }
         }
@@ -249,7 +265,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
         Ok(value) => match value.as_i64() {
             Some(n) => {
                 if n == i64::MIN {
-                    eprintln!(
+                    say!(
                         "corvid_tool_call_sync_int: tool `{name}` returned i64::MIN which collides with the error sentinel"
                     );
                     i64::MIN
@@ -258,7 +274,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
                 }
             }
             None => {
-                eprintln!(
+                say!(
                     "corvid_tool_call_sync_int: tool `{name}` returned non-integer JSON: {value}"
                 );
                 i64::MIN
@@ -269,7 +285,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
                 &format!("corvid_tool_call_sync_int: tool `{name}` failed"),
                 &e,
             );
-            eprintln!("corvid_tool_call_sync_int: tool `{name}` error: {e}");
+            say!("corvid_tool_call_sync_int: tool `{name}` error: {e}");
             i64::MIN
         }
     }
@@ -299,8 +315,10 @@ pub(crate) fn stop_if_replay_failed(context: &str, err: &RuntimeError) {
 
 // ------------------------------------------------------------
 
-pub(super) fn trace_path_from_env() -> Option<PathBuf> {
-    std::env::var_os("CORVID_TRACE_PATH").map(PathBuf::from)
+/// Whether this run is recorded in the one file the environment names
+/// (`crate::trace_switch`), which other runs may share.
+pub(super) fn recorded_in_a_named_file() -> bool {
+    crate::trace_switch::Recording::from_environment().is_ok_and(|recording| recording.file().is_some())
 }
 
 // ------------------------------------------------------------

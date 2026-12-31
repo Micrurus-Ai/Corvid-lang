@@ -17,9 +17,18 @@
 //! are dropped; and stored in a record field, a list, an `Option` or a
 //! `Result`, and read back out (GM-4c-1).
 
-use corvid_ast::Span;
-use corvid_ir::{IrBlock, IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrPathSeg, IrStmt};
+use corvid_ir::{IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrPathSeg, IrStmt};
 use corvid_types::Type;
+
+/// The plain type a grounded type wraps; any other type is itself. The
+/// outage plan judges a grounded operator by it, and lowering runs the
+/// operator on it, so the two agree on what can fail.
+pub fn ungrounded(ty: &Type) -> &Type {
+    match ty {
+        Type::Grounded(inner) => inner,
+        other => other,
+    }
+}
 
 /// Whether `ty` is a grounded number or boolean: in native code, a heap
 /// value holding the number, with its sources keyed by its pointer.
@@ -98,68 +107,59 @@ pub fn needs_bound_operands(expr: &IrExpr) -> bool {
     found
 }
 
-/// The first use of a grounded number in `ir` that native code does not
-/// compile yet, in words a build error can show; `None` when every use is
-/// one it handles.
-pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<crate::grounded_use::GroundedUse> {
+/// Every use of a grounded number in `ir` that native code does not
+/// compile yet, in words a build error can show, in the order written; empty
+/// when every use is one it handles. A check lists them all at once.
+pub fn unsupported_grounded_number_uses(ir: &IrFile) -> Vec<crate::grounded_use::GroundedUse> {
+    let mut uses = Vec::new();
     for declared in &ir.types {
         let fields = declared.fields.iter().chain(declared.variants.iter().flat_map(|variant| &variant.fields));
         if fields.into_iter().any(|field| nests_grounded_number(&field.ty)) {
-            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside a map, a stream or a function in a field of `{}`", declared.name), declared.span, &declared.name));
+            uses.push(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside a map, a stream or a function in a field of `{}`", declared.name), declared.span, &declared.name));
+            continue;
         }
     }
     for tool in &ir.tools {
         // A tool is given a grounded value in its JSON form, sources
         // included, as on the interpreter (GM-4c-3).
         if tool.params.iter().any(|param| nests_grounded_number(&param.ty)) {
-            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside a map, a stream or a function as a parameter of tool `{}`", tool.name), tool.span, &tool.name));
+            uses.push(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside a map, a stream or a function as a parameter of tool `{}`", tool.name), tool.span, &tool.name));
+            continue;
         }
         if holds_grounded_number(&tool.return_ty) {
-            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name), tool.span, &tool.name));
+            uses.push(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name), tool.span, &tool.name));
+            continue;
         }
     }
     for prompt in &ir.prompts {
         if prompt.params.iter().any(|param| holds_grounded_number(&param.ty)) || holds_grounded_number(&prompt.return_ty) {
-            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside another value in prompt `{}`", prompt.name), prompt.span, &prompt.name));
+            uses.push(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside another value in prompt `{}`", prompt.name), prompt.span, &prompt.name));
+            continue;
         }
     }
     for agent in &ir.agents {
         if agent.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&agent.return_ty) {
-            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside another value in the signature of `{}`", agent.name), agent.span, &agent.name));
+            uses.push(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside another value in the signature of `{}`", agent.name), agent.span, agent.id));
+            continue;
         }
         if matches!(agent.extern_abi, Some(IrExternAbi::C)) {
             if agent.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
-                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number as a parameter of exported agent `{}`", agent.name), agent.span, &agent.name));
+                uses.push(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number as a parameter of exported agent `{}`", agent.name), agent.span, agent.id));
+                continue;
             }
             if holds_grounded_number(&agent.return_ty) {
-                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside the value exported agent `{}` returns", agent.name), agent.span, &agent.name));
+                uses.push(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside the value exported agent `{}` returns", agent.name), agent.span, agent.id));
+                continue;
             }
         }
-        let mut found = None;
-        corvid_ir::for_each_agent_expr(agent, &mut |expr| {
-            if found.is_none() {
-                found = unsupported_in_expr(ir, expr).map(|why| (why, expr.span));
-            }
-        });
-        if let Some((found, span)) = found.or_else(|| unsupported_in_block(&agent.body)) {
-            return Some(crate::grounded_use::GroundedUse::in_agent(found, span, &agent.name));
-        }
+        uses.extend(crate::grounded_use::uses_in_agent(agent, &mut |expr| unsupported_in_expr(ir, expr), &unsupported_in_stmt));
     }
-    None
+    crate::grounded_use::without_lifted_repeats(ir, uses)
 }
 
-/// The first statement in `block`, at any depth, native code does not
-/// build, with where it is written.
-fn unsupported_in_block(block: &IrBlock) -> Option<(String, Span)> {
-    block.stmts.iter().find_map(|stmt| {
-        unsupported_in_stmt(stmt).map(|why| (why, stmt.span())).or_else(|| match stmt {
-            IrStmt::If { then_block, else_block, .. } => {
-                unsupported_in_block(then_block).or_else(|| else_block.as_ref().and_then(unsupported_in_block))
-            }
-            IrStmt::While { body, .. } | IrStmt::For { body, .. } | IrStmt::Atomic { body, .. } => unsupported_in_block(body),
-            _ => None,
-        })
-    })
+/// The first of [`unsupported_grounded_number_uses`], for a build that stops at it.
+pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<crate::grounded_use::GroundedUse> {
+    unsupported_grounded_number_uses(ir).into_iter().next()
 }
 
 /// A statement binds, returns or discards a grounded number as it would

@@ -86,6 +86,17 @@ impl JsonDecodeError {
         self
     }
 
+    /// This refusal, when it is of the very value at `place`, which is
+    /// held to `rule`: an amount it shows as an example is one the rule
+    /// accepts ([`Why::in_a_place_held_to`]). A refusal of a value deeper
+    /// in is of another place, with a rule of its own or none.
+    pub(crate) fn held_to(mut self, place: &str, rule: Option<&corvid_ast::Refinement>) -> Self {
+        if self.path == place {
+            self.why = self.why.in_a_place_held_to(rule);
+        }
+        self
+    }
+
     /// This refusal and every refusal it carries, each named `label`, what
     /// a page calls the field they are in, unless one already has a name:
     /// a record deeper in names its own fields first.
@@ -213,6 +224,25 @@ pub fn segment_decl() -> corvid_ir::IrType {
         id: corvid_types::SEGMENT_TYPE_ID,
         name: "Segment".into(),
         fields: corvid_types::segment_fields()
+            .into_iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
+/// The record declaration of the compiler-known `Refused`
+/// (`docs/proposals/ask-a-rule-before-storing.md`): the reserved
+/// [`corvid_types::REFUSED_TYPE_ID`] and the String fields
+/// [`corvid_types::refused_fields`] lists, so a refusal crosses JSON as
+/// `{"field", "found", "message", "rule"}`.
+pub fn refused_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::REFUSED_TYPE_ID,
+        name: "Refused".into(),
+        fields: corvid_types::refused_fields()
             .into_iter()
             .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
             .collect(),
@@ -381,7 +411,7 @@ pub fn unusable_answer(kind: &str, call: &str, problem: &str) -> String {
 /// Parse JSON text. Text that is not JSON fails at the root path,
 /// naming where the text stopped making sense.
 pub fn parse_json_text(text: &str) -> Result<J, JsonDecodeError> {
-    serde_json::from_str(text).map_err(not_json)
+    serde_json::from_str(text).map_err(|error| not_json(crate::sent_json::NotJson::of(&error, text.as_bytes())))
 }
 
 /// [`parse_json_text`], keeping the text of each number as it was sent
@@ -390,11 +420,11 @@ pub fn read_json_text(text: &str) -> Result<crate::sent_json::SentJson, JsonDeco
     crate::sent_json::SentJson::read(text.as_bytes()).map_err(not_json)
 }
 
-fn not_json(error: serde_json::Error) -> JsonDecodeError {
-    let position = format!("line {}, column {}", error.line(), error.column());
-    let found = match error.classify() {
-        serde_json::error::Category::Eof => format!("text that ends early, at {position}"),
-        _ => format!("text that is not valid JSON at {position}"),
-    };
+/// What a program is told was found where JSON text was wanted. Where the
+/// text stops being JSON is read from the one place that knows
+/// ([`crate::sent_json::NotJson`]), which words it for a request's body.
+fn not_json(why: crate::sent_json::NotJson) -> JsonDecodeError {
+    let position = format!("line {}, column {}", why.line(), why.column());
+    let found = if why.ends_early() { format!("text that ends early, at {position}") } else { format!("text that is not valid JSON at {position}") };
     JsonDecodeError::new("", "JSON text", found)
 }

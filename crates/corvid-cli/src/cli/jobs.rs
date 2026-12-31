@@ -97,7 +97,9 @@ pub enum JobsCommand {
         /// Number of concurrent workers.
         #[arg(long, default_value = "1")]
         workers: usize,
-        /// Lease TTL in milliseconds.
+        /// How long a job stays claimed once its worker stops, in
+        /// milliseconds. A working worker renews its claim, so a job may run
+        /// for longer than this.
         #[arg(long, default_value = "60000")]
         lease_ttl_ms: u64,
         /// Idle poll interval when the queue is empty.
@@ -115,6 +117,15 @@ pub enum JobsCommand {
         /// without a flag.
         #[arg(long, value_name = "PATH")]
         with_tools_cdylib: Option<PathBuf>,
+        /// Start this worker for a test. It then honours the test
+        /// switches set in its environment (`CORVID_TEST_MOCK_LLM`,
+        /// `CORVID_TEST_MOCK_TOOLS`, `CORVID_TEST_MOCK_INT_TOOLS`,
+        /// `CORVID_APPROVE_AUTO`) and says which on standard error as it
+        /// starts. Without this flag, a worker started with one of them
+        /// set refuses to start and names it. A job's approvals are
+        /// refused either way. Not for production.
+        #[arg(long)]
+        for_tests: bool,
     },
     /// Replay a recorded `@replayable` job by its `job_id`. Resolves
     /// the trace at `<trace_dir>/<job_id>.jsonl`,

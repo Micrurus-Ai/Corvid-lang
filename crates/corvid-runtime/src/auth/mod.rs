@@ -9,6 +9,7 @@ mod approvals;
 mod audit;
 pub mod csrf;
 mod delegations;
+pub(crate) use delegations::named_twice;
 pub use delegations::{
     hash_delegation_secret, DelegatedAction, DelegationCreate, DelegationMode, DelegationRecord,
 };

@@ -41,9 +41,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::actions::ActionEndpoint;
 use super::{EnforcedRouteActor, ServeState};
 
-/// How long a lease lasts before it is renewed, and how often it is.
+/// How long a lease lasts unless it is renewed. A busy run's lease is kept
+/// by the heartbeat every worker uses (`corvid_runtime::held_lease`),
+/// which renews it every third of this.
 const LEASE_TTL_MS: u64 = 60_000;
-const LEASE_RENEW_EVERY: Duration = Duration::from_secs(20);
 /// How long the worker sleeps when no run is ready.
 const IDLE: Duration = Duration::from_millis(500);
 
@@ -78,6 +79,10 @@ pub(super) struct DurableRuns {
     /// `runs at once:`: how many runs may be busy at once.
     at_once: u32,
     worker_id: String,
+    /// How many leases this process has taken: each is taken under its own
+    /// name, so a run that lost its lease can never pass for the run that
+    /// holds it now, even one of this process.
+    leases_taken: std::sync::atomic::AtomicU64,
     /// The progress of each run busy in this process, by run, which a
     /// cancel asks to stop (cancel a run CR-1).
     busy: Mutex<std::collections::HashMap<String, Arc<corvid_runtime::run_progress::RunProgress>>>,
@@ -128,8 +133,15 @@ impl DurableRuns {
             kept_ms,
             at_once: at_once.max(1),
             worker_id: format!("serve-{}", crate::serve_auth::pkce::random_token()),
+            leases_taken: std::sync::atomic::AtomicU64::new(0),
             busy: Mutex::new(std::collections::HashMap::new()),
         })
+    }
+
+    /// The name the next lease is taken under: this process's, and the
+    /// lease's number in it.
+    fn next_lease_owner(&self) -> String {
+        format!("{}-{}", self.worker_id, self.leases_taken.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 
     fn admit(&self, run: &DurableRun) -> Result<(), String> {
@@ -185,6 +197,17 @@ impl DurableRuns {
             return None;
         }
         Some(found)
+    }
+
+    /// The activity record of each run that has not ended: the queue holds
+    /// these, across restarts.
+    pub(super) fn unended_activities(&self) -> Vec<String> {
+        let store = self.store.lock().unwrap();
+        let Ok(mut select) = store.prepare("select activity from durable_runs where ended_state is null and activity is not null") else {
+            return Vec::new();
+        };
+        let found = select.query_map([], |row| row.get::<_, String>(0)).map(|rows| rows.flatten().collect());
+        found.unwrap_or_default()
     }
 
     pub(super) fn by_run(&self, run: &str) -> Option<DurableRun> {
@@ -264,6 +287,9 @@ pub(super) fn start(
         Some(id) => Some(id.to_string()),
         None => super::activity_log::begin(state, endpoint, enforced, &inputs, trace),
     };
+    // The record is the queue's from here: a worker runs the job again
+    // after a restart, so a server's end does not end the record.
+    super::activity_log::handed_to_queue(state, activity.as_deref());
     // The agent's declared `@retry(max_attempts: N)`: N attempts, so N - 1
     // retries; none declared, none made.
     let retries = retry_policy(state, endpoint).map_or(0, |(attempts, _)| attempts.saturating_sub(1));
@@ -392,7 +418,7 @@ pub(super) fn spawn_worker(state: Arc<ServeState>) {
         let slots = Arc::new(tokio::sync::Semaphore::new(runs.at_once as usize));
         loop {
             let Ok(slot) = slots.clone().acquire_owned().await else { return };
-            match runs.queue.lease_next(runs.worker_id.clone(), LEASE_TTL_MS) {
+            match runs.queue.lease_next(runs.next_lease_owner(), LEASE_TTL_MS) {
                 Ok(Some(job)) => {
                     let (state, runs) = (state.clone(), runs.clone());
                     tokio::spawn(async move {
@@ -406,7 +432,7 @@ pub(super) fn spawn_worker(state: Arc<ServeState>) {
                 }
                 Err(error) => {
                     drop(slot);
-                    eprintln!("durable runs: cannot lease a run: {error}");
+                    say!("durable runs: cannot lease a run: {error}");
                     tokio::time::sleep(IDLE * 10).await;
                 }
             }
@@ -435,8 +461,9 @@ fn record_progress(
 }
 
 async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob) {
-    let worker = runs.worker_id.clone();
-    let release = |problem: String| {
+    // The name this lease was taken under.
+    let worker = job.lease_owner.clone().unwrap_or_default();
+    let release =|problem: String| {
         let _ = runs.queue.complete_leased(&job.id, &worker, Some("durable_run_refused".into()), Some(problem));
     };
     let Some(run) = runs.by_job(&job.id) else {
@@ -455,14 +482,19 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
         }
         busy.insert(run.run.clone(), progress.clone());
     }
-    // Every way out of the worker below forgets the run as busy.
-    struct Forget<'a>(&'a DurableRuns, String);
+    // Every way out of the worker below forgets the run as busy, unless
+    // the run is busy again under a later lease: that entry is not this
+    // worker's to forget.
+    struct Forget<'a>(&'a DurableRuns, String, Arc<corvid_runtime::run_progress::RunProgress>);
     impl Drop for Forget<'_> {
         fn drop(&mut self) {
-            self.0.busy.lock().unwrap().remove(&self.1);
+            let mut busy = self.0.busy.lock().unwrap();
+            if busy.get(&self.1).is_some_and(|current| Arc::ptr_eq(current, &self.2)) {
+                busy.remove(&self.1);
+            }
         }
     }
-    let _busy = Forget(runs, run.run.clone());
+    let _busy = Forget(runs, run.run.clone(), progress.clone());
     let Some(endpoint) = state.action_catalog.iter().find(|action| action.name == run.action).cloned() else {
         runs.end(&run.run, RunState::Failed, 500, &serde_json::json!({ "error": "unknown_action", "detail": format!("no action `{}`", run.action) }));
         return release(format!("no action `{}`", run.action));
@@ -489,26 +521,27 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
         }
     };
     runs.changed(&run.run);
-    // Renew the lease while the run is busy, so no other worker takes it.
-    let heartbeat = {
-        let (queue, id, worker) = (runs.queue.clone(), job.id.clone(), worker.clone());
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(LEASE_RENEW_EVERY).await;
-                if !queue.renew_lease(&id, &worker, LEASE_TTL_MS).unwrap_or(false) {
-                    return;
-                }
-            }
-        })
-    };
+    // Keep the lease while the run is busy, so no other worker takes it.
+    let held = corvid_runtime::held_lease::HeldLease::keep(runs.queue.clone(), job.id.clone(), worker.clone(), LEASE_TTL_MS);
+    let lease = held.signal();
     let trace = serde_json::json!({ "surface": "durable_run", "run": run.run, "activity": run.activity });
     // The run's fan-out, recorded as it happens (live fan-out progress
     // FP-4), so a page that reopens, or reads after a restart, sees it.
     let recorder = record_progress(runs.clone(), run.run.clone(), progress.subscribe());
-    let admitted =
-        super::actions::run_admitted_in_job(state, &endpoint, &enforced, inputs, trace, runs.queue.clone(), job.id.clone(), progress.clone()).await;
-    heartbeat.abort();
+    let admitted = tokio::select! {
+        admitted = super::actions::run_admitted_in_job(state, &endpoint, &enforced, inputs, trace, runs.queue.clone(), job.id.clone(), progress.clone()) => Some(admitted),
+        _ = lease.lost() => None,
+    };
     recorder.abort();
+    // The lease was lost (this process was stopped for longer than the
+    // lease, and the run was leased again): the run is not this worker's
+    // any more. It stopped above, and nothing is recorded for it here;
+    // whoever holds the lease now records how it goes. The queue keeps why
+    // in the job's `lease_lost` audit event.
+    let (false, Some(admitted)) = (held.release(), admitted) else {
+        say!("durable runs: run `{}` is no longer this worker's (its lease was lost), so it stopped here", run.run);
+        return;
+    };
     // A run asked to stop ends cancelled, unless it finished first (cancel
     // a run CR-1): it neither waits again nor retries. Its record and log
     // were written where it stopped (`actions::run_with`).
@@ -526,7 +559,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     match admitted {
         super::actions::JobRun::Waiting { until_ms, reason } => {
             if let Err(error) = runs.queue.wait_leased(&job.id, &worker, until_ms, reason) {
-                eprintln!("durable runs: cannot release a waiting run: {error}");
+                say!("durable runs: cannot release a waiting run: {error}");
             }
             runs.changed(&run.run);
         }
@@ -541,7 +574,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
                 None => 0,
             };
             if let Err(error) = runs.queue.fail_leased_with(&job.id, &worker, "durable_run_failed", "the run did not finish; retrying as its @retry says", &delay) {
-                eprintln!("durable runs: cannot schedule a retry: {error}");
+                say!("durable runs: cannot schedule a retry: {error}");
             }
             runs.changed(&run.run);
         }

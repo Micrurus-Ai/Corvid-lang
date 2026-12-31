@@ -56,7 +56,6 @@ use corvid_runtime::approvals::ProgrammaticApprover;
 mod approval_endpoints;
 mod approval_reader;
 mod approvals_page;
-mod approve_reach;
 mod action_runs;
 mod durable_runs;
 /// The one-call approver a held request re-runs under, the runtime's.
@@ -68,6 +67,7 @@ mod durable_settings;
 pub(crate) mod held_requests;
 mod approved_results;
 mod activity_log;
+mod answer_headers;
 mod actions;
 mod assistant_endpoint;
 mod browser_asset;
@@ -81,18 +81,20 @@ mod empty_segments;
 mod own_origin;
 mod plain_answers;
 mod public_failure;
+mod request_log;
 mod reply;
 mod request_traces;
 mod route_table;
 mod route_stream;
 mod run_route;
 mod serve_state;
+mod time_limit;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
     approve_approval, deny_approval, get_approval, list_approvals,
 };
-use approve_reach::{agent_body_contains_approve, approval_gated};
+use corvid_driver::approve_reach::approval_gated;
 use browser_asset::browser_asset;
 use caller::{
     authorize_stored_actor, authorized_caller, cookie_value, enforce_grant, enforce_route_policy,
@@ -115,6 +117,7 @@ pub(crate) fn cmd_serve(
     mode: Option<&str>,
     access_log: bool,
     dev_sign_in: bool,
+    for_tests: bool,
 ) -> Result<u8> {
     let connector_mode = crate::run_cmd::parse_connector_mode(mode)?;
     let source =
@@ -131,7 +134,7 @@ pub(crate) fn cmd_serve(
         return Ok(1);
     };
     if ir.servers.is_empty() && ir.actions.is_empty() {
-        eprintln!("error: no `server` block or `action` found in {}", file.display());
+        say!("error: no `server` block or `action` found in {}", file.display());
         return Ok(1);
     }
 
@@ -146,17 +149,43 @@ pub(crate) fn cmd_serve(
     capabilities.live_subscriptions = identity.is_some();
     let closure_gaps = corvid_driver::check_contract_closure(&ir, capabilities);
     if !closure_gaps.is_empty() {
-        eprintln!(
+        say!(
             "error: {} is not contract-closed — {} route(s) the contract advertises \
              cannot be executed by this runtime yet:",
             file.display(),
             closure_gaps.len()
         );
         for gap in &closure_gaps {
-            eprintln!("  {}", gap.message());
+            say!("  {}", gap.message());
         }
         return Ok(1);
     }
+
+    // A setting that promised a protection it never gave is refused by
+    // name, as a built server refuses it: starting without a word would
+    // leave its operator believing the server is guarded.
+    let retired = corvid_runtime::retired_settings::set_in_environment();
+    if !retired.is_empty() {
+        say!("error: {}", corvid_runtime::retired_settings::CANNOT_START);
+        for line in retired {
+            say!("  {line}");
+        }
+        return Ok(1);
+    }
+
+    // A test switch replaces the model, a tool or an approval with a
+    // stand-in. `corvid serve` is what a deployment runs, so it honours one
+    // only when started with `--for-tests`, and then says which, once.
+    // Started with one set and without the flag, it refuses by name: an
+    // operator who set it believes the server answers from a stand-in.
+    let switches = match corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::serve(for_tests)) {
+        Ok(switches) => switches,
+        Err(refusal) => {
+            say!("error: {refusal}");
+            return Ok(corvid_driver::refused::REFUSED_STATUS);
+        }
+    };
+    switches.say_line_once();
 
     // Slice 52f: durable persistence is OPT-IN via an explicit data
     // directory (`CORVID_SERVE_DATA_DIR`). When set, the approval queue,
@@ -168,7 +197,7 @@ pub(crate) fn cmd_serve(
     let data_dir = match serve_data_dir() {
         Ok(dir) => dir,
         Err(err) => {
-            eprintln!("error: {err}");
+            say!("error: {err}");
             return Ok(1);
         }
     };
@@ -189,38 +218,43 @@ pub(crate) fn cmd_serve(
     if dev_sign_in {
         let public_url = std::env::var("CORVID_PUBLIC_URL").ok();
         if let Some(reason) = crate::serve_auth::dev_sign_in::refusal(listen, public_url.as_deref()) {
-            eprintln!("error: {reason}");
+            say!("error: {reason}");
             return Ok(1);
         }
         if identity.is_none() {
-            eprintln!("corvid serve: `--dev-sign-in` has nothing to do: {} declares no `identity` block", file.display());
+            say!("corvid serve: `--dev-sign-in` has nothing to do: {} declares no `identity` block", file.display());
         }
     }
     let mut cookie_left_unmarked = false;
     let auth_context = match identity {
-        Some(identity) => match crate::serve_auth::context::AuthContext::from_identity(
-            &identity,
-            data_dir.as_deref(),
-            dev_sign_in,
-        ) {
+        // Signing in trusts what the project's `[http] trust` names, as
+        // every other call the server makes does.
+        Some(identity) => match corvid_driver::load_http_trust(file).and_then(|trust| {
+            crate::serve_auth::context::AuthContext::from_identity(&identity, data_dir.as_deref(), dev_sign_in, &trust)
+        }) {
             Ok(mut ctx) => {
+                // A provider sends people back to the server's public
+                // address, which is never taken from a request: without a
+                // sound one, a server whose provider sign-in can run does
+                // not start.
+                let public_url = std::env::var(corvid_runtime::sign_in::public_address::PUBLIC_URL_ENV).ok();
+                if let Some(reason) = corvid_runtime::sign_in::public_address::refusal(!ctx.providers.is_empty(), listen, public_url.as_deref()) {
+                    say!("error: {reason}");
+                    return Ok(1);
+                }
                 // Over plain HTTP on this computer a cookie marked `Secure`
                 // is one Safari never returns; the mark is left off there
                 // and nowhere else, and the server says so as it starts.
-                let public_url = std::env::var("CORVID_PUBLIC_URL").ok();
-                if ctx.cookie.secure && crate::serve_auth::plain_http_here::reached_over_plain_http_on_this_computer(listen, public_url.as_deref()) {
-                    ctx.cookie.secure = false;
-                    cookie_left_unmarked = true;
-                }
+                cookie_left_unmarked = crate::serve_auth::plain_http_here::leave_the_cookie_unmarked_here(&mut ctx, listen, public_url.as_deref());
                 Some(Arc::new(ctx))
             }
             Err(err) => {
-                eprintln!(
+                say!(
                     "error: {} declares an `identity` block whose login surface cannot be served: {err}",
                     file.display()
                 );
                 if err.starts_with("missing OAuth client") {
-                    eprintln!("       or, to try the app on this computer without a provider, run `corvid serve --dev-sign-in`");
+                    say!("       or, to try the app on this computer without a provider, run `corvid serve --dev-sign-in`");
                 }
                 return Ok(1);
             }
@@ -228,7 +262,9 @@ pub(crate) fn cmd_serve(
         None => None,
     };
     let dev_sign_in_served = auth_context.as_ref().is_some_and(|ctx| ctx.dev_sign_in.is_some());
-    let dev_sign_in_store = auth_context.as_ref().and_then(|ctx| ctx.dev_sign_in.as_ref()?.store.clone());
+    // Where the page's users outlive this server, as its page says it
+    // (`DevSignIn::kept_after_stop`).
+    let dev_sign_in_store = auth_context.as_ref().and_then(|ctx| ctx.dev_sign_in.as_ref()?.kept_after_stop().map(std::path::Path::to_path_buf));
 
     let addr: SocketAddr = listen
         .parse()
@@ -259,24 +295,31 @@ pub(crate) fn cmd_serve(
                 Ok(calls) => {
                     // Answers kept past the declared time go when serve starts.
                     if let Err(problem) = calls.sweep(corvid_runtime::tracing::now_ms()) {
-                        eprintln!("corvid serve: old answers for retried calls could not be removed: {problem}");
+                        say!("corvid serve: old answers for retried calls could not be removed: {problem}");
                     }
                     Some(Arc::new(calls))
                 }
                 Err(problem) => {
-                    eprintln!("error: {} cannot keep answers for retried calls: {problem}", file.display());
+                    say!("error: {} cannot keep answers for retried calls: {problem}", file.display());
                     return Ok(1);
                 }
             }
         }
         None => None,
     };
-    let activity = Arc::new(match &data_dir {
-        Some(dir) => corvid_runtime::activity::ActivityStore::open(dir.join("activity.sqlite"))
-            .context("open the durable activity store for `corvid serve`")?,
-        None => corvid_runtime::activity::ActivityStore::in_memory()
-            .context("open the in-memory activity store for `corvid serve`")?,
-    });
+    // This start of the server holds the calls it runs, so a later start
+    // can tell a call still running from one that was never answered.
+    let server_start = corvid_runtime::unanswered_calls::ServerStart::begin(data_dir.as_deref())
+        .map_err(|why| anyhow::anyhow!("cannot mark this start of `corvid serve` as running: {why}"))?;
+    let activity = Arc::new(
+        match &data_dir {
+            Some(dir) => corvid_runtime::activity::ActivityStore::open(dir.join("activity.sqlite"))
+                .context("open the durable activity store for `corvid serve`")?,
+            None => corvid_runtime::activity::ActivityStore::in_memory()
+                .context("open the in-memory activity store for `corvid serve`")?,
+        }
+        .held_by(server_start.id()),
+    );
     // Tool registry composition (slices 33Q1a + 33Q1b):
     //
     // - `tools.py` autoloader (33Q1b) runs FIRST. If a `tools.py`
@@ -295,6 +338,10 @@ pub(crate) fn cmd_serve(
     // interpreter's existing `UnknownTool` error surfaces the gap
     // at call time — the same behaviour the trial documented as
     // P1.1, now an honest signal rather than a silent regression.
+    //
+    // `tools.py` is the first Python that runs, so what Python writes to
+    // its error stream goes through the log's writer from here on.
+    corvid_runtime::python_plugin::error_stream_to_log()?;
     let host_tools = crate::host_tools::host_tools(file, &ir, tools_cdylib, "corvid serve")?;
 
     // What the project's `corvid.toml` says the program may reach (the
@@ -303,7 +350,7 @@ pub(crate) fn cmd_serve(
     let mut builder = match corvid_driver::apply_project_config(Runtime::builder(), file) {
         Ok(builder) => builder,
         Err(problem) => {
-            eprintln!("error: {} cannot start: {problem}", file.display());
+            say!("error: {} cannot start: {problem}", file.display());
             return Ok(1);
         }
     };
@@ -341,17 +388,18 @@ pub(crate) fn cmd_serve(
             .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir))
             .python_calls(corvid_runtime::python_calls::python_calls_from_ir(&ir)),
         answers,
+        &switches,
     )
     .build();
     if let Some(error) = runtime.model_catalog_error() {
-        eprintln!("error: {error}");
+        say!("error: {error}");
         return Ok(1);
     }
     // A program that calls Python refuses to start, naming what is
     // missing, instead of failing its first request that calls Python.
     // `corvid run` and a built server run the same check.
     if let Err(problem) = runtime.check_python_at_start() {
-        eprintln!("error: {} cannot start: {problem}", file.display());
+        say!("error: {} cannot start: {problem}", file.display());
         return Ok(1);
     }
 
@@ -376,7 +424,7 @@ pub(crate) fn cmd_serve(
             _ => continue,
         };
         if let Err(problem) = checked {
-            eprintln!("error: {} cannot start: {problem}", file.display());
+            say!("error: {} cannot start: {problem}", file.display());
             return Ok(1);
         }
     }
@@ -392,7 +440,7 @@ pub(crate) fn cmd_serve(
         match opened {
             Ok(store) => ctx.caller_tokens.attach_store(store),
             Err(problem) => {
-                eprintln!("error: {} cannot keep provider tokens: {problem}", file.display());
+                say!("error: {} cannot keep provider tokens: {problem}", file.display());
                 return Ok(1);
             }
         }
@@ -428,7 +476,7 @@ pub(crate) fn cmd_serve(
         let refusals = corvid_driver::check_connector_startup(&ir, &ctx);
         if !refusals.is_empty() {
             for refusal in &refusals {
-                eprintln!("{}", refusal.message());
+                say!("{}", refusal.message());
             }
             return Ok(1);
         }
@@ -478,7 +526,7 @@ pub(crate) fn cmd_serve(
     let durable_settings = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
         Ok(settings) => settings,
         Err(problem) => {
-            eprintln!("error: {} {problem}", file.display());
+            say!("error: {} {problem}", file.display());
             return Ok(1);
         }
     };
@@ -486,12 +534,31 @@ pub(crate) fn cmd_serve(
         (Some(settings), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), settings.kept_ms, settings.at_once, &settings.per_action) {
             Ok(runs) => Some(Arc::new(runs)),
             Err(problem) => {
-                eprintln!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
+                say!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
                 return Ok(1);
             }
         },
         _ => None,
     };
+    // A call left `pending` by a server that has ended was never answered:
+    // it is recorded as stopped now, before this server takes a request. A
+    // durable run's record is the queue's, which runs it again, so it is
+    // handed there first, also when an earlier release admitted it.
+    if let Some(runs) = &durable_runs {
+        for id in runs.unended_activities() {
+            if let Err(problem) = activity.hand_to_queue(&id) {
+                say!("corvid serve: the activity store failed: {problem}");
+            }
+        }
+    }
+    match corvid_runtime::unanswered_calls::end_calls_of_ended_starts(&activity, data_dir.as_deref(), epoch_ms()) {
+        Ok(ended) => {
+            if let Some(said) = corvid_runtime::unanswered_calls::said_at_start(ended) {
+                say!("corvid serve: {said}");
+            }
+        }
+        Err(problem) => say!("corvid serve: the activity store failed: {problem}"),
+    }
     let contract_json =
         serde_json::to_string(&contract).context("serialize live Corvid Application Contract")?;
     let openapi_json = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))
@@ -571,7 +638,7 @@ pub(crate) fn cmd_serve(
         match base.and_then(|base| corvid_runtime::held_upload::UploadDir::open(&base)) {
             Ok(dir) => Some(Arc::new(dir)),
             Err(problem) => {
-                eprintln!("error: {} holds large uploads on disk (`disk_over_mb`), but {problem}", file.display());
+                say!("error: {} holds large uploads on disk (`disk_over_mb`), but {problem}", file.display());
                 return Ok(1);
             }
         }
@@ -580,15 +647,23 @@ pub(crate) fn cmd_serve(
     };
     // Lineage L3b: a program that records its requests says where and
     // for how long; a location that cannot be made refuses to start.
-    let request_traces = match request_traces::RequestTraces::from_source(&source, file) {
-        Ok(traces) => traces.map(Arc::new),
+    // What the environment asks for wins, as it does on a built server.
+    let recording = match corvid_runtime::trace_switch::Recording::from_environment() {
+        Ok(recording) => recording,
         Err(problem) => {
-            eprintln!("error: {} records its requests (`traces:`), but {problem}", file.display());
+            say!("error: {problem}");
             return Ok(1);
         }
     };
-    if let Some(traces) = &request_traces {
-        traces.clone().spawn_sweeper();
+    let request_traces = match request_traces::RequestTraces::from_source(&recording, &source, file) {
+        Ok(traces) => traces.map(Arc::new),
+        Err(problem) => {
+            say!("error: {} records its requests (`traces:`), but {problem}", file.display());
+            return Ok(1);
+        }
+    };
+    if let Err(problem) = request_traces::sweep_while_serving(request_traces.as_deref(), &source) {
+        say!("corvid serve: traces past the declared `keep:` could not be deleted: {problem}");
     }
     // A request held for approval is stored beside the approval queue, so an
     // approval decided after a restart still runs what it approved (durable
@@ -600,14 +675,14 @@ pub(crate) fn cmd_serve(
             let refusals = held_requests::unholdable_entry_points(&ir);
             if !refusals.is_empty() {
                 for refusal in &refusals {
-                    eprintln!("error: {refusal}");
+                    say!("error: {refusal}");
                 }
                 return Ok(1);
             }
             match held_requests::HeldRequests::open(dir) {
                 Ok(store) => Arc::new(store),
                 Err(error) => {
-                    eprintln!("error: could not open the held-request store: {error}");
+                    say!("error: could not open the held-request store: {error}");
                     return Ok(1);
                 }
             }
@@ -620,7 +695,7 @@ pub(crate) fn cmd_serve(
         Some(dir) => match approved_results::ApprovedResults::open(dir) {
             Ok(store) => Arc::new(store),
             Err(error) => {
-                eprintln!("error: could not open the approved-result store: {error}");
+                say!("error: could not open the approved-result store: {error}");
                 return Ok(1);
             }
         },
@@ -651,6 +726,7 @@ pub(crate) fn cmd_serve(
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
+        server_start,
         answered_calls,
         contract_json,
         openapi_json,
@@ -672,7 +748,7 @@ pub(crate) fn cmd_serve(
                 match queue.and(sign_in) {
                     Ok(()) => StatusCode::OK.into_response(),
                     Err(error) => {
-                        eprintln!("corvid serve: not ready: {error}");
+                        say!("corvid serve: not ready: {error}");
                         (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }))).into_response()
                     }
                 }
@@ -716,14 +792,17 @@ pub(crate) fn cmd_serve(
         .route(action_runs::CANCEL_ROUTE, on(MethodFilter::POST, action_runs::cancel))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))
         .route(live::PATH, on(MethodFilter::GET, live::upgrade))
-        .route("/.well-known/corvid/stream.js", on(MethodFilter::GET, || async {
-            ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                concat!(include_str!("serve_cmd/stream_renderer.js"), "\n", include_str!("serve_cmd/stream.js")))
+        // The script a page that streams loads: the same bytes for
+        // everyone, so it is compressed and never private.
+        .route(corvid_runtime::page_stream::SCRIPT_PATH, on(MethodFilter::GET, || async {
+            let mut script = ([(axum::http::header::CONTENT_TYPE, corvid_runtime::page_stream::SCRIPT_TYPE)], corvid_runtime::page_stream::SCRIPT).into_response();
+            script.extensions_mut().insert(answer_headers::FixedFile);
+            script
         }))
         .route("/openapi.json", on(MethodFilter::GET, serve_openapi));
 
-    if let Some(root) = file.parent().filter(|p| p.ends_with("src")).and_then(|src| src.parent()) {
-        for (name, mime) in crate::web_assets::list(root)? {
+    if let Some(root) = corvid_runtime::web_assets::project_root(file) {
+        for (name, mime) in corvid_runtime::web_assets::list(root)? {
             let route = format!("/assets/{name}");
             if state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == route && r.method == HttpMethod::Get) {
                 anyhow::bail!("GET {route} is already declared and cannot serve a public asset");
@@ -766,7 +845,7 @@ pub(crate) fn cmd_serve(
                 .find(|a| a.name == route.handler_agent)
                 .map(|a| a.params.iter().map(|p| p.name.clone()).collect())
                 .unwrap_or_default();
-            if route.method == HttpMethod::Get && route.path == "/.well-known/corvid/stream.js" {
+            if route.method == HttpMethod::Get && route.path == corvid_runtime::page_stream::SCRIPT_PATH {
                 anyhow::bail!("route path `{}` is reserved for the browser streaming module", route.path);
             }
             if route.method == HttpMethod::Get && route.path == live::PATH {
@@ -908,9 +987,13 @@ pub(crate) fn cmd_serve(
     // A body too large to read is taken before its `413` is sent, so the
     // client is not cut off while it still sends.
     app = app.layer(axum::middleware::from_fn(refused_body::take_before_refusing));
-    if access_log {
-        app = app.layer(axum::middleware::from_fn(log_request));
-    }
+    // Whether a cache may keep an answer, and whether it is compressed:
+    // the rule a built server follows too. Around everything above, so a
+    // failure's page is decided as the answer it replaces would be.
+    app = answer_headers::decided(app);
+    // Every answer names its request, and the access log's line for it
+    // carries the same id.
+    app = app.layer(axum::middleware::from_fn(move |request, next| request_log::name_the_request(access_log, request, next)));
     let app = app.with_state(state);
 
     // HTTP workers evaluate the same nested Corvid calls as the CLI thread.
@@ -922,7 +1005,7 @@ pub(crate) fn cmd_serve(
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        let stores_rows = crate::missing_tables::refuse_missing_tables(
+        let stores_rows = corvid_driver::tables_at_start::refuse_missing_tables(
             "corvid serve", &state_for_banner.ir, &state_for_banner.runtime, &source, file,
         ).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
@@ -957,55 +1040,17 @@ pub(crate) fn cmd_serve(
         // without a data directory, so say so where an operator looks
         // (durable held requests HR-2).
         if data_dir.is_none() && holds_requests {
-            eprintln!(
+            say!(
                 "warning: this app's requests can wait for approval, but without CORVID_SERVE_DATA_DIR a restart loses every pending approval and the request it holds"
             );
         }
-        // Slice 52a: every declared route is served — its body executes
-        // through the synthetic per-route handler agent. The
-        // approval-gated label (33Q9) is a recursive IR walk of the
-        // handler body for a reachable `IrStmt::Approve` (a conservative
-        // under-count — no false positives).
-        // What can wait for a person's approval is marked, a route or an
-        // action alike, in words an operator reads.
-        const WAITS: &str = "  (can wait for approval: answers 202 while it waits)";
-        for server in &state_for_banner.ir.servers {
-            for route in http_routes(server) {
-                let approves =
-                    agent_body_contains_approve(&state_for_banner.ir, &route.handler_agent);
-                let tag = if approves { WAITS } else { "" };
-                println!("  {:<6} {}{tag}", route.method.as_str(), route.path);
-            }
-        }
-        for action in &state_for_banner.ir.actions {
-            // The checker requires an action that can reach an `approve`
-            // to say who decides it.
-            let tag = if action.approval.is_some() { WAITS } else { "" };
-            println!("  POST   {}{}{tag}", corvid_types::action_input::ACTIONS_PATH, action.name);
-        }
-        if state_for_banner.ir.actions.iter().any(|action| action.assistants.is_some()) {
-            println!("  POST   {:<28} -> assistant tools (MCP); each call waits for its person", assistant_endpoint::MCP_PATH);
-            println!("  POST   /__confirmations/<id>/confirm|decline -> the person decides their assistant's call");
-        }
-        // The approval addresses only for a program whose requests can
-        // wait for one: listed for every program, they told a reader of a
-        // program with no approvals that it had some.
-        if holds_requests {
-            println!("  GET    /__approvals                -> pending approvals: a page for approvers, JSON for programs");
-            println!("  GET    /__approvals/<id>           -> fetch one pending approval");
-            println!("  POST   /__approvals/<id>/approve   -> approve + re-execute the original request");
-            println!("  POST   /__approvals/<id>/deny      -> deny + drop the pending invocation");
-        }
-        println!("  GET    /.well-known/corvid         -> the Application Contract");
-        println!("  GET    /openapi.json               -> OpenAPI 3.1");
-        if mounts_auth {
-            println!("  GET    /auth/<provider>/login      -> begin OAuth login (PKCE + state + nonce)");
-            println!("  GET    /auth/<provider>/callback   -> complete login, issue a session cookie");
-            println!("  POST   /auth/logout                -> revoke the session + clear the cookie");
-            println!("  GET    /auth/session               -> the current authenticated actor");
+        // The routes, in the one list a built server prints too
+        // (`corvid_driver::start_routes`).
+        for line in corvid_driver::start_routes::start_route_lines(&state_for_banner.ir, mounts_auth) {
+            println!("{line}");
         }
         if cookie_left_unmarked {
-            println!("{}", crate::serve_auth::plain_http_here::NOTE);
+            println!("corvid serve: {}", crate::serve_auth::plain_http_here::NOTE);
         }
         if dev_sign_in_served {
             println!("  GET    /auth/dev                   -> development sign-in page");
@@ -1022,7 +1067,7 @@ pub(crate) fn cmd_serve(
         }
         state_for_banner.live_shutdown.send_replace(true);
         let _ = shutdown.send(());
-        eprintln!("corvid serve: draining active requests");
+        say!("corvid serve: {}", corvid_runtime::server_stop::DRAINING);
         let drain = async {
             let result = server.await;
             state_for_banner.live_shutdown.closed().await;
@@ -1033,32 +1078,28 @@ pub(crate) fn cmd_serve(
             }
             result
         };
-        match tokio::time::timeout(std::time::Duration::from_secs(30), drain).await {
+        let drained = match tokio::time::timeout(std::time::Duration::from_secs(corvid_runtime::server_stop::DRAIN_SECONDS), drain).await {
             Ok(outcome) => outcome.context("drain server"),
             Err(_) => {
-                eprintln!("corvid serve: 30-second drain deadline expired");
+                say!("corvid serve: {}", corvid_runtime::server_stop::deadline_passed());
                 Ok(())
             }
+        };
+        // Whatever is still running is cut off when this returns: a request
+        // past the deadline, or a run no connection was waiting on. Each is
+        // recorded as stopped now, so nothing is left `pending` for the
+        // next start to tidy.
+        match corvid_runtime::unanswered_calls::end_calls_of(&state_for_banner.activity, &state_for_banner.server_start, epoch_ms()) {
+            Ok(ended) => {
+                if let Some(said) = corvid_runtime::unanswered_calls::said_at_stop(ended) {
+                    say!("corvid serve: {said}");
+                }
+            }
+            Err(problem) => say!("corvid serve: the activity store failed: {problem}"),
         }
+        drained
     })?;
     Ok(0)
-}
-
-async fn log_request(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    use std::io::Write;
-    let started = std::time::Instant::now();
-    let method = req.method().clone();
-    let route = req.extensions().get::<axum::extract::MatchedPath>().cloned();
-    let response = next.run(req).await;
-    let record = serde_json::json!({
-        "event": "http_request",
-        "method": method.as_str(),
-        "route": route.as_ref().map(|path| path.as_str()),
-        "status": response.status().as_u16(),
-        "elapsed_ms": started.elapsed().as_millis() as u64,
-    });
-    let _ = writeln!(std::io::stderr().lock(), "{record}");
-    response
 }
 
 /// The signals that stop the server: an interactive interruption and the
@@ -1239,7 +1280,7 @@ mod tests {
         let mut types_by_id: HashMap<DefId, &IrType> = HashMap::new();
         types_by_id.insert(DefId(9), &ty);
         let value =
-            urlencoded_record("limit=10&q=widgets", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query)
+            urlencoded_record("limit=10&q=widgets", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query, corvid_public_json::UnknownFields::Ignore)
                 .expect("coerces");
         let Value::Struct(s) = value else {
             panic!("expected struct")
@@ -1266,6 +1307,6 @@ mod tests {
         };
         let mut types_by_id: HashMap<DefId, &IrType> = HashMap::new();
         types_by_id.insert(DefId(9), &ty);
-        assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query).is_err());
+        assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query, corvid_public_json::UnknownFields::Ignore).is_err());
     }
 }

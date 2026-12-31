@@ -51,19 +51,23 @@ use agent::*;
 mod entry;
 use entry::*;
 mod library_declare;
+pub(crate) use library_declare::LIBRARY_DECLARE_SYMBOL;
 pub(crate) use entry::check_entry_boundary;
 pub(crate) use agent::cl_type_for;
 mod public_json;
 mod runtime_call;
 mod rule_rounds;
 mod rule_entries;
+mod build_mark;
+pub(crate) use build_mark::{declare_build_mark, declare_settings_mark, BuildMark};
 mod table_call;
 mod parallel;
 pub(crate) mod job_runner;
 mod route_main;
 mod streaming;
-pub use public_json::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
-use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
+pub(crate) use public_json::{native_edge_answer_type, native_edge_input_type};
+pub use public_json::{native_declared_call_types, native_json_encodable_type, native_to_json_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
+use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode, lower_to_json};
 
 pub(crate) fn lower_file(
     ir: &IrFile,
@@ -84,10 +88,20 @@ pub(crate) fn lower_file(
     caller_params: HashMap<DefId, Vec<usize>>,
     // The tables the program reaches, read from the program as checked.
     tables: crate::native_tables::NativeTables,
+    // What the build was made for: a build for tests marks what it makes.
+    built_for: crate::BuiltFor,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
+    // The tables a built program checks before it starts, as the JSON its
+    // start reads (`corvid_entry_check_tables`); none when it has none.
+    let start_tables = match entry {
+        crate::ObjectEntry::Agent(_, Some(start)) | crate::ObjectEntry::Library(Some(start)) if !start.checked.is_empty() => Some(
+            serde_json::json!({ "checked_tables": start.checked, "declared_schemas": start.declared }).to_string(),
+        ),
+        _ => None,
+    };
     let entry_agent_name = match entry {
-        crate::ObjectEntry::Agent(name) => Some(name),
-        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_) => None,
+        crate::ObjectEntry::Agent(name, _) => Some(name),
+        crate::ObjectEntry::Library(_) | crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_) => None,
     };
 
     // A `match` arm that can raise an outage becomes a call to an agent
@@ -111,27 +125,15 @@ pub(crate) fn lower_file(
     let mut func_ids: HashMap<String, FuncId> = HashMap::new();
     let mut func_ids_by_def: HashMap<DefId, FuncId> = HashMap::new();
 
-    // Declare the handler a failed arithmetic operation stops the program
-    // through: `corvid_runtime_fail(kind, line)`, which does not return.
-    let mut overflow_sig = module.make_signature();
-    overflow_sig.params.clear();
-    overflow_sig.params.push(AbiParam::new(I64));
-    overflow_sig.params.push(AbiParam::new(I64));
-    overflow_sig.returns.clear();
-    let overflow_func_id = module
-        .declare_function(OVERFLOW_HANDLER_SYMBOL, Linkage::Import, &overflow_sig)
-        .map_err(|e| {
-            CodegenError::cranelift(format!("declare overflow handler: {e}"), Span::new(0, 0))
-        })?;
+    let overflow_func_id = declare_overflow_handler(module)?;
 
     // Declare the refcount + string runtime helpers. All take and
     // return `i64` (pointers / integers); we use I64 across the board
     // so the calling convention is uniform.
     let mut runtime = declare_runtime_funcs(module, overflow_func_id)?;
     runtime.line_starts = ir.line_starts.clone();
-    runtime.module_agents = ir.agent_sources.keys().cloned().collect();
     runtime.sources = ir.sources.clone();
-    runtime.agent_sources = ir.agent_sources.clone();
+    runtime.agent_modules = ir.agent_modules.clone();
     // An action that takes a `Caller` checks its `requires` on entry, as the
     // interpreter checks every call.
     runtime.caller_params = caller_params;
@@ -150,6 +152,15 @@ pub(crate) fn lower_file(
     // Library targets (cdylib/staticlib) dispatch tool calls through the
     // runtime registry; native binaries call the linked tool wrapper.
     runtime.tools_via_registry = tools_via_registry;
+    // A build for tests marks what it makes. A runner's parent says which
+    // switches are on, as `corvid run` does for its own binary, so either
+    // keeps the line to itself.
+    let runner = matches!(entry, crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_));
+    runtime.build_mark.for_tests = built_for.tests.then_some(runner || built_for.started_by_one_that_says_the_line);
+    runtime.build_mark.settings = built_for.settings;
+    if built_for.answers_server_checks {
+        runtime.build_mark.server_checks = Some(build_mark::declare_server_checks(module)?);
+    }
 
     // Populate the IR type registry so lowering functions can resolve
     // field offsets and constructor arities without threading `&IrFile`.
@@ -171,7 +182,9 @@ pub(crate) fn lower_file(
     }
     // A job runner reaches the program's own tools by name at run time,
     // from the library its worker names (worker tools WT-2): nothing is
-    // linked for them.
+    // linked for them. A build for tests links its tools as a plain build
+    // does: a tool stand-in it honours answers first all the same, since
+    // the runtime asks its own tools before the linked ones.
     runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner(..));
     // A route runner links the program's tools as its native binary does.
 
@@ -196,8 +209,8 @@ pub(crate) fn lower_file(
     // which only a library that dispatches its tools through the registry
     // has (below). Any other build refuses a table operation by name.
     runtime.tables_run_here = match entry {
-        crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(..) => !tools_via_registry,
-        crate::ObjectEntry::Library => tools_via_registry,
+        crate::ObjectEntry::Agent(..) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(..) => !tools_via_registry,
+        crate::ObjectEntry::Library(_) => tools_via_registry,
     };
     runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
@@ -402,6 +415,17 @@ pub(crate) fn lower_file(
         let &func_id = func_ids_by_def
             .get(&agent.id)
             .expect("declared in pass 1");
+        // A local some path reads before anything writes it would read as
+        // zero in Cranelift, in silence; refuse to build instead.
+        if let Some(read) = crate::dataflow::unwritten_read(agent) {
+            return Err(CodegenError::internal(
+                format!(
+                    "`{}` in `{}` is read on a path where nothing gave it a value; the checker should have refused this, so it is a fault in Corvid, not in your program",
+                    read.name, agent.name
+                ),
+                read.span,
+            ));
+        }
         let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
         let effect_info = crate::scope_reduce::analyze_effects(&transformed);
         let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);
@@ -419,9 +443,9 @@ pub(crate) fn lower_file(
     // A library installs its declarations through one exported function,
     // which its runtime calls before it starts and each wrapper calls too
     // (library failures LF-2b).
-    if tools_via_registry && matches!(entry, crate::ObjectEntry::Library) {
+    if tools_via_registry && matches!(entry, crate::ObjectEntry::Library(_)) {
         let declare = library_declare::declare_library_declarations(module)?;
-        library_declare::define_library_declarations(module, &runtime, declare)?;
+        library_declare::define_library_declarations(module, &runtime, declare, start_tables.as_deref())?;
         runtime.library_declare = Some(declare);
     }
     for agent in &ir.agents {
@@ -463,8 +487,10 @@ pub(crate) fn lower_file(
             entry_agent,
             entry_func_id,
             &runtime,
-            uses_runtime || connector_specs.is_some(),
+            // Checking the tables reads the database, through the runtime.
+            uses_runtime || connector_specs.is_some() || start_tables.is_some(),
             connector_specs,
+            start_tables.as_deref(),
         )?;
     }
 
@@ -495,4 +521,17 @@ pub(crate) fn lower_file(
 #[allow(dead_code)]
 fn _force_use(_: MemFlags, _: Signature) {}
 
-
+/// Declare the handler a failed arithmetic operation stops the program
+/// through: `corvid_runtime_fail(kind, line)`, which does not return.
+pub(crate) fn declare_overflow_handler<M: Module>(module: &mut M) -> Result<FuncId, CodegenError> {
+    let mut overflow_sig = module.make_signature();
+    overflow_sig.params.clear();
+    overflow_sig.params.push(AbiParam::new(I64));
+    overflow_sig.params.push(AbiParam::new(I64));
+    overflow_sig.returns.clear();
+    module
+        .declare_function(OVERFLOW_HANDLER_SYMBOL, Linkage::Import, &overflow_sig)
+        .map_err(|e| {
+            CodegenError::cranelift(format!("declare overflow handler: {e}"), Span::new(0, 0))
+        })
+}

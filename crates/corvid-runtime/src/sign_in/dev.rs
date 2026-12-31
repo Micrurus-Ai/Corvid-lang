@@ -52,11 +52,11 @@ pub fn warning(bound: &str, store: Option<&std::path::Path>) -> String {
 /// `GET /auth/{provider}/login`, with `next`, the page to return to once
 /// signed in. Under `--dev-sign-in`, a provider with no credentials is
 /// the development sign-in page, so an app's own sign-in link works.
-pub fn login(ctx: &AuthContext, provider: &str, host: Option<&str>, next: Option<&str>) -> SignInAnswer {
+pub fn login(ctx: &AuthContext, provider: &str, next: Option<&str>) -> SignInAnswer {
     if ctx.dev_sign_in.as_ref().is_some_and(|dev| dev.providers.iter().any(|name| name == provider)) {
         return answers::remembering_return(ctx, SignInAnswer::redirect(DEV_SIGN_IN_PATH), next);
     }
-    answers::remembering_return(ctx, answers::login(ctx, provider, host), next)
+    answers::remembering_return(ctx, answers::login(ctx, provider), next)
 }
 
 /// The tenant a local user is in when the program takes it from an
@@ -82,13 +82,20 @@ pub fn kept_where(store: Option<&std::path::Path>) -> String {
 /// Why `--dev-sign-in` cannot be used with this listen address and
 /// public URL, or `None` when the server is reachable from this computer
 /// only.
+///
+/// `listen` may be a name (`CORVID_HOST=my-laptop`). One that is not
+/// `localhost` is refused: which address it stands for is the network's to
+/// say. It was once let through unread, and the page answered other
+/// machines.
 pub fn refusal(listen: &str, public_url: Option<&str>) -> Option<String> {
-    if let Ok(addr) = listen.parse::<SocketAddr>() {
-        if !addr.ip().is_loopback() {
-            return Some(format!(
-                "`--dev-sign-in` signs anyone in as any role, so it runs only on an address of this computer (127.0.0.1 or [::1]); `{listen}` can be reached from other machines"
-            ));
-        }
+    let here = match listen.parse::<SocketAddr>() {
+        Ok(addr) => addr.ip().is_loopback(),
+        Err(_) => is_this_computer(listen),
+    };
+    if !here {
+        return Some(format!(
+            "`--dev-sign-in` signs anyone in as any role, so it runs only on an address of this computer (127.0.0.1 or [::1]); `{listen}` can be reached from other machines"
+        ));
     }
     let public_url = public_url.map(str::trim).filter(|url| !url.is_empty())?;
     let host = public_url.split_once("://").map_or(public_url, |(_, rest)| rest);
@@ -149,7 +156,7 @@ pub fn page(ctx: &AuthContext, next: Option<&str>, host: Option<&str>, origin: O
     let Some(dev) = ctx.dev_sign_in.as_ref().filter(|_| addressed_here(host, origin)) else {
         return not_served();
     };
-    let kept = escaped(&kept_where(dev.store.as_deref()));
+    let kept = escaped(&kept_where(dev.kept_after_stop()));
     let mut roles: Vec<&String> = ctx.role_permissions.keys().collect();
     roles.sort();
     let mut role_rows = String::new();
@@ -174,19 +181,16 @@ pub fn page(ctx: &AuthContext, next: Option<&str>, host: Option<&str>, origin: O
             format!("<label>Tenant <select name=\"tenant\">{options}</select></label>")
         }
     };
-    let mut page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Development sign-in</title>\
-</head><body><main>\
-<h1>Development sign-in</h1>\
+    let main = format!(
+        "<h1>Development sign-in</h1>\
 <p><strong>This page signs you in as anyone, with any role. It is served only by a server started with <code>--dev-sign-in</code>, and only on this computer.</strong> Apart from real sign-ins, {kept}.</p>\
 <form method=\"post\" action=\"{DEV_SIGN_IN_PATH}\">\
 <label>Name <input name=\"name\" value=\"dev\" required maxlength=\"40\" pattern=\"[A-Za-z0-9_.\\-]+\" autofocus></label>\
 <fieldset><legend>Roles</legend>{role_rows}</fieldset>{tenant}\
 <p><button type=\"submit\">Sign in</button></p></form>\
-<p><small>Sign in under another name to be a second person, for example to review an approval you asked for.</small></p>\
-</main></body></html>"
+<p><small>Sign in under another name to be a second person, for example to review an approval you asked for.</small></p>"
     );
-    crate::page_look::with_look(&mut page);
+    let page = crate::page_look::built_in_page("Development sign-in", &main);
     SignInAnswer {
         status: 200,
         location: None,
@@ -288,6 +292,11 @@ mod tests {
         assert_eq!(refusal("127.0.0.1:8080", Some("  ")), None);
         assert!(refusal("0.0.0.0:8080", None).unwrap().contains("other machines"));
         assert!(refusal("192.168.1.20:8080", None).is_some());
+        // A name is read too, and only one is known to be this computer.
+        assert_eq!(refusal("localhost:8080", None), None);
+        for name in ["my-laptop:8080", "app.example.com:80", "localhost.example.com:80", ""] {
+            assert!(refusal(name, None).is_some_and(|why| why.contains("other machines")), "{name}");
+        }
         assert!(refusal("127.0.0.1:8080", Some("https://app.example.com")).unwrap().contains("CORVID_PUBLIC_URL"));
     }
 

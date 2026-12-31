@@ -265,7 +265,10 @@ fn generate_mcp_module_file(
     name: &str,
     servers: std::collections::HashMap<String, corvid_runtime::mcp::McpServerConfig>,
 ) -> Result<usize> {
-    let mcp = corvid_runtime::mcp::McpRuntime::new(servers);
+    // The server is asked for its tools trusting what the project's
+    // `[http] trust` names, as the program that calls it will.
+    let trust = corvid_driver::load_http_trust(&root.join("src").join("main.cor")).map_err(anyhow::Error::msg)?;
+    let mcp = corvid_runtime::mcp::McpRuntime::new(servers).trusting(&trust);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

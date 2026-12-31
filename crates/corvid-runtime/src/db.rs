@@ -55,6 +55,23 @@ pub struct DbHandleInner {
 }
 
 impl DbHandleInner {
+    /// How a program shows this handle, on both engines:
+    /// `DbHandle(handle_id: N, path: P)`.
+    pub fn shown(&self) -> String {
+        format!("DbHandle(handle_id: {}, path: {})", self.handle_id, self.path)
+    }
+
+    /// The form a trace, a replay and a run's printed result record this
+    /// handle in: a marker naming it, never a value that can be read back
+    /// into a handle. Both engines record a handle through this one form.
+    pub fn recorded(&self) -> serde_json::Value {
+        serde_json::json!({
+            "tag": "db_handle_opaque_sentinel",
+            "handle_id": self.handle_id,
+            "path": self.path,
+        })
+    }
+
     /// Construct a new `DbHandleInner`. Public so the VM's
     /// `Value::DbHandle` test fixtures can build handles without
     /// going through a real connection, and so 33S3b's dispatch
@@ -492,6 +509,38 @@ pub enum DbValue {
 }
 
 impl DbValue {
+    /// The values a `std:db` call binds, from its `List<DbParam>` written
+    /// as JSON. Each parameter's `value_kind` names which of `int_value`,
+    /// `float_value`, `string_value` or `bool_value` carries the value.
+    /// Both engines bind parameters through this one rule, so text that
+    /// looks like SQL is always bound as data, and a kind that is none of
+    /// the five is refused alike: bound as `NULL`, a misspelled kind would
+    /// store a missing value and say nothing.
+    pub fn from_params(params: &[serde_json::Value]) -> Result<Vec<DbValue>, RuntimeError> {
+        params.iter().enumerate().map(|(index, param)| Self::from_param(index + 1, param)).collect()
+    }
+
+    fn from_param(place: usize, param: &serde_json::Value) -> Result<DbValue, RuntimeError> {
+        use serde_json::Value;
+        let kind = param.get("value_kind").and_then(Value::as_str).unwrap_or_default();
+        let held = |field: &str| param.get(field).cloned().unwrap_or(Value::Null);
+        let bound = match kind {
+            "Int" => held("int_value").as_i64().map(DbValue::Integer),
+            "Float" => held("float_value").as_f64().map(DbValue::Float),
+            "String" => held("string_value").as_str().map(|text| DbValue::Text(text.to_string())),
+            "Bool" => held("bool_value").as_bool().map(DbValue::Bool),
+            "Null" => Some(DbValue::Null),
+            other => {
+                return Err(RuntimeError::Other(format!(
+                    "std.db: parameter {place} has the kind `{other}`, which is not one a database takes: \
+                     `Int`, `Float`, `String`, `Bool` or `Null`. `db_param_int(...)`, `db_param_text(...)` \
+                     and the others like them set it for you"
+                )))
+            }
+        };
+        bound.ok_or_else(|| RuntimeError::Other(format!("std.db: parameter {place} is a `{kind}` and holds none")))
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Null => "Null",
@@ -576,7 +625,7 @@ impl SqliteDbRuntime {
 
     pub fn execute_batch_transaction(&self, statements: &[&str]) -> Result<DbExecuteResult, RuntimeError> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(redacted_sql_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(redacted_sql_error)?;
         let mut rows_affected = 0_u64;
         for statement in statements {
             rows_affected = rows_affected.saturating_add(
@@ -835,12 +884,37 @@ fn redacted_sql_error(err: rusqlite::Error) -> RuntimeError {
 }
 
 fn redacted_postgres_error(err: postgres::Error) -> RuntimeError {
-    RuntimeError::Other(format!("std.db postgres error: {err}; values redacted"))
+    RuntimeError::Other(format!("std.db postgres error: {}; values redacted", crate::library_error::message(&err)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `DbParam` binds the field its kind names, on both engines, and a
+    /// kind that is none of the five is refused by name and place.
+    #[test]
+    fn a_db_param_binds_the_field_its_kind_names() {
+        let param = |kind: &str| {
+            serde_json::json!({
+                "name": "p", "value_kind": kind, "redacted": false,
+                "int_value": 7, "float_value": 2.5, "string_value": "'; drop table t; --", "bool_value": true,
+            })
+        };
+        let bound = DbValue::from_params(&["Int", "Float", "String", "Bool", "Null"].map(param)).expect("the five kinds bind");
+        assert_eq!(
+            bound,
+            [DbValue::Integer(7), DbValue::Float(2.5), DbValue::Text("'; drop table t; --".to_string()), DbValue::Bool(true), DbValue::Null]
+        );
+
+        for kind in ["Text", "string", "Integer", ""] {
+            let why = DbValue::from_params(&[param("Int"), param(kind)]).expect_err("a kind that is none of the five").to_string();
+            assert!(why.contains(&format!("parameter 2 has the kind `{kind}`")) && why.contains("`String`"), "{why}");
+        }
+        // A number JSON cannot hold is written as null.
+        let not_a_number = serde_json::json!({ "value_kind": "Float", "float_value": null });
+        assert!(DbValue::from_params(&[not_a_number]).unwrap_err().to_string().contains("parameter 1 is a `Float` and holds none"));
+    }
 
     #[test]
     fn sqlite_execute_query_and_decode_round_trip() {

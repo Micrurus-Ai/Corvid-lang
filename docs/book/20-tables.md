@@ -89,6 +89,34 @@ agent main() -> String:
 
 `Shelf { title: title, ..found }` copies the row with one field changed. It keeps the revision that was read, which is what `save` checks.
 
+### A value that breaks a column's rule
+
+A row is held to its columns' rules where it is built. A title of 90 characters stops the run at `Shelf(shelf, owner, title, None)`, and nothing is stored: the program built the value, so the program is at fault, and a request that reaches that line is answered `500`.
+
+When the value came from a person and the program only tidied it, answer the person instead. Ask the column's rule first:
+
+```corvid
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+
+table Shelf:
+    key shelf: Int
+    owner: String
+    title: String where len_between(1, 80)
+    note: Option<String>
+
+action add_shelf(shelf: Int, title: String) -> Result<String, Refused> requires anyone:
+    tidy = Shelf.title.check(title.trim())?
+    return match Shelf.insert(Shelf(shelf, "ana", tidy, None)):
+        Ok(stored) -> Ok("added " + stored.title)
+        Err(Taken(holder)) -> Ok("shelf " + holder.shelf.to_string() + " is already " + holder.title)
+```
+
+`Shelf.title.check(value)` is `Ok(value)` when the rule takes the value and `Err(refused)` when it does not, and `?` hands the refusal back. An action that returns it answers `400` with the field, the rule and the sentence, in the shape a refused input has; a form a person posted comes back with the sentence beside the field. The rule is written once, on the column. More in [Types](05-types.md#ask-a-rule-before-storing).
+
+Asking a rule runs the same on `corvid run`, on `corvid serve`, in a native build and on a built server.
+
 ## Ask for many rows
 
 A query starts with `Shelf.where(...)` or `Shelf.all()`, and may add `.order_by(...)`, `.descending()` and `.take(n)`. The chain is one expression of type `List<Shelf>` and runs as one database query, so rows are filtered, sorted and limited in the database.
@@ -157,13 +185,21 @@ Change the declaration, then run `corvid migrate plan` again. It compares the de
 
 - A renamed column is declared, so its data moves with it: `name: String renamed from title`.
 - A removed column is declared too: `retired legacy_note`.
+- A column's type changes in steps, because the rows that exist hold values of the old type: add a column of the new type, fill it, then retire the old one. The reference shows each step: [Changing a column's type](../reference/tables.md#changing-a-columns-type).
 
 Because rows are typed records, renaming a field reports every read of it at compile time, in every agent, route and view.
 
-If you forget to migrate:
+If you forget to migrate, the program does not start. `corvid run`, `corvid serve` and `corvid act` check each declared table against its database first, and say what is missing and the commands that add it:
 
-- `corvid serve` refuses to start and names each missing table and the commands that create it.
-- `corvid run` stops at the first operation on a missing table, with the same commands.
+```text
+error: `corvid run` did not start: table `Shelf` of database `library` has no column `shelved_on` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+They stop for four things: a table that is not there, a column that is not there, a column stored as another type than the one declared, and an index that a `unique` line or one of your queries needs. So adding a query can ask for a migration too: Corvid works out which index the query needs, and `corvid migrate plan` writes it. Nothing of the program has run when they stop. The check covers every table the program declares, whether or not this run would use it.
+
+A test is not stopped: `corvid test` gives each test its own database, made from the declarations.
+
+A program built with `corvid build` makes the same check when it starts, before its entry agent runs, and refuses in the same words under its own name, as in `` `main` did not start: … ``. It reads `migrations/` beside it at each start, so a migration applied after the build counts. A library built with `--target=cdylib` makes the check at its first call: until its tables are migrated, each call returns the refusal to its host and its agent does not run.
 
 ## Several writes that must happen together
 

@@ -14,7 +14,7 @@
 use super::*;
 
 /// The exported name the runtime looks up in the library it runs in.
-pub(super) const LIBRARY_DECLARE_SYMBOL: &str = "corvid_library_declare";
+pub(crate) const LIBRARY_DECLARE_SYMBOL: &str = corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL;
 
 /// Declare `corvid_library_declare() -> ()`.
 pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<FuncId, CodegenError> {
@@ -25,11 +25,14 @@ pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<
 }
 
 /// Define it: install the model declarations, the `traces:` declaration,
-/// the tables and the model imports the program embeds. The first installation counts.
+/// the tables, the model imports and the Python calls the program embeds. The first installation counts.
 pub(super) fn define_library_declarations(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     func_id: FuncId,
+    // The tables the library checks at its first call, and what its
+    // migrations must hold (`corvid_library_start_tables`).
+    start_tables: Option<&str>,
 ) -> Result<(), CodegenError> {
     let mut ctx = Context::new();
     ctx.func = Function::with_name_signature(
@@ -53,6 +56,8 @@ pub(super) fn define_library_declarations(
             let register = module.declare_func_in_func(runtime.register_traces, builder.func);
             builder.ins().call(register, &[text]);
         }
+        // What the build was made for, before the runtime is built.
+        super::build_mark::emit_build_mark(&mut builder, module, runtime);
         // The library's rules, as a built program registers them.
         super::rule_entries::emit_register_rules(&mut builder, module, runtime);
         // The tables the library reaches, as a built program registers them
@@ -62,6 +67,13 @@ pub(super) fn define_library_declarations(
             let register = module.declare_func_in_func(runtime.register_tables, builder.func);
             builder.ins().call(register, &[text]);
         }
+        // The tables it checks at its first call, as a built program's
+        // `main` checks them before it starts.
+        if let Some(tables) = start_tables {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, tables, span)?;
+            let keep = module.declare_func_in_func(runtime.library_start_tables, builder.func);
+            builder.ins().call(keep, &[text]);
+        }
         // The model files the library imports, opened beside it when it
         // starts (native local models NL-5).
         if let Some(imports) = &runtime.local_models_declaration {
@@ -69,6 +81,18 @@ pub(super) fn define_library_declarations(
             let register = module.declare_func_in_func(runtime.register_local_models, builder.func);
             builder.ins().call(register, &[text]);
         }
+        // The Python calls the library imports, installed and checked when
+        // its first call starts its runtime, as a built program's `main`
+        // installs them.
+        super::entry::emit_register_python_calls(&mut builder, module, runtime, span)?;
+        // Last: tell the runtime the declarations are in, so it does not
+        // look this function up by name, which a host that links the
+        // library statically has no export table for.
+        let declared = module
+            .declare_function(corvid_abi::CORVID_LIBRARY_DECLARED_SYMBOL, Linkage::Import, &module.make_signature())
+            .map_err(|e| CodegenError::cranelift(format!("declare {}: {e}", corvid_abi::CORVID_LIBRARY_DECLARED_SYMBOL), span))?;
+        let declared = module.declare_func_in_func(declared, builder.func);
+        builder.ins().call(declared, &[]);
         builder.ins().return_(&[]);
         builder.finalize();
     }

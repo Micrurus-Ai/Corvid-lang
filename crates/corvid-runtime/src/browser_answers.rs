@@ -107,7 +107,7 @@ pub fn way_back(asked: &Asked<'_>, public_base: Option<&str>) -> Option<String> 
         let to = without_query(to);
         to.starts_with("/auth/") || refused.as_deref() == Some(to.as_str())
     };
-    let back = back_path(asked.referer, asked.host, public_base);
+    let back = back_of(asked, public_base);
     if !leads_back_here(&back) {
         return Some(back);
     }
@@ -151,10 +151,7 @@ pub fn sign_in(ways: &[String], loading_a_page: bool, next: Option<&str>) -> Opt
                     format!("<p><a href=\"{}\">{}</a></p>", escape(&with_next(way)), escape(&label))
                 })
                 .collect();
-            let mut page = format!(
-                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><main><h1>Sign in</h1><p>You need to sign in to do that.</p>{links}</main></body></html>"
-            );
-            crate::page_look::with_look(&mut page);
+            let page = crate::page_look::built_in_page("Sign in", &format!("<h1>Sign in</h1><p>You need to sign in to do that.</p>{links}"));
             Some(BrowserAnswer { status: 401, location: None, page: Some(page) })
         }
     }
@@ -176,13 +173,7 @@ fn page_with_a_note(heading: &str, detail: &str, steps: &[(String, String)], bac
     let steps: String = steps.iter().map(|(to, words)| format!("<p><a href=\"{}\">{}</a></p>", escape(to), escape(words))).collect();
     let back = back.map(|to| format!("<p><a href=\"{}\">Back</a></p>", escape(to))).unwrap_or_default();
     let note = note.map(|note| format!("<details><summary>For the app's developer</summary><p>{}</p></details>", escape(note))).unwrap_or_default();
-    let mut page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}{note}</main></body></html>",
-        h = escape(heading),
-        d = escape(detail),
-    );
-    crate::page_look::with_look(&mut page);
-    page
+    crate::page_look::built_in_page(heading, &format!("<h1>{h}</h1><p>{d}</p>{steps}{back}{note}", h = escape(heading), d = escape(detail)))
 }
 
 /// The start of a refused field's `id`, followed by the field's name: what
@@ -191,6 +182,11 @@ pub const REFUSED_FIELD_ID: &str = "corvid-field-";
 /// The start of the `id` of the sentence under a refused field, which the
 /// field is described by.
 pub const REFUSED_SENTENCE_ID: &str = "corvid-refused-";
+
+/// The attribute on a refused form's list of things to fix that holds, as
+/// a JSON list, the page's heading for each number of things left to fix,
+/// from none.
+pub const REFUSED_HEADINGS: &str = "data-corvid-headings";
 
 /// How many things there are to fix, in words up to ten: "one thing",
 /// "two things", "12 things".
@@ -202,25 +198,35 @@ fn things(count: usize) -> String {
 /// The page a refused form comes back on
 /// (docs/proposals/a-refused-form-comes-back.md, slice 2): a heading that
 /// says how many things to fix, a list that names each one and links to
-/// its field, the form `form` again holding what was sent, and Back.
+/// its field, the form `form` again holding what was sent, and Back. The
+/// list carries the heading's words for every smaller count
+/// ([`REFUSED_HEADINGS`]), for the page script to show as each refused
+/// field is corrected.
 /// `refused` is `(field, words)`, the words being the field's label and
 /// its sentence as the refusal's entry gives them
 /// ([`crate::refused_form::RefusedField::listed`]); the form marks each
-/// field itself.
+/// field itself. An empty `field` is a refusal the form draws no field
+/// for: its words are listed with no link.
 pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str) -> String {
     use crate::readable_label::readable_label;
-    let heading = format!("{}: {} to fix", readable_label(action), things(refused.len()));
+    let name = readable_label(action);
+    // The heading for every count the page may come to as its fields are
+    // corrected, from none left to all: the page script chooses among them
+    // (`page_forms/refusals-clear.js`) and words nothing itself.
+    let headings: Vec<String> = (0..=refused.len()).map(|left| if left == 0 { name.clone() } else { format!("{name}: {} to fix", things(left)) }).collect();
+    let heading = headings[refused.len()].clone();
+    let headings = serde_json::to_string(&headings).unwrap_or_default();
     let items: String = refused
         .iter()
-        .map(|(field, words)| format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(words)))
+        .map(|(field, words)| match field.as_str() {
+            "" => format!("<li>{}</li>", escape(words)),
+            field => format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(words)),
+        })
         .collect();
-    let mut page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><ul>{items}</ul>{form}<p><a href=\"{b}\">Back</a></p></main></body></html>",
-        h = escape(&heading),
-        b = escape(back),
-    );
-    crate::page_look::with_look(&mut page);
-    page
+    crate::page_look::built_in_page(
+        &heading,
+        &format!("<h1>{h}</h1><ul {REFUSED_HEADINGS}=\"{all}\">{items}</ul>{form}<p><a href=\"{b}\">Back</a></p>", all = escape(&headings), h = escape(&heading), b = escape(back)),
+    )
 }
 
 /// What a refused input's answer says to a person on a page that draws
@@ -304,17 +310,51 @@ pub fn return_after_sign_in(asked: &Asked<'_>, public_base: Option<&str>) -> Opt
     if asked.loading_a_page {
         asked.path.map(str::to_string)
     } else {
-        Some(back_path(asked.referer, asked.host, public_base))
+        Some(back_of(asked, public_base))
     }
 }
 
 /// Public text for a declared error an action returned, as a form's
-/// answer shows it.
+/// answer shows it, in words and never as the JSON a program reads.
+///
+/// Text is said as it is. A case of an error type is said by its name and
+/// the text it holds (`BadPhone("too short")` is "Bad phone: too short"),
+/// and a conflict by what happened to the row. A case's other values have
+/// no names in the answer, so a number is not shown without one.
 pub fn returned_error_detail(json: &serde_json::Value) -> String {
-    match json.get("err") {
-        Some(serde_json::Value::String(message)) => message.clone(),
-        Some(value) => value.to_string(),
-        None => "Return to the page to see its current state.".to_string(),
+    let said = json.get("err").map(in_words).unwrap_or_default();
+    if said.is_empty() {
+        return "Return to the page to see its current state.".to_string();
+    }
+    said
+}
+
+fn in_words(error: &serde_json::Value) -> String {
+    use serde_json::Value;
+    let label = crate::readable_label::readable_label;
+    match error {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Bool(_) | Value::Number(_) => error.to_string(),
+        Value::Array(several) => several.iter().map(in_words).filter(|said| !said.is_empty()).collect::<Vec<_>>().join("; "),
+        Value::Object(fields) if error["tag"] == "variant" => {
+            let case = error["variant"].as_str().unwrap_or_default();
+            match (error["type"].as_str(), case) {
+                (Some("Conflict"), "Changed") => return "Someone changed it first. Go back to see how it is now.".to_string(),
+                (Some("Conflict"), "Deleted") => return "It is no longer there.".to_string(),
+                (Some("Conflict"), "Taken") => return "That is already taken.".to_string(),
+                _ => {}
+            }
+            let texts: Vec<&str> = fields.get("fields").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|text| !text.is_empty()).collect();
+            if texts.is_empty() { format!("{}.", label(case)) } else { format!("{}: {}", label(case), texts.join("; ")) }
+        }
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| (key, in_words(value)))
+            .filter(|(_, said)| !said.is_empty())
+            .map(|(key, said)| format!("{}: {said}", label(key)))
+            .collect::<Vec<_>>()
+            .join("; "),
     }
 }
 
@@ -323,11 +363,23 @@ pub fn returned_error_detail(json: &serde_json::Value) -> String {
 /// case of the error names (`@status(404)`).
 pub const RETURNED_ERROR_MARK: &str = "data-corvid-returned-error";
 
+/// The fragment on the address a form that was sent and accepted returns
+/// to (docs/proposals/generated-pages-on-a-phone-and-with-a-screen-reader.md).
+/// It says one thing, that the send succeeded, and only the server says
+/// it. The page script (`page_forms/sent-notice.js`) reads it together
+/// with what the tab kept when the form was submitted, says "done" in the
+/// page's live region, and takes it off the address. A fragment is never
+/// sent to a server, so it reaches no log, and it holds nothing a person
+/// typed.
+pub const SENT_MARK: &str = "#corvid-done";
+
 /// What a browser's form posted to `action` is answered: the action
 /// answered `status` with the JSON body `json`, and `returned_error` says
 /// whether that answer is a declared error it returned. A run that
 /// succeeded goes back to the page it came from (`303`); anything else is
-/// a page saying what happened, with the status the action answered.
+/// a page saying what happened, with the status the action answered. The
+/// way back carries [`SENT_MARK`], so the page it loads says the form was
+/// sent.
 ///
 /// `json` is read only when a page is shown, so a server may pass a
 /// closure that reads the body only then.
@@ -338,7 +390,7 @@ pub const RETURNED_ERROR_MARK: &str = "data-corvid-returned-error";
 pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, returned_error: bool, action: &str, back: String, facts: &ActionFacts<'_>) -> BrowserAnswer {
     let succeeded = (200..300).contains(&status);
     if succeeded && status != 202 && !returned_error {
-        return BrowserAnswer { status: 303, location: Some(back), page: None };
+        return BrowserAnswer { status: 303, location: Some(format!("{back}{SENT_MARK}")), page: None };
     }
     let json = json();
     let text = |key: &str| json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -406,6 +458,12 @@ fn is_approval_receipt(json: &serde_json::Value) -> bool {
     text("approval_id").is_some_and(|id| text("poll") == Some(crate::approval_answers::poll_address(id).as_str()))
 }
 
+/// The heading and the sentence for a request, called `asked`, that ran
+/// without needing its approval: it is done, and is not to be sent again.
+fn not_needed(asked: &str) -> (String, String) {
+    ("Done".to_string(), format!("{asked} has run. It turned out not to need approval, so there is no need to send it again."))
+}
+
 /// What a browser's form posted to a route is answered when the route
 /// answered `status` with `json`: the page an action's form is shown
 /// ([`action_form`]) when the request waits for approval, and `None`
@@ -431,11 +489,15 @@ pub fn approval_page(view: &serde_json::Value, may_decide: bool) -> String {
     let (heading, mut detail) = match text("status").as_str() {
         "pending" => ("Waiting for approval".to_string(), format!("{asked} is waiting for someone to approve it. Reload this page to see whether it has been decided.")),
         "approved" => ("Approved".to_string(), format!("{asked} was approved and has run.")),
-        // A denied request may still have run: one that no longer needed
-        // the approval ran to its end, and one a server stopped deciding
-        // may have. The view says which (`WhetherItRan`).
+        // The request ran to its end without reaching its `approve`:
+        // nobody approved it and nobody denied it.
+        crate::approval_queue::NOT_NEEDED => not_needed(&asked),
+        // A denied request may still have run: one a server stopped
+        // deciding may have, and one closed as not needed by a release
+        // that had no status for it did. The view says which
+        // (`WhetherItRan`).
         "denied" => match text("ran").as_str() {
-            "yes" => ("Done".to_string(), format!("{asked} has run. It turned out not to need approval, so there is no need to send it again.")),
+            "yes" => not_needed(&asked),
             "unknown" => (
                 "Not known whether it ran".to_string(),
                 format!("The server stopped while {asked} was being decided, so it may have run. Check whether it did before you send it again."),
@@ -486,6 +548,8 @@ pub struct Asked<'a> {
     pub host: Option<&'a str>,
     /// The path the request asked for.
     pub path: Option<&'a str>,
+    /// The form the request posted, as it was sent, when it posted one.
+    pub posted: Option<&'a str>,
 }
 
 /// The answer a server was about to send.
@@ -521,7 +585,7 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
     if !accepts_page(asked.accept) {
         return None;
     }
-    let back = || back_path(asked.referer, asked.host, public_base);
+    let back = || back_of(asked, public_base);
     let json = || serde_json::from_str(answered.body).unwrap_or(serde_json::Value::Null);
     if let Some((action, returned_error)) = answered.action {
         if is_form(asked.content_type) {
@@ -543,6 +607,44 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
     }
     let page = failure_page(answered.status, &json(), asked.loading_a_page, ways, way_back(asked, public_base).as_deref(), next.as_deref());
     Some(BrowserAnswer { status: answered.status, location: None, page: Some(page) })
+}
+
+/// The page a request came from, as a path of this server: where a form
+/// that was accepted returns to, and where "Back" leads.
+///
+/// It is the page `Referer` names ([`back_path`]), with one exception. A
+/// form drawn again after a refusal is drawn at the address it posts to
+/// (`/actions/add_item`), so when it is corrected and sent, `Referer`
+/// names that address, which is no page: a person who corrected a form was
+/// sent "back" to it and met `405 Method Not Allowed`. Such a form says
+/// the page it first came from in a hidden field
+/// ([`corvid_types::action_input::FORM_BACK_FIELD`]), and that page is the
+/// way back.
+///
+/// The field is read only from a form posted from the very address it is
+/// posted to, and only when it is a path of this server a person may be
+/// returned to (`sign_in::answers::return_path`): never a host, and so
+/// never another site. A form posted from an action's address that names
+/// no such page goes to `/`.
+pub fn back_of(asked: &Asked<'_>, public_base: Option<&str>) -> String {
+    let back = back_path(asked.referer, asked.host, public_base);
+    let without_query = |path: &str| path.split(['?', '#']).next().unwrap_or(path).to_string();
+    let from_its_own_address = !asked.loading_a_page && asked.path.is_some_and(|path| without_query(path) == without_query(&back));
+    if !from_its_own_address {
+        return back;
+    }
+    let first_page = asked
+        .posted
+        .and_then(|posted| corvid_text::form_values(posted).ok())
+        .and_then(|mut given| given.remove(corvid_types::action_input::FORM_BACK_FIELD))
+        .and_then(|values| <[String; 1]>::try_from(values).ok())
+        .and_then(|[value]| crate::sign_in::answers::return_path(&value).map(str::to_string))
+        // A path that could not be a header's value is not a way back.
+        .filter(|path| http::HeaderValue::from_str(path).is_ok());
+    // An action's address is never a page: a form that came from one and
+    // says no page it may be returned to goes to `/`. A route's own
+    // address may be the page its form is on (`GET` and `POST /books`).
+    first_page.unwrap_or_else(|| if back.starts_with(corvid_types::action_input::ACTIONS_PATH) { "/".to_string() } else { back })
 }
 
 /// The server's own origin: the configured public base URL, or, without
@@ -591,16 +693,23 @@ mod tests {
     /// Every page the server writes in its own words says they are
     /// English, so a screen reader reads them in the right voice. Before,
     /// none of them said, and a reader fell back to its own language.
+    /// Each says its viewport too, so a phone draws it at its own width: a
+    /// tester found none of them did (readiness items 234 and 705).
     #[test]
-    fn every_page_the_server_writes_itself_says_its_language() {
+    fn every_page_the_server_writes_itself_says_its_language_and_its_viewport() {
         let ways = ["/auth/google/login".to_string(), "/auth/github/login".to_string()];
         let pages = [
             sign_in(&ways, false, None).and_then(|answer| answer.page).expect("a sign-in page"),
             page_with_steps("Not found", "Nothing is here.", &[], Some("/")),
             refused_form_page("Place", "<form></form>", &[("sku".to_string(), "Sku: Use the format SKU-123456".to_string())], "/"),
+            approval_page(&serde_json::json!({"action": "write_off", "status": "pending"}), true),
+            action_form(202, || serde_json::json!({"poll": "/__approvals/a-1"}), false, "write_off", "/".to_string(), &ActionFacts::default()).page.expect("a page"),
+            action_form(409, || serde_json::json!({"tag": "err", "err": "Taken"}), true, "hold", "/".to_string(), &ActionFacts::default()).page.expect("a page"),
+            failure_page(404, &serde_json::json!({"error": "not_found"}), true, &[], Some("/"), None),
         ];
         for page in pages {
             assert!(page.starts_with("<!doctype html><html lang=\"en\">"), "{page}");
+            assert!(page.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"), "{page}");
         }
     }
 
@@ -619,6 +728,76 @@ mod tests {
         let two = vec![one[0].clone(), ("note".to_string(), "Note: <b>".to_string())];
         let page = refused_form_page("add_item", "", &two, "/");
         assert!(page.contains("two things to fix") && page.contains("Note: &lt;b&gt;"), "a sentence is escaped: {page}");
+    }
+
+    /// A refused field that is corrected in the browser loses its mark
+    /// (readiness item 707), and the heading then counts what is left. The
+    /// page script chooses the heading; the words are written here, one
+    /// for each count from none left to all.
+    #[test]
+    fn a_refused_forms_heading_carries_the_words_for_every_smaller_count() {
+        let two = vec![("name".to_string(), "Name: Fill this in.".to_string()), ("note".to_string(), "Note: Fill this in.".to_string())];
+        let page = refused_form_page("add_item", "<form></form>", &two, "/");
+        let all = r#"["Add item","Add item: one thing to fix","Add item: two things to fix"]"#.replace('"', "&quot;");
+        assert!(page.contains(&format!("<h1>Add item: two things to fix</h1><ul {REFUSED_HEADINGS}=\"{all}\"><li>")), "{page}");
+        assert!(page.contains("<title>Add item: two things to fix</title>"), "{page}");
+    }
+
+    /// A person corrected a refused form, it was accepted, and they were
+    /// sent to `/actions/add_item`, which answers `405`: the form drawn
+    /// again is at the address it posts to, so that address was `Referer`.
+    /// The way back is the page the form says it first came from.
+    #[test]
+    fn a_form_corrected_after_a_refusal_goes_back_to_the_page_it_was_first_on() {
+        let form = |referer: &'static str, posted: &'static str| Asked {
+            accept: Some("text/html"),
+            content_type: Some("application/x-www-form-urlencoded"),
+            host: Some("app.test"),
+            referer: Some(referer),
+            path: Some("/actions/add_item"),
+            posted: Some(posted),
+            ..Asked::default()
+        };
+        // First sent from its page: the page `Referer` names.
+        assert_eq!(back_of(&form("http://app.test/family?room=Hall", "name=Lamp"), None), "/family?room=Hall");
+        // Sent again from the address it was drawn again at.
+        let again = form("http://app.test/actions/add_item", "corvid_back=%2Ffamily%3Froom%3DHall&name=Lamp");
+        assert_eq!(back_of(&again, None), "/family?room=Hall");
+        let ran = Answered { status: 200, content_type: Some("application/json"), body: "{}", action: Some(("add_item", false)), permissions: &[], route_form: None };
+        let answer = for_browser(&again, &ran, &[], None).expect("a redirect");
+        assert_eq!((answer.status, answer.location.as_deref()), (303, Some("/family?room=Hall#corvid-done")));
+        // The field is read only from a form posted from its own address: a
+        // form on any other page cannot choose where its sender is sent.
+        assert_eq!(back_of(&form("http://app.test/family", "corvid_back=%2Fadmin&name=Lamp"), None), "/family");
+        // And only as a path of this server a person may be returned to.
+        for elsewhere in ["https%3A%2F%2Fevil.test%2F", "%2F%2Fevil.test", "%2F%5Cevil.test", "family", "%2Fauth%2Fdev", "", "%2Fa%0D%0AX%3A1"] {
+            let posted = format!("corvid_back={elsewhere}&name=Lamp");
+            let asked = Asked { posted: Some(&posted), ..form("http://app.test/actions/add_item", "") };
+            assert_eq!(back_of(&asked, None), "/", "{elsewhere}");
+        }
+        // Said twice, it is not read.
+        assert_eq!(back_of(&form("http://app.test/actions/add_item", "corvid_back=%2Fa&corvid_back=%2Fb"), None), "/");
+        // A route's form may be on the page at the address it posts to.
+        let route = Asked { path: Some("/books"), ..form("http://app.test/books", "title=Dune") };
+        assert_eq!(back_of(&route, None), "/books");
+        // A form from another site has no way back but `/`.
+        assert_eq!(back_of(&form("http://evil.test/actions/add_item", "corvid_back=%2Ffamily"), None), "/");
+    }
+
+    /// A form that was sent and accepted goes back to its page with the
+    /// mark that lets the page say so (readiness item 707): before, the
+    /// page loaded again with nothing said. Nothing but a success carries
+    /// the mark.
+    #[test]
+    fn only_a_form_that_was_accepted_returns_with_the_mark_that_says_so() {
+        let none = ActionFacts::default();
+        let sent = action_form(200, || serde_json::Value::Null, false, "add_item", "/list?page=2".into(), &none);
+        assert_eq!((sent.status, sent.location.as_deref(), sent.page), (303, Some("/list?page=2#corvid-done"), None));
+        for (status, returned_error) in [(202, false), (400, false), (401, false), (403, false), (500, false), (200, true), (409, true)] {
+            let answer = action_form(status, || serde_json::json!({"poll": "/__approvals/a"}), returned_error, "add_item", "/list".into(), &none);
+            assert_eq!(answer.location, None, "{status}");
+            assert!(answer.page.is_some_and(|page| !page.contains(SENT_MARK)), "{status}");
+        }
     }
 
     #[test]
@@ -653,7 +832,7 @@ mod tests {
         let body = serde_json::json!({ "tag": "err", "err": "Try <again>" });
         let none = ActionFacts::default();
         let ordinary = action_form(200, || body.clone(), false, "submit", "/app".into(), &none);
-        assert_eq!((ordinary.status, ordinary.location.as_deref()), (303, Some("/app")));
+        assert_eq!((ordinary.status, ordinary.location.as_deref()), (303, Some("/app#corvid-done")));
         let error = action_form(200, || body.clone(), true, "submit", "/app".into(), &none);
         assert_eq!(error.status, 200);
         let html = error.page.expect("a page");
@@ -720,12 +899,31 @@ mod tests {
         assert!(plain.page.is_some_and(|page| page.contains("<h1>Unauthorized</h1>")));
     }
 
+    /// A person is told a returned error in words, whatever its type: the
+    /// JSON a program reads was once shown to them.
+    #[test]
+    fn a_returned_error_is_said_in_words() {
+        let said = |error: serde_json::Value| returned_error_detail(&serde_json::json!({ "tag": "err", "err": error }));
+        let case = |of: &str, name: &str, fields: serde_json::Value| serde_json::json!({ "tag": "variant", "type": of, "variant": name, "fields": fields });
+        assert_eq!(said("Too late".into()), "Too late");
+        assert_eq!(said(case("SignupError", "NoSuchShift", serde_json::json!([]))), "No such shift.");
+        assert_eq!(said(case("SignupError", "ShiftFull", serde_json::json!([2]))), "Shift full.");
+        assert_eq!(said(case("SignupError", "BadPhone", serde_json::json!(["too short"]))), "Bad phone: too short");
+        assert_eq!(said(case("Conflict", "Changed", serde_json::json!([{ "id": 7, "revision": 4 }]))), "Someone changed it first. Go back to see how it is now.");
+        assert_eq!(said(case("Conflict", "Taken", serde_json::json!([{ "id": 7 }]))), "That is already taken.");
+        assert_eq!(said(serde_json::json!({ "reason": "closed", "opens_at": 9 })), "Opens at: 9; Reason: closed");
+        assert_eq!(said(serde_json::json!(["a", "b"])), "a; b");
+        assert_eq!(said(serde_json::json!([])), "Return to the page to see its current state.");
+        // A case named like a conflict's, of the program's own type, is its own.
+        assert_eq!(said(case("Trade", "Taken", serde_json::json!([]))), "Taken.");
+    }
+
     #[test]
     fn a_form_posted_to_an_action_goes_back_or_says_what_happened() {
         let form = Asked { accept: Some("text/html"), content_type: Some("application/x-www-form-urlencoded"), host: Some("app.test"), referer: Some("http://app.test/board"), ..Asked::default() };
         let ran = Answered { status: 200, content_type: Some("application/json"), body: r#"{"tag":"err","err":"Too late"}"#, action: Some(("rename", false)), permissions: &[], route_form: None };
         let back = for_browser(&form, &ran, &[], None).expect("a redirect");
-        assert_eq!((back.status, back.location.as_deref()), (303, Some("/board")));
+        assert_eq!((back.status, back.location.as_deref()), (303, Some("/board#corvid-done")));
         let returned = for_browser(&form, &Answered { action: Some(("rename", true)), ..ran }, &[], None).expect("a page");
         assert_eq!(returned.status, 200);
         assert!(returned.page.is_some_and(|page| page.contains("Rename returned an error") && page.contains("Too late")));
@@ -852,8 +1050,13 @@ mod tests {
         assert!(denied.contains("<h1>Not approved</h1>") && denied.contains("so it did not run"), "{denied}");
         // Closed as denied, but it ran: it no longer needed the approval.
         // Telling the person it did not run would have them send it again.
-        let not_needed = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied", "ran": "yes", "result": "Ticket 1 refunded" }));
-        assert!(not_needed.contains("<h1>Done</h1>") && not_needed.contains("Close as refunded has run.") && !not_needed.contains("did not run"), "{not_needed}");
+        // A request that did not need its approval, and one closed the
+        // same way by a release that stored it as denied, read alike.
+        for stored in ["not_needed", "denied"] {
+            let not_needed = page(serde_json::json!({ "action": "CloseAsRefunded", "status": stored, "ran": "yes", "result": "Ticket 1 refunded" }));
+            assert!(not_needed.contains("<h1>Done</h1>") && not_needed.contains("Close as refunded has run. It turned out not to need approval, so there is no need to send it again. It returned: Ticket 1 refunded"), "{not_needed}");
+            assert!(!not_needed.contains("did not run") && !not_needed.contains("not_needed") && !not_needed.contains("not approved"), "{not_needed}");
+        }
         let unknown = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "denied", "ran": "unknown" }));
         assert!(unknown.contains("may have run") && !unknown.contains("did not run"), "{unknown}");
         let expired = page(serde_json::json!({ "action": "CloseAsRefunded", "status": "expired" }));

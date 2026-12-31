@@ -94,7 +94,7 @@ impl ReviewerRefusal {
     pub fn public_json(&self) -> serde_json::Value {
         match self {
             Self::NotFound { id } => serde_json::json!({ "error": "approval_not_found", "id": id }),
-            Self::AlreadyDecided { id, status } => serde_json::json!({ "error": "approval_already_decided", "id": id, "status": status }),
+            Self::AlreadyDecided { id, status } => serde_json::json!({ "error": "approval_already_decided", "id": id, "status": status, "detail": already_decided(status) }),
             // The store's own error names paths and internals; it goes to
             // the server's log (`log_detail`), never into the answer.
             Self::QueueFailed { .. } => serde_json::json!({ "error": "approval_queue_get_failed", "detail": APPROVAL_STORE_FAILED }),
@@ -195,6 +195,19 @@ pub fn reviewer_of(
     Ok((actor, record))
 }
 
+/// How a request that can no longer be decided ended, in words, from its
+/// approval's `status`: what a reviewer's browser is shown, and what a
+/// program reads beside the status.
+fn already_decided(status: &str) -> &'static str {
+    match status {
+        "approved" => "This request was already approved.",
+        "denied" => "This request was already denied.",
+        "expired" => "Nobody decided this request in time, so it expired.",
+        crate::approval_queue::NOT_NEEDED => "This request already ran without needing approval, so there is nothing to decide.",
+        _ => "This request was already decided.",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,7 +220,17 @@ mod tests {
             (
                 ReviewerRefusal::AlreadyDecided { id, status: "denied".into() },
                 409,
-                serde_json::json!({ "error": "approval_already_decided", "id": "apr-1", "status": "denied" }),
+                serde_json::json!({ "error": "approval_already_decided", "id": "apr-1", "status": "denied", "detail": "This request was already denied." }),
+            ),
+            (
+                ReviewerRefusal::AlreadyDecided { id: "apr-1".to_string(), status: "not_needed".into() },
+                409,
+                serde_json::json!({
+                    "error": "approval_already_decided",
+                    "id": "apr-1",
+                    "status": "not_needed",
+                    "detail": "This request already ran without needing approval, so there is nothing to decide.",
+                }),
             ),
             (ReviewerRefusal::NoSignIn, 401, serde_json::json!({ "error": "approval decisions require an authenticated reviewer" })),
             (ReviewerRefusal::Session(PolicyRefusal::UNAUTHENTICATED), 401, serde_json::json!({ "error": "authentication required" })),

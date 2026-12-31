@@ -38,15 +38,22 @@ impl RunExporter {
     /// starts and then quietly drops its runs, and its header goes on both
     /// the traces and the metrics posts. A missing secret fails, naming
     /// it; the value is never printed, traced or put in an error.
+    ///
+    /// The collector is reached trusting the certificate authorities
+    /// `trust` names besides the built-in roots, as every call the
+    /// program makes is: a company's own collector signed by its own
+    /// authority.
     pub fn from_endpoint_env(
         endpoint_env: &str,
         auth: Option<&crate::connectors::ConnectorAuthSpec>,
         service_name: &str,
+        trust: &crate::http_trust::HttpTrust,
     ) -> Result<Self, String> {
         let base = std::env::var(endpoint_env).ok().filter(|value| !value.trim().is_empty()).ok_or_else(|| {
             format!("`traces:` exports to the collector `{endpoint_env}` names, but `{endpoint_env}` is not set")
         })?;
         let base = base.trim().trim_end_matches('/');
+        crate::known_secrets::note_address(base);
         let mut config = OtelExporterConfig {
             traces_endpoint: format!("{base}/v1/traces"),
             metrics_endpoint: format!("{base}/v1/metrics"),
@@ -61,7 +68,7 @@ impl RunExporter {
             config.headers.insert(header, value);
         }
         // The address can carry credentials, so it is never printed.
-        let exporter = OtelHttpExporter::new(config)
+        let exporter = OtelHttpExporter::new(config, trust)
             .map_err(|e| format!("cannot set up the client for the collector `{endpoint_env}` names: {e}"))?;
         Ok(Self { exporter })
     }
@@ -76,11 +83,9 @@ impl RunExporter {
             return Ok(());
         }
         let redacted = redact_lineage_events(&lineage, &LineageRedactionPolicy::production_default());
-        self.exporter.export_lineage(&redacted).await.map(|_| ()).map_err(|error| match error {
-            // An HTTP error names the address, which can carry credentials.
-            crate::otel_export::OtelExportError::Http(error) => format!("OTLP HTTP export failed: {}", error.without_url()),
-            other => other.to_string(),
-        })
+        // An HTTP error's address was taken out where the error was made
+        // (`otel_export::http_failure`): it can carry credentials.
+        self.exporter.export_lineage(&redacted).await.map(|_| ()).map_err(|error| error.to_string())
     }
 
     /// Send the run recorded at `trace` from a program that is exiting, and
@@ -117,7 +122,7 @@ mod tests {
 
     #[test]
     fn an_unset_collector_variable_is_refused_by_name() {
-        let Err(error) = RunExporter::from_endpoint_env("CORVID_TEST_UNSET_OTLP_L4", None, "app") else {
+        let Err(error) = RunExporter::from_endpoint_env("CORVID_TEST_UNSET_OTLP_L4", None, "app", &crate::http_trust::HttpTrust::built_in_only()) else {
             panic!("an unset variable must be refused")
         };
         assert!(error.contains("CORVID_TEST_UNSET_OTLP_L4"), "{error}");

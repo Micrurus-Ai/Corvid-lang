@@ -99,6 +99,46 @@ fn a_refused_input_names_the_field_and_nothing_runs() {
     assert!(err.contains("its actions are: move_card, label, watch"), "{err}");
 }
 
+const SHIFTS: &str = r#"type ShiftError:
+    | NoSuchShift
+    | Full(places: Int)
+
+type Name:
+    name: String where len_between(2, 60)
+
+type NewSignup:
+    shift: Int
+    @json(key: "fullName")
+    name: String shown as "Your name" where not_blank
+
+action sign_up(new: NewSignup) -> Result<String, Refused> requires anyone:
+    return Ok(Name.name.check(new.name.trim())?)
+
+action join(shift: Int) -> Result<String, ShiftError> requires anyone:
+    if shift == 1:
+        return Err(NoSuchShift)
+    return Ok("joined")
+"#;
+
+/// An action that returned its error did not do what was asked, so the
+/// command fails and a script stops. It once exited 0.
+#[test]
+fn an_action_that_returns_its_error_exits_1() {
+    let (code, out, err) = act(SHIFTS, &["join", "--shift", "2"]);
+    assert_eq!((code, serde_json::from_str::<serde_json::Value>(&out).unwrap()), (0, serde_json::json!({"tag": "ok", "ok": "joined"})), "{err}");
+
+    let (code, out, err) = act(SHIFTS, &["join", "--shift", "1"]);
+    assert_eq!(code, 1, "{out} {err}");
+    // A program still reads the error the action returned.
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap()["err"]["variant"], "NoSuchShift");
+    assert!(err.contains("error: the action returned an error: No such shift."), "{err}");
+
+    // A field the program refused is told as a refused flag is.
+    let (code, out, err) = act(SHIFTS, &["sign_up", "--shift", "1", "--name", " a "]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(err.lines().last(), Some("error: `--name`: Write text of 2 to 60 characters."), "{err}");
+}
+
 const TIPS: &str = r#"action tip(copies: Int where between(1, 9), note: String) -> String requires anyone:
     return note + " x" + copies.to_string()
 "#;
@@ -116,6 +156,11 @@ fn a_ruled_parameter_refuses_a_flag_and_json_in_words() {
     assert_eq!(code, 1, "{err}");
     assert!(out.is_empty(), "{out}");
     assert_eq!(err.trim(), "error: `--copies`: Write a number between 1 and 9.", "{err}");
+
+    // Two values under one key: refused by the key, as a server refuses it.
+    let (code, out, err) = act(TIPS, &["--json", r#"{"copies": 30, "copies": 3, "note": "x"}"#, "tip"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(err.trim(), "error: `copies`: Give one value here.", "{err}");
 
     let (code, out, err) = act(TIPS, &["--json", r#"{"copies": 30, "note": "x"}"#, "tip"]);
     assert_eq!(code, 1, "{err}");

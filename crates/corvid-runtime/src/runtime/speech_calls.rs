@@ -12,7 +12,14 @@
 //! Replay yields the recorded segments, then the recorded error if there
 //! was one, and never reads the weights; other audio, or a changed model,
 //! diverges.
+//!
+//! In a durable job a transcript that ends complete is recorded whole in
+//! the job's journal (`paid_calls`), and a job that runs again is given
+//! its segments without decoding the audio again. One that failed, or
+//! that the program stopped reading, records nothing.
 
+use super::job_journal::Journaled;
+use super::paid_calls::{recorded_outputs, PaidCall};
 use super::Runtime;
 use crate::replay::ReplayedModelCall;
 use crate::errors::RuntimeError;
@@ -87,7 +94,16 @@ impl Runtime {
                 }
             }
         }
-        let recording = Recording::new(self.tracer.clone(), label.clone());
+        let mut recording = Recording::new(self.tracer.clone(), label.clone());
+        match self.paid_lookup(PaidCall::Transcription, &label, &identity.sha256, &inputs)? {
+            Journaled::Served(recorded) => {
+                let outputs = recorded_outputs(&label, recorded)?;
+                recording.served(outputs.clone());
+                return replayed(&label, outputs);
+            }
+            Journaled::Record(journal_label) => recording.journal = Some((self.clone(), journal_label)),
+            Journaled::Off => {}
+        }
         Ok(live(label, file, audio, recording))
     }
 }
@@ -95,6 +111,18 @@ impl Runtime {
 /// The recorded segments, then the recorded error if the stream ended in
 /// one. A stream the program stopped reading replays the segments it read.
 pub(super) fn replayed(label: &str, recorded: Vec<serde_json::Value>) -> Result<TranscriptStream, RuntimeError> {
+    let failed = |message: String| RuntimeError::LocalModelFailed { model: label.to_string(), message };
+    let (segments, error) = recorded_transcript(label, recorded)?;
+    let mut items: Vec<Result<TranscriptSegment, RuntimeError>> = segments.into_iter().map(Ok).collect();
+    if let Some(message) = error {
+        items.push(Err(failed(message)));
+    }
+    Ok(Box::pin(futures::stream::iter(items)))
+}
+
+/// A recorded transcript's segments, and the error it ended in if it
+/// ended in one.
+pub(super) fn recorded_transcript(label: &str, recorded: Vec<serde_json::Value>) -> Result<(Vec<TranscriptSegment>, Option<String>), RuntimeError> {
     let failed = |message: String| RuntimeError::LocalModelFailed { model: label.to_string(), message };
     let [result] = recorded.as_slice() else {
         return Err(failed(format!("the recorded transcript has {} results, not one", recorded.len())));
@@ -106,12 +134,9 @@ pub(super) fn replayed(label: &str, recorded: Vec<serde_json::Value>) -> Result<
         .iter()
         .map(|segment| TranscriptSegment::from_json(segment).ok_or_else(|| failed("a recorded segment is not a segment".to_string())))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut items: Vec<Result<TranscriptSegment, RuntimeError>> = segments.into_iter().map(Ok).collect();
-    if result.get("end").and_then(serde_json::Value::as_str) == Some("error") {
-        let message = result.get("error").and_then(serde_json::Value::as_str).unwrap_or("the transcript failed").to_string();
-        items.push(Err(failed(message)));
-    }
-    Ok(Box::pin(futures::stream::iter(items)))
+    let error = (result.get("end").and_then(serde_json::Value::as_str) == Some("error"))
+        .then(|| result.get("error").and_then(serde_json::Value::as_str).unwrap_or("the transcript failed").to_string());
+    Ok((segments, error))
 }
 
 /// Decode and transcribe on a blocking thread, handing each segment over
@@ -136,10 +161,10 @@ fn live(label: String, file: Arc<WhisperModel>, audio: AudioInput, recording: Re
                     recording.finish("error", Some(message.clone()));
                     Some((Err(RuntimeError::LocalModelFailed { model: label, message }), (receiver, recording)))
                 }
-                None => {
-                    recording.finish("complete", None);
-                    None
-                }
+                None => match recording.complete() {
+                    Ok(()) => None,
+                    Err(error) => Some((Err(error), (receiver, recording))),
+                },
             }
         }
     });
@@ -194,11 +219,33 @@ struct Recording {
     segments: Vec<serde_json::Value>,
     started: std::time::Instant,
     finished: bool,
+    /// In a durable job: the runtime bound to it and the label to record
+    /// the transcript under when it ends complete.
+    journal: Option<(Runtime, String)>,
 }
 
 impl Recording {
     fn new(tracer: Tracer, label: String) -> Self {
-        Self { tracer, compare: None, label, segments: Vec::new(), started: std::time::Instant::now(), finished: false }
+        Self { tracer, compare: None, label, segments: Vec::new(), started: std::time::Instant::now(), finished: false, journal: None }
+    }
+
+    /// The transcript ended complete: record it in the job's journal,
+    /// when it runs in a job, then in the trace. A journal that cannot be
+    /// written is the transcript's failure.
+    fn complete(&mut self) -> Result<(), RuntimeError> {
+        let journaled = match self.journal.take() {
+            Some((runtime, label)) if !self.finished => runtime.paid_record(&label, vec![serde_json::json!({ "segments": self.segments, "end": "complete" })]),
+            _ => Ok(()),
+        };
+        self.finish("complete", None);
+        journaled
+    }
+
+    /// The transcript was served from the job's journal: its recorded
+    /// outputs are the trace's, and nothing more is recorded for it.
+    fn served(&mut self, outputs: Vec<serde_json::Value>) {
+        self.finished = true;
+        self.emit(outputs);
     }
 
     fn finish(&mut self, end: &str, error: Option<String>) {
@@ -215,6 +262,10 @@ impl Recording {
                 replay.compare_model_outputs(step, &self.label, recorded, vec![result.clone()]);
             }
         }
+        self.emit(vec![result]);
+    }
+
+    fn emit(&self, outputs: Vec<serde_json::Value>) {
         if !self.tracer.is_enabled() {
             return;
         }
@@ -222,8 +273,9 @@ impl Recording {
             ts_ms: now_ms(),
             run_id: self.tracer.run_id().to_string(),
             model: self.label.clone(),
-            outputs: vec![result],
+            outputs,
             latency_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            unusable: None,
         });
     }
 }

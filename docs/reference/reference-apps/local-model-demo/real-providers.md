@@ -33,5 +33,7 @@ CORVID_TEST_MOCK_LLM_RESPONSE=provider-neutral local inference with deterministi
 CORVID_MODEL=ollama:llama3.2
 ```
 
+`CORVID_TEST_MOCK_LLM` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../book/15-testing.md#test-switches).
+
 The mock returns the same `String` prompt result consumed by the Corvid program;
 the surrounding `LocalChatTurn` typed surface is unchanged.

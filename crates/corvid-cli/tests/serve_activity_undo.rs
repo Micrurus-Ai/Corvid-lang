@@ -53,6 +53,7 @@ fn serve(root: &Path) -> Served {
             .env("CORVID_SERVE_DATA_DIR", root.join("sessions"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .current_dir(root),
     );

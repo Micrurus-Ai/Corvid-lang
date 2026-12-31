@@ -10,6 +10,8 @@ agent main() -> Int:
     return numbers.gcd(18, 12)
 ```
 
+The name after `fn` is the Python function's own, so a function named like a word Corvid keeps for itself (`test`, `error`, `nothing`) cannot be imported as it is. Give it another name in the Python file, or add a line there that does: `check_stock = test`.
+
 Run `corvid run main.cor` with a Python-enabled CLI and a compatible Python installation. The example prints `6`. Direct imports run on the interpreter (`corvid run`, `corvid serve` and `corvid test`) and in a built program or built server (`corvid build`, `corvid build --target=server`), with the same answers, the same refusals and the same trace; see [Which Python a built program uses](#which-python-a-built-program-uses). Three builds still refuse a program that imports Python, by name: a library (`--target=cdylib` or `staticlib`), whose host calls it with no start of its own to check Python first; a call whose effects need approval, which runs on the interpreter until approval of a Python call moves into the runtime; and `--target=wasm`, because a browser has no Python to load. Install third-party modules on the deployment machine in the embedded interpreter's import path. Before the program does any work, `corvid run`, `corvid serve`, a built program and a built server check that Python, Corvid's Python plugin and every module the program imports (and every module its own Python files import at their top level) can be found, and refuse to start otherwise, naming what is missing and how to install it. The check runs none of the modules' code, and a replay skips it. Direct imports use synchronous Python functions. Values cross the boundary by copying, and Corvid checks the returned data against the declared type. A Python exception includes the function name and traceback. The import effect list applies to each member. Replay can supply the recorded result even when the module is absent. For an operation whose declared trust level requires approval, use the imported function's qualified name.
 
 ```corvid interp
@@ -25,6 +27,8 @@ agent main() -> Int:
 ```
 
 The approval statement shows the module, function and argument values to the reviewer. The following call executes after acceptance. Each approval covers one invocation with those argument values in the enclosing block. Bind computed arguments to locals first when both statements should use the same result.
+
+`corvid check` reads the Python files of your own that a program imports, without running them. A function whose name is nowhere in its file is warned about (`W0216`), with the name you may have meant. It does not look inside installed modules.
 
 ## Which Python a built program uses
 
@@ -43,21 +47,70 @@ library = "/opt/python3.12/lib/libpython3.12.so.1.0"
 - `CORVID_PYTHON_LIBRARY`, set where the program runs, overrides the line. It is the deployment's own choice, written down at the deployment.
 - On Windows a path names `python3.dll`. It is opened by its whole path before the plugin, so Windows uses that one and searches for no other.
 - An unknown key under `[python]` is refused, so a misspelt `library` is never ignored.
+- For a machine with no Python, `bundle = "<version>"` carries one beside the program instead; see [A built program that carries its own Python](#a-built-program-that-carries-its-own-python).
 
 `corvid build` puts what the program needs beside the binary, so the folder runs wherever it is copied. `corvid run --target native` places the same files beside its cached binary, by the same function:
 
 ```text
 target/
-  bin/main                 the program, or a built server's route runner
+  bin/main                 the program (a built server's route runner is bin/main-routes)
   bin/corvid.toml          with its [python] line
   bin/python/forecast.py   each of your project's Python files, at its path from the project
   lib/libcorvid_python.so  Corvid's Python plugin (corvid_python.dll on Windows, .dylib on macOS)
-  server/main              a built server, which starts bin/main for each request
+  server/main_server       a built server, which starts its route runner in bin/ for each request
 ```
+
+The server is named for the source file: `corvid build src/shop.cor --target=server` writes `target/server/shop_server` (`shop_server.exe` on Windows).
 
 The binary records each file's SHA-256. A file changed after the build is refused when the program starts: "`python/forecast.py` changed after this program was built; build it again". The build then prints what the machine that runs it needs: the Python declared, the plugin, each installed module the program imports, and each of its files with its checksum.
 
-A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses. It runs each request in its own process, so a request that calls Python starts Python and imports its modules each time. On one machine (4-core Xeon Silver 4208 under WSL2, Python 3.12, a debug build of Corvid, 2026-12-26, three requests each) a request that called `statistics.median` took 0.19 to 0.22 seconds, and one that called no Python 0.03 seconds. Keeping Python warm across requests is planned.
+A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses.
+
+**A built server starts Python once and keeps it**, as `corvid serve` does. A server whose program imports Python starts one Python when it starts, and every request sends its Python calls there. So:
+
+- A module is imported once. What it keeps between calls (a loaded model, a cache, a counter) is still there for the next request, on both servers.
+- Python calls take turns, one at a time, on both servers.
+- If the server's Python stops, the server says so on its error stream and starts it once more; what the modules held starts fresh. A call that was running when it stopped answers that Python is not available, and is never run twice.
+- What Python writes to `sys.stderr` goes to the server's log a whole line at a time, with the secrets the server knows replaced by `<redacted>`, on both servers. What Python prints to its standard output is passed on as it is.
+- A server whose program imports no Python starts nothing extra and needs no Python installed.
+
+**A Python file changed after the build.** The check of each file's SHA-256 is made when the server starts, not on each request:
+
+- A server started after the change refuses to start: "`python/forecast.py` changed after this program was built; build it again".
+- A server that is already running keeps a module it has imported. It does not use the changed file and does not refuse the request. Build again and start the new server to use the change.
+
+The file that is checked is the build's copy, `target/bin/python/forecast.py`. A change to the project's own `python/forecast.py` reaches a built server only through a new build. `corvid serve` reads the project's own file, and makes no such check.
+
+## A built program that carries its own Python
+
+For a machine with no Python at all, `corvid.toml` can ask the build to carry one:
+
+```toml
+[python]
+bundle = "3.12.8"
+```
+
+`corvid build` then fetches that exact standalone CPython (the python-build-standalone build `uv` installs), checks it against the SHA-256 Corvid pins for it, and unpacks it beside the binary:
+
+```text
+target/
+  bin/main
+  bin/corvid.toml          with bundle = "3.12.8"
+  bin/python/forecast.py
+  lib/libcorvid_python.so
+  python-3.12.8/           the standalone Python, about 78 MB unpacked on Linux
+```
+
+Copy the whole `target/` folder to the machine and run `bin/main`. The program opens the Python beside it and no other: it does not ask `python3`, and it reads its standard library from the bundle, not from a Python installed on that machine.
+
+- **Which versions.** Corvid pins each version it offers. Today that is 3.12.8, for Linux (x86-64 and ARM64) and macOS (x86-64 and ARM64). Another version is refused, listing the versions there are. Only Linux x86-64 has been run end to end so far.
+- **Windows is not built yet.** A bundle on Windows is refused by name; use `library` there for now.
+- **The standard library only, for now.** The bundle carries Python's standard library and your project's own files. Installing your project's locked packages into it is planned. Until then, a program that imports an installed package, such as `numpy`, is refused when it is built, naming the module, and you use `library` for a Python that has the package installed.
+- **No network.** The file is fetched over HTTPS once and kept in your cache folder (`CORVID_PYTHON_CACHE_DIR` moves it). With `CORVID_OFFLINE=1`, or on a machine with no network, download the file the error names, then build with `corvid build --python-from <file>`. That file is checked against the same pin; a different file is refused.
+- **`corvid run` keeps your own Python**, where your packages are installed: it runs the program on the interpreter and says so. `corvid run --target native` places the same bundle beside its cached binary, as `corvid build` does, and runs that.
+- `library` and `bundle` together are refused: declare one. A `bundle` line in a project whose program imports no Python is a warning, and nothing is fetched.
+- The build checks the bundle against the program by running the built program's own start check (`CORVID_PYTHON_CHECK=1`, which ends a built program after the check), so a module the bundle cannot serve stops the build, not the machine you copy it to.
+- A security fix to Python reaches your program by building it again with a newer pinned version.
 
 ## Your project's own Python file
 
@@ -131,11 +184,24 @@ The PyO3 bridge converts these types in both directions:
 | `Int` | `int` |
 | `Float` | `float` |
 | `Bool` | `bool` |
+| `Decimal` | `decimal.Decimal` |
 | `String` | `str` |
 | `List<T>` | `list` |
 | `Nothing` | `None` |
 | `Option<T>` | `Optional[T]` (None ↔ None) |
 | `type` (struct) | `dict` (or typed `dataclass` when the Python side declares one) |
+
+A `Decimal` is Python's own exact number, both ways, wherever it is: the
+value itself, a list's item, a map's value or a record's field.
+`cost * 2` is exact, and a function may return a `decimal.Decimal` or its
+text. Two things to know:
+
+- Compare it with a number, not with text: `cost == "12"` is false in
+  Python, with no error. Write `cost == 12`.
+- Do not mix it with a `float`: Python stops `cost * 1.05` with a
+  `TypeError`. Write `cost * Decimal("1.05")`.
+
+A function in `tools.py` receives a `Decimal` as its text.
 
 A value of the wrong type stops the run with an error that names the
 function. An exception stops it too, with Python's traceback, unless you

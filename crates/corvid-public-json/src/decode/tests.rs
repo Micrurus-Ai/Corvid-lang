@@ -14,7 +14,7 @@ use std::collections::HashSet;
 /// Values are tokens; `live` holds every token built and not yet
 /// consumed by a parent or discarded.
 #[derive(Default)]
-struct Counting {
+pub(super) struct Counting {
     next: u32,
     live: HashSet<u32>,
 }
@@ -744,4 +744,145 @@ fn a_number_too_large_to_hold_is_refused_where_it_is_read() {
     let uncertain = Type::Uncertain(Box::new(Type::Int));
     assert!(read(r#"{"value": 1, "confidence": 0.0}"#, &uncertain).is_ok());
     assert!(read(r#"{"value": 1, "confidence": 1e-500}"#, &uncertain).is_err());
+}
+
+/// What reading `text`, a JSON body, as `ty` gives: the refusal, or nothing.
+fn read_as_sent(text: &str, ty: &Type) -> Result<(), JsonDecodeError> {
+    let types = types();
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let sent = crate::sent_json::SentJson::read(text.as_bytes()).unwrap();
+    let mut builder = Counting::default();
+    let read = sent.reading(|json| decode_every_refusal(json, ty, &by_id, UnknownFields::Reject, &mut builder)).map(|_| ());
+    assert!(read.is_ok() || builder.live.is_empty(), "`{text}`: a refused value leaves nothing built");
+    read
+}
+
+/// `-0` is the whole number 0, and a field's rule is held on it: it is
+/// refused with the entry `0` gets, naming the number as it was sent.
+/// Before, the rule measured the number through a reading that had no
+/// whole number for `-0` (a `Value` holds it as the float `-0.0`), took
+/// that for nothing to measure, and the handler ran with 0.
+#[test]
+fn minus_zero_is_held_to_a_fields_range() {
+    let line = Type::Struct(DefId(1));
+    let zero = read_as_sent(r#"{"sku": "a", "quantity": 0}"#, &line).expect_err("0 is outside 1 to 99");
+    let minus_zero = read_as_sent(r#"{"sku": "a", "quantity": -0}"#, &line).expect_err("-0 is 0, outside 1 to 99");
+    assert_eq!(minus_zero.path, "quantity");
+    assert_eq!(minus_zero.rule.as_deref(), Some("between(1, 99)"));
+    assert_eq!((&minus_zero.expected, &minus_zero.why, &minus_zero.label), (&zero.expected, &zero.why, &zero.label));
+    assert_eq!(minus_zero.why.message(), "Write a number between 1 and 99.");
+    assert_eq!((minus_zero.found.as_str(), minus_zero.value_as_sent.as_deref()), ("-0", Some("-0")));
+    // Inside a list of records too, at its own path.
+    let order = read_as_sent(r#"{"id": 1, "lines": [{"sku": "a", "quantity": 1}, {"sku": "b", "quantity": -0}], "tags": {}}"#, &ORDER).expect_err("-0");
+    assert_eq!((order.path.as_str(), order.found.as_str()), ("lines[1].quantity", "-0"));
+}
+
+/// Every way a JSON number can be written, sent to an `Int` held to
+/// `between(1, 30)`, as a record's field, as an optional field and as an
+/// action's own parameter: it is the whole number it reads as and inside
+/// the range, or it is refused. None is taken unmeasured.
+#[test]
+fn every_number_shape_is_held_to_an_ints_range() {
+    const RANGE: &str = "Write a number between 1 and 30.";
+    const WHOLE: &str = "Write a whole number.";
+    const NO_POINT: &str = "Write a whole number, with no decimal point.";
+    // Whole numbers no `Int` holds, told the place's own range.
+    const TOO_LARGE: &[&str] = &["12345678901234567890123", "9223372036854775808", "1.0e400"];
+    let rule = Refinement::Between { min: 1, max: 30, message: None };
+    let mut n = field("n", Type::Int);
+    n.refinement = Some(rule.clone());
+    let mut maybe = field("maybe", Type::Option(Box::new(Type::Int)));
+    maybe.refinement = Some(rule.clone());
+    let pick = IrType { id: DefId(9), name: "Pick".into(), fields: vec![n], variants: vec![], span: Span::new(0, 0) };
+    let perhaps = IrType { id: DefId(10), name: "Perhaps".into(), fields: vec![maybe], variants: vec![], span: Span::new(0, 0) };
+    let by_id: HashMap<DefId, &IrType> = [(pick.id, &pick), (perhaps.id, &perhaps)].into_iter().collect();
+    let read = |text: String, ty: &Type, own_rule: Option<&Refinement>| {
+        let sent = crate::sent_json::SentJson::read(text.as_bytes()).unwrap();
+        let mut builder = Counting::default();
+        sent.reading(|json| decode_parameter_every_refusal(Some(json), ty, own_rule, &by_id, UnknownFields::Reject, &mut builder)).map(|_| ())
+    };
+    for (number, told) in [
+        ("1", None),
+        ("30", None),
+        ("-0", Some(RANGE)),
+        ("0", Some(RANGE)),
+        ("31", Some(RANGE)),
+        ("-1", Some(RANGE)),
+        ("-0.0", Some(NO_POINT)),
+        ("0.0", Some(NO_POINT)),
+        ("30.0", Some(NO_POINT)),
+        ("31.0", Some(NO_POINT)),
+        ("1e0", Some(WHOLE)),
+        ("1E+0", Some(WHOLE)),
+        ("-0e0", Some(WHOLE)),
+        ("2.5", Some(WHOLE)),
+        ("12345678901234567890123", Some(RANGE)),
+        ("9223372036854775808", Some(RANGE)),
+        ("1.0e400", Some(RANGE)),
+    ] {
+        let as_field = read(format!(r#"{{"n": {number}}}"#), &Type::Struct(DefId(9)), None);
+        let as_optional_field = read(format!(r#"{{"maybe": {number}}}"#), &Type::Struct(DefId(10)), None);
+        let as_parameter = read(number.to_string(), &Type::Int, Some(&rule));
+        let as_optional_parameter = read(number.to_string(), &Type::Option(Box::new(Type::Int)), Some(&rule));
+        for (place, read) in [("a field", as_field), ("an optional field", as_optional_field), ("a parameter", as_parameter), ("an optional parameter", as_optional_parameter)] {
+            assert_eq!(read.as_ref().err().map(|error| error.why.message()).as_deref(), told, "`{number}` as {place}");
+            if told == Some(RANGE) && !TOO_LARGE.contains(&number) {
+                let error = read.unwrap_err();
+                assert_eq!((error.rule.as_deref(), error.found.as_str()), (Some("between(1, 30)"), number), "`{number}` as {place}");
+            }
+        }
+    }
+    // An optional value that was not sent, or sent as `null`, passes.
+    assert!(read("{}".to_string(), &Type::Struct(DefId(10)), None).is_ok());
+    assert!(read("null".to_string(), &Type::Option(Box::new(Type::Int)), Some(&rule)).is_ok());
+}
+
+/// The rule's check reads a number the way the decoder does, whatever
+/// holds it: a `Value` that was not read from text holds `-0` as the float
+/// `-0.0`, which is no `Int`, and the check refuses it as the decoder does
+/// and never passes it unmeasured.
+#[test]
+fn a_number_an_int_does_not_read_is_never_passed_by_its_rule() {
+    let rule = Refinement::Between { min: 1, max: 30, message: None };
+    let mut n = field("n", Type::Int);
+    n.refinement = Some(rule.clone());
+    for unread in [json!(-0.0), json!(0.0), json!(2.5), json!(1e30), json!(u64::MAX)] {
+        let mut builder = Counting::default();
+        let decoded = decode(&unread, &Type::Int, &HashMap::new(), UnknownFields::Reject, &mut builder).expect_err("no Int");
+        let by_field = super::refinement_violation("n", &n, &unread).unwrap_or_else(|| panic!("{unread} was passed unmeasured"));
+        let by_parameter = super::parameter_refinement_violation(&Type::Int, Some(&rule), &unread).unwrap_or_else(|| panic!("{unread} was passed unmeasured"));
+        assert_eq!((&by_field.found, &by_field.why), (&decoded.found, &decoded.why), "{unread}");
+        assert_eq!((&by_parameter.found, &by_parameter.why), (&decoded.found, &decoded.why), "{unread}");
+        assert_eq!(by_field.rule, None, "{unread}: refused as no whole number, not by the rule");
+    }
+    assert!(super::refinement_violation("n", &n, &json!(30)).is_none());
+    assert_eq!(super::refinement_violation("n", &n, &json!(0)).and_then(|refused| refused.rule).as_deref(), Some("between(1, 30)"));
+}
+
+/// A `Decimal` arrives as its text and is measured by its digits: zero
+/// however it is written is outside `between(1, 30)`, and so is a number
+/// a hair over the range or far too long for a float to tell apart.
+#[test]
+fn every_number_shape_is_held_to_a_decimals_range() {
+    let decimal = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+    let rule = Refinement::DecimalBetween { min: decimal("1"), max: decimal("30"), message: None };
+    let mut amount = field("amount", Type::Decimal);
+    amount.refinement = Some(rule.clone());
+    for inside in ["1", "1.0", "30", "30.0", "30.000", "5"] {
+        assert!(super::refinement_violation("amount", &amount, &json!(inside)).is_none(), "{inside}");
+        assert!(super::parameter_refinement_violation(&Type::Decimal, Some(&rule), &json!(inside)).is_none(), "{inside}");
+    }
+    for outside in ["-0", "0", "-0.0", "0.0", "0.999", "31", "31.0", "30.000000000000000000001", "12345678901234567890123"] {
+        let refused = super::refinement_violation("amount", &amount, &json!(outside)).unwrap_or_else(|| panic!("{outside} was passed unmeasured"));
+        assert_eq!(refused.why.message(), "Write a number between 1 and 30.", "{outside}");
+        assert!(super::parameter_refinement_violation(&Type::Decimal, Some(&rule), &json!(outside)).is_some(), "{outside}");
+    }
+    // A number where an amount's text is wanted is refused before any
+    // rule, and named as it was sent, never as the float it was read
+    // into: `-0` is not `-0.0`, and a long number keeps its digits.
+    for number in ["-0", "0", "30.0", "30.000000000000000000001", "12345678901234567890123", "1.0e400"] {
+        let error = read_as_sent(number, &Type::Decimal).expect_err(number);
+        assert_eq!(error.why, Why::NotA(Kind::AmountAsText), "{number}");
+        assert_eq!(error.found, format!("the number {number}; a Decimal is written as a string, such as \"19.99\", so no digit is lost"), "{number}");
+    }
 }

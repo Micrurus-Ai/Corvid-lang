@@ -1,0 +1,106 @@
+name: full-ci added
+
+# Adding the `full-ci` label to a pull request runs its full suite now,
+# not at its next push.
+#
+# Each workflow that calls changed-code.yml decides once, early in its run,
+# whether a pull request runs the full suite, by reading the pull request's
+# labels as they are then. A label added after that decision was missed
+# until the next push, and the run's checks still read green on the short
+# check alone. This workflow closes that gap: when `full-ci` is added, it
+# finds each such run for the pull request's newest commit, and for one
+# that decided without the label it stops the run and runs it again, so
+# the decision is made anew and sees the label.
+#
+# A run that has not decided yet is waited for, then judged the same way;
+# a run that already saw the label is left alone, so `gh pr create --label
+# full-ci`, whose label lands as the pull request opens, costs nothing.
+# Any other label ends this workflow at once. The workflows to look at are
+# read from the repository, every one that calls changed-code.yml, so a new
+# caller needs no change here.
+#
+# A pull request from a fork cannot be re-run from its own event (its token
+# is read-only); this says so, and a maintainer's push runs it in full.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
+
+# One at a time per pull request; a second `full-ci` added while the first
+# is acting waits, then finds the runs already decided with the label.
+concurrency:
+  group: full-ci-added-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    name: run the full suite now
+    if: github.event.label.name == 'full-ci' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      # The workflow files of the base, never the pull request's own: only
+      # the names of the workflows are read.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/workflows
+      - name: Re-run each run that decided without the label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ "$FORK" = "true" ]; then
+            echo "::notice title=full-ci::a pull request from a fork cannot be re-run from its own event; push to it, or re-run its workflows by hand, to run the full suite"
+            exit 0
+          fi
+          decide_suffix='documentation alone, or code'
+          # A line that starts with `uses:` calls it; this file's own search
+          # for that text does not.
+          for path in $(grep -lE '^[[:space:]]*uses: \./\.github/workflows/changed-code\.yml' .github/workflows/*.yml); do
+            workflow=$(basename "$path")
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$HEAD_SHA" --event pull_request --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -z "$run" ]; then
+              echo "$workflow: no run for $HEAD_SHA yet; when it starts it reads the label itself"
+              continue
+            fi
+            # Wait for the run's decision, at most 20 minutes.
+            decide=
+            for _ in $(seq 1 120); do
+              decide=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs --jq ".jobs[] | select(.name | endswith(\"$decide_suffix\")) | select(.status == \"completed\") | .databaseId" | head -n 1)
+              [ -n "$decide" ] && break
+              [ "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status --jq .status)" = "completed" ] && break
+              sleep 10
+            done
+            # The finished job's own log, which can be read while the rest
+            # of its run goes on (`gh run view --log` waits for the whole
+            # run). It is fetched with curl: a log holds terminal escape
+            # codes, which `gh api` refuses to print without a flag older
+            # releases of gh lack. A decision that cannot be read stops
+            # this job, naming the run, and stops nothing else.
+            if [ -n "$decide" ]; then
+              if ! log=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$decide/logs"); then
+                echo "::error title=full-ci::$workflow: the decision of run $run (job $decide) could not be read; re-run that workflow by hand to run the full suite"
+                exit 1
+              fi
+              if printf '%s\n' "$log" | grep -qE '[0-9]Z labels now:.*\bfull-ci\b'; then
+                echo "$workflow: run $run already decided with full-ci; left alone"
+                continue
+              fi
+            fi
+            echo "$workflow: run $run decided without full-ci; running it again"
+            if [ "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status --jq .status)" != "completed" ]; then
+              gh run cancel "$run" --repo "$GITHUB_REPOSITORY" || true
+              for _ in $(seq 1 60); do
+                [ "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status --jq .status)" = "completed" ] && break
+                sleep 5
+              done
+            fi
+            gh run rerun "$run" --repo "$GITHUB_REPOSITORY"
+            echo "- \`$workflow\`: run $run is running again with the full suite" >> "$GITHUB_STEP_SUMMARY"
+          done

@@ -22,11 +22,12 @@ def check_response(url):
         'alt="Green circle trail marker" width="24" height="24"><figcaption>Follow this marker to the lookout.</figcaption></figure>',
         '<p><em>Estimated</em> walking time: <time datetime="PT45M">45 minutes</time></p>',
         '<ol start="1"><li>Bridge</li><li value="3">Lookout</li></ol>',
+        '<div role="region" aria-label="Distances from the trailhead" tabindex="0" data-corvid-table>'
         "<table><caption>Distances from the trailhead</caption>",
         '<th scope="col">Stop</th><th scope="col">Distance</th>',
         '<tr><th scope="row">Bridge</th><td><data value="1000"><abbr title="1 kilometre">1 km</abbr></data></td></tr>',
         '<tr><th scope="row">Lookout</th><td><data value="3000"><abbr title="3 kilometres">3 km</abbr></data></td></tr>'
-        '</tbody></table></section>',
+        '</tbody></table></div></section>',
         '<section aria-labelledby="packing"><h2 id="packing">Packing note</h2>',
         '<div data-trail-note="Bring water"><aside aria-label="Suggested supplies">'
         '<details open><summary>Packing checklist</summary>'
@@ -75,14 +76,23 @@ def check_browser(url, channel):
         footer = page.get_by_role("contentinfo")
         expect(footer.get_by_role("link", name="Back to route")).to_have_attribute("href", "#route")
         main = page.get_by_role("main")
+        # First in `main`, the page's live region, empty and taking no room.
         assert main.locator(":scope > *").evaluate_all("nodes => nodes.map(n => n.localName)") == [
-            "section", "section"
+            "p", "section", "section"
         ]
+        notice = main.locator(":scope > p[aria-live=polite][data-corvid-notice]")
+        expect(notice).to_be_empty()
+        assert notice.bounding_box()["height"] == 0
         expect(main.get_by_role("heading")).to_have_text(["Route", "Packing note", "Current note"])
         route = main.get_by_role("region", name="Route", exact=True)
         assert route.locator(":scope > *").evaluate_all("nodes => nodes.map(n => n.localName)") == [
-            "h2", "figure", "p", "ol", "table"
+            "h2", "figure", "p", "ol", "div"
         ]
+        # The table is in a region of its own, named by its caption, that a
+        # keyboard reaches and scrolls when the table is wider than the page.
+        region = route.get_by_role("region", name="Distances from the trailhead", exact=True)
+        expect(region).to_have_attribute("tabindex", "0")
+        expect(region.locator(":scope > table")).to_have_count(1)
         expect(route.locator('time[datetime="PT45M"]')).to_have_text("45 minutes")
         expect(route.locator("p > em")).to_have_text("Estimated")
         figure = route.get_by_role("figure")

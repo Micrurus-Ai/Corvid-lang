@@ -36,7 +36,7 @@ table Item:
 
 A `table` is a type whose rows are stored. `key id: Int numbered` lets the table number each new row. A `choice` is a value that is one of the names listed. `Option<Kind>` is a kind or nothing.
 
-The words after `where` are rules. A value that breaks one is refused wherever it comes from: a form, a JSON request, or your own code.
+The words after `where` are rules. A value that breaks one is refused wherever it comes from. A form or a JSON request is answered with what to fix. A value your own code computes stops the request instead, because the line that built it is at fault; when the value is a person's that your code only tidied, ask the rule first, with `Item.name.check(value)`, and answer them: see [Types](05-types.md#ask-a-rule-before-storing).
 
 Create the table with two commands. The first writes a file of SQL for you to read; the second applies it.
 
@@ -79,7 +79,7 @@ A `prompt` is a function a model answers. It returns a `Kind`, so the answer is 
 {"asked":"An office lends this item to colleagues. Is it a Book, a Tool, a Cable or Other: \"Cordless drill\"","answer":"Tool"}
 ```
 
-A question nobody recorded has no answer. `try ... else None` says what to do then: store the item with no kind. Without it the request fails, and the server's log shows the question and the line to add. A recorded answer is read without restarting the server.
+A question nobody recorded has no answer. `try ... else None` says what to do then: store the item with no kind. Without it the request fails, and the server's log shows the question and the line to add. `corvid serve` reads a recorded answer you add without a restart. A server you built with `corvid build --target server` reads the copy of `answers/` that the build placed in `target/bin/answers/`, so it uses a new answer after you build again; [recorded answers](../reference/recorded-answers.md#a-built-program-or-server) has the other ways.
 
 **With a key**, a model answers anything a person types. Set `ANTHROPIC_API_KEY` (or another provider's) and `CORVID_MODEL`, and remove `answers = "recorded"` from `corvid.toml`. More in [recorded answers](../reference/recorded-answers.md) and [Prompts](11-prompts.md).
 
@@ -172,7 +172,9 @@ calc item_row(item: Item, can_remove: Bool) -> List<View>:
 
 `form_for(add_item, "Add to shelf")` draws the form for an action: one field for each field of `NewItem`, with the rules a browser can check itself. `button_for(remove_item, item.id, "Remove")` is one button that calls an action with a value. Neither needs HTML, and renaming a field of `NewItem` is a compile error at the form. When the action refuses what a person sent, the form comes back holding what they typed, with the reason under each refused field.
 
-A page is a list of views: `ui.h1`, `ui.table`, `ui.section`, `ui.link`. A `route` serves it. The public page is at `/`; the keeper's page asks for a signed-in person and so can read `actor`. More in [Browser views](19-browser-views.md#serving-a-form-and-its-result).
+A page is a list of views: `ui.h1`, `ui.table`, `ui.section`, `ui.link`. A `route` serves it. The public page is at `/`; the keeper's page asks for a signed-in person and so can read `actor`.
+
+The server says once what language its pages are written in: `page language: "en"`. Each page is then sent with `lang="en"`, so a screen reader reads it in the right voice. Leave the line out and `corvid check` warns that the pages do not say their language (`W0702`). More in [Browser views](19-browser-views.md#serving-a-form-and-its-result).
 
 ## 8. A test
 
@@ -316,11 +318,14 @@ agent shelf_page(can_remove: Bool) -> String:
     listing = ui.table("On the shelf", columns, rows)
     adding = ui.section("add", "Add something to the shelf", [View(form_for(add_item, "Add to shelf"))])
     links = ui.paragraph([ui.link("Keeper's view (sign in)", "/keeper")])
-    return ui.page_in_language("en", "Lending shelf", [ui.h1("Lending shelf"), listing, adding, links])
+    return ui.page("Lending shelf", [ui.h1("Lending shelf"), listing, adding, links])
 
 traces: none
 
 server lending_shelf:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html:
         return shelf_page(false)
 
@@ -335,6 +340,8 @@ test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
     assert kind_name(kind_of("Cordless drill")) == "Tool"
     assert kind_name(kind_of("something nobody recorded")) == "Not sorted yet"
 ```
+
+`traces: none` is about the program once it is served: `corvid serve` and the server you build keep no record of what people sent. The commands you run on your own machine still save what they ran, values included, under `target/trace`: `corvid run`, `corvid test` and `corvid act`. `corvid new` keeps that folder out of git. Set `CORVID_TRACE_DISABLE=1` in the environment and they save nothing. [What is recorded, and how to turn it off](../guides/observability.md#what-is-recorded-and-how-to-turn-it-off) lists every command.
 
 ## Not yet
 

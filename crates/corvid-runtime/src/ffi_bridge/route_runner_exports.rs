@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+use corvid_public_json::UnknownFields;
 use corvid_public_json::refused_input::{error_code, one_line_because, Refused, RefusedInput, Sent, WhichRules, Why};
 use corvid_public_json::request_text::{field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
@@ -299,11 +300,19 @@ pub(super) struct RouteEntry {
     /// written on a page that does not say its own.
     #[serde(default)]
     page_language: Option<String>,
+    /// How long its request may run, as its server, route or action
+    /// declares it.
+    #[serde(default = "undeclared_limit")]
+    pub(super) limit: corvid_ast::RequestLimit,
     /// The route's `verified` clause, when it is a provider's signed call.
     #[serde(default)]
     verified: Option<super::webhook_delivery_exports::VerifiedEntry>,    /// The route's upload policy, when it takes `body Upload<Format>`.
     #[serde(default)]
     upload: Option<super::upload_route_exports::UploadEntry>,
+}
+
+fn undeclared_limit() -> corvid_ast::RequestLimit {
+    corvid_ast::RequestLimit::Undeclared
 }
 
 impl RouteEntry {
@@ -320,6 +329,18 @@ impl RouteEntry {
     /// What it declares with `@approval`, when it does.
     pub(super) fn approval(&self) -> Option<&super::approval_wait_exports::ApprovalEntry> {
         self.approval.as_ref()
+    }
+
+    /// Where a refusal its handler returns says the fields were sent, by
+    /// the rule `corvid serve` follows: a posted form, or else the body of
+    /// a request that has one, or else the query.
+    fn sent(&self) -> Sent {
+        let method = self.route.split(' ').next().unwrap_or("");
+        match (&self.form, method) {
+            (Some(_), _) => Sent::Form,
+            (None, "GET" | "DELETE" | "HEAD") => Sent::Query,
+            (None, _) => Sent::Body,
+        }
     }
 }
 
@@ -385,8 +406,25 @@ pub(super) fn returned_error_status(answer: &serde_json::Value) -> Option<u16> {
     request.table.routes[request.route].returned_error.as_ref()?.for_answer(answer)
 }
 
+/// The refused input the running entry's answer is given, with its status,
+/// when the answer is a returned refusal (`Type.field.check(value)`), by
+/// the rule `corvid serve` answers from
+/// (`corvid_public_json::returned_refusal`); `sent` is how the request's
+/// input was sent. `None` when the answer is not one.
+pub(super) fn returned_refusal(answer: &serde_json::Value, sent: Sent) -> Option<(u16, RefusedInput)> {
+    let request = REQUEST.get()?;
+    let returned = request.table.routes[request.route].returned_error.as_ref()?;
+    let status = returned.for_answer(answer)?;
+    returned.refused_input(answer, sent).map(|refused| (status, refused))
+}
+
+/// Whether this run serves a request: the route runner selected its route.
+pub(super) fn serving() -> bool {
+    REQUEST.get().is_some()
+}
+
 pub(super) fn stop(message: String) -> ! {
-    eprintln!("corvid: {message}");
+    say!("corvid: {message}");
     super::process_end::end_process(1)
 }
 
@@ -441,12 +479,22 @@ fn record_refusal(status: u16, body: &[u8]) {
     }
 }
 
-/// Read the line with a form route's media type, and answer `415` when it
-/// is not a form's, recorded in the run.
-fn refuse_a_form_of_another_media_type() {
+/// The line with a form route's media type, which the server writes ahead
+/// of the form.
+pub(super) fn read_media_type_line() -> String {
     use std::io::BufRead;
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's media type could not be read: {error}")));
+    line
+}
+
+/// Answer `415` when a form route's media type is not a form's, recorded
+/// in the run.
+fn refuse_a_form_of_another_media_type() {
+    let line = match super::webhook_delivery_exports::media_type_line() {
+        Some(line) => line.to_string(),
+        None => read_media_type_line(),
+    };
     let media_type = line.split(';').next().unwrap_or("").trim();
     if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
         use corvid_public_json::action_input_refusals::{unsupported_media_type, EXPECTED_FORM_MEDIA_TYPE};
@@ -469,6 +517,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
     // The private directory a server that keeps nothing asks for at start.
     super::private_dir_exports::make_when_asked();
+    // A job of the server's start: end the calls of ended starts, or of
+    // its own as it stops.
+    super::server_start_exports::run_when_asked();
     // The server asked, once at start, whether this machine has what the
     // program's Python calls need. The runtime checked as it was built and
     // stopped this run, naming what is missing, if it does not.
@@ -476,6 +527,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         super::state::not_a_run();
         super::process_end::end_process(0);
     }
+    // The runner the server keeps to hold Python for every request, which
+    // made the same check as it started.
+    super::python_host_exports::serve_when_asked();
     // A sign-in request, or the server's check at start, is answered here
     // and ends the run.
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
@@ -545,6 +599,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // A held request run again once approved, with its held arguments.
     if let Some(route) = super::held_run_exports::select(&table) {
         ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
+        // The approved request runs again with its whole limit.
+        super::request_deadline::start(table.routes[route].limit);
         if REQUEST.set(Request { route, path: HashMap::new(), query: HashMap::new(), table, caller: None, action: None }).is_err() {
             stop("internal compiler error: a route runner selected its route twice".into());
         }
@@ -563,6 +619,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
+    // Its clock starts as its runner selects it (`request_deadline`).
+    super::request_deadline::start(table.routes[route].limit);
     let label = table.routes[route].route.clone();
     // A live entry's authorization is answered here and ends the run; a
     // live evaluation runs as the caller its question carries.
@@ -620,7 +678,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // A provider's signed call is checked over the bytes that arrived
     // before anything reads them, as `corvid serve` checks it.
     if let Some(verified) = request().table.routes[route].verified.as_ref() {
-        super::webhook_delivery_exports::verify_delivery(&label, verified);
+        super::webhook_delivery_exports::verify_delivery(&label, verified, request().table.routes[route].form.is_some());
     }
     route as i64
 }
@@ -655,6 +713,12 @@ struct SignInRequest {
 /// store under `CORVID_SERVE_DATA_DIR`, with each provider's credentials
 /// read from the environment, refused by name when one is missing.
 pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::context::AuthContext, String> {
+    sign_in_context_saying(table).map(|(ctx, _)| ctx)
+}
+
+/// [`sign_in_context`], and whether its session cookie was left unmarked
+/// because the server is reached over plain HTTP on this computer.
+fn sign_in_context_saying(table: &RouteTable) -> Result<(crate::sign_in::context::AuthContext, bool), String> {
     let identity = table
         .identity
         .as_ref()
@@ -662,7 +726,21 @@ pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::cont
         .ok_or_else(|| "this program declares no `identity` block, so it signs no one in".to_string())?;
     let data_dir = crate::data_dir::from_environment()?
         .ok_or_else(|| "signing in keeps sessions under CORVID_SERVE_DATA_DIR, which is not set".to_string())?;
-    crate::sign_in::context::AuthContext::from_identity(identity, Some(&data_dir), crate::sign_in::dev::asked_by_the_server())
+    // Signing in trusts what the carried configuration's `[http] trust`
+    // names, as the server's runtime does.
+    let trust = super::tokio_handle::carried_http_trust(crate::llm::answer_source::carried_config())?;
+    let mut ctx = crate::sign_in::context::AuthContext::from_identity(identity, Some(&data_dir), crate::sign_in::dev::asked_by_the_server(), &trust)?;
+    let unmarked = cookie_left_unmarked_here(&mut ctx);
+    Ok((ctx, unmarked))
+}
+
+/// Leave the session cookie unmarked where the server is reached over plain
+/// HTTP on this computer, by `corvid serve`'s rule, from the address the
+/// server was told to listen on and its public address; say whether it was.
+fn cookie_left_unmarked_here(ctx: &mut crate::sign_in::context::AuthContext) -> bool {
+    use crate::sign_in::plain_http_here::{leave_the_cookie_unmarked_here, SERVER_LISTEN_ENV};
+    let Ok(listen) = std::env::var(SERVER_LISTEN_ENV) else { return false };
+    leave_the_cookie_unmarked_here(ctx, &listen, std::env::var("CORVID_PUBLIC_URL").ok().as_deref())
 }
 
 /// The server's check as it starts with `--dev-sign-in`: refused, with
@@ -675,16 +753,19 @@ pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::cont
 fn check_dev_sign_in(table: &RouteTable) -> ! {
     let env = |key: &str| std::env::var(key).ok();
     let listen = env("CORVID_DEV_SIGN_IN_LISTEN").unwrap_or_default();
-    if let Some(reason) = crate::sign_in::dev::refusal(&listen, env("CORVID_PUBLIC_URL").as_deref()) {
-        eprintln!("{reason}");
+    // The address it was told, and the one it was given for it: a name can
+    // stand for another machine's address than it says.
+    let bound = env("CORVID_DEV_SIGN_IN_BOUND");
+    let public_url = env("CORVID_PUBLIC_URL");
+    let refused = crate::sign_in::dev::refusal(&listen, public_url.as_deref()).or_else(|| crate::sign_in::dev::refusal(bound.as_deref()?, None));
+    if let Some(reason) = refused {
+        say!("{reason}");
         super::process_end::end_process(1)
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
         let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
-        // A server that keeps nothing removes its directory when it stops,
-        // so what the page makes ends with it, as if kept in memory.
-        let store = ctx.dev_sign_in.as_ref().and_then(|dev| dev.store.clone()).filter(|_| !crate::data_dir::keeps_nothing());
-        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), store.as_deref()));
+        let kept = ctx.dev_sign_in.as_ref().and_then(|dev| dev.kept_after_stop());
+        println!("{}", crate::sign_in::dev::warning(&bound.unwrap_or(listen), kept));
     }
     super::process_end::end_process(0)
 }
@@ -711,14 +792,28 @@ fn check_sign_in(table: &RouteTable) -> ! {
     }
     if !unset.is_empty() {
         for (name, what) in unset {
-            eprintln!("{}", crate::sign_in::provider::setting_not_set(&name, &what));
+            say!("{}", crate::sign_in::provider::setting_not_set(&name, &what));
         }
         super::process_end::end_process(1)
     }
-    match sign_in_context(table) {
-        Ok(_) => super::process_end::end_process(0),
+    match sign_in_context_saying(table) {
+        Ok((ctx, unmarked)) => {
+            // A provider sends people back to the server's public address,
+            // never one taken from a request, by `corvid serve`'s rule.
+            let listen = env(crate::sign_in::plain_http_here::SERVER_LISTEN_ENV).unwrap_or_default();
+            let public_url = env(crate::sign_in::public_address::PUBLIC_URL_ENV);
+            if let Some(reason) = crate::sign_in::public_address::refusal(!ctx.providers.is_empty(), &listen, public_url.as_deref()) {
+                say!("{reason}");
+                super::process_end::end_process(1)
+            }
+            // The server says, as it starts, when the cookie is not marked.
+            if unmarked {
+                println!("{}", crate::sign_in::plain_http_here::NOTE);
+            }
+            super::process_end::end_process(0)
+        }
         Err(reason) => {
-            eprintln!("corvid: {reason}");
+            say!("corvid: {reason}");
             super::process_end::end_process(1)
         }
     }
@@ -733,7 +828,7 @@ fn check_tables(table: &RouteTable) -> ! {
     let server = std::env::var("CORVID_SERVER_NAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "this server".to_string());
     match super::start_tables::refusal(&table.checked_tables, &table.declared_schemas, &server) {
         Some(refusal) => {
-            eprintln!("{refusal}");
+            say!("{refusal}");
             super::process_end::end_process(1)
         }
         None => super::process_end::end_process(0),
@@ -759,7 +854,7 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let answer = match request.route.as_str() {
         // `next`, the page to return to once signed in, as `corvid serve`
         // keeps it.
-        "login" => crate::sign_in::dev::login(&ctx, &request.provider, host, take("next").as_deref()),
+        "login" => crate::sign_in::dev::login(&ctx, &request.provider, take("next").as_deref()),
         "dev" if request.method == "POST" => {
             let posted = request.body.as_deref().unwrap_or_default();
             let fields: Vec<(String, String)> = corvid_text::form_values(posted)
@@ -769,14 +864,14 @@ fn answer_sign_in(table: &RouteTable) -> ! {
                 .collect();
             let signed_in = crate::sign_in::dev::sign_in(&ctx, host, request.origin.as_deref(), cookie, &fields);
             if let Some(said) = signed_in.said {
-                eprintln!("corvid server: {said}");
+                say!("corvid server: {said}");
             }
             signed_in.answer
         }
         "dev" => crate::sign_in::dev::page(&ctx, take("next").as_deref(), host, request.origin.as_deref()),
         "callback" => {
             let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
-            answers::callback(&ctx, &request.provider, query, host, cookie)
+            answers::callback(&ctx, &request.provider, query, cookie)
         }
         "logout" => answers::logout(&ctx, cookie),
         "session" => answers::session(&ctx, cookie),
@@ -942,6 +1037,7 @@ pub(super) fn answer_envelope_at(status: u16, location: Option<String>, body: Va
 }
 
 fn write_envelope(status: u16, location: Option<String>, body: Value) {
+    super::request_deadline::answer_or_wait();
     let answer = crate::sign_in::answers::SignInAnswer { status, location, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
     use std::io::Write;
     let mut out = std::io::stdout().lock();
@@ -1095,8 +1191,8 @@ pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>
 
 /// The refusal of `field` of request text `sent`, refused for `why`, as
 /// `corvid serve` writes it: the first text sent under its name, and the
-/// type it holds. `shown_as` is the field's `shown as`, which its entry's
-/// label says; `None` names it from its name.
+/// type it holds. `shown_as` is what a page calls the field, which its
+/// entry's label says; `None` makes it from `field`.
 pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, why: Why, rule: &str, shown_as: Option<&str>) -> Refused {
     let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
     Refused::text_refused(sent, field, why, raw, rule, shown_as)
@@ -1131,6 +1227,7 @@ pub(super) unsafe fn text_record(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -1140,14 +1237,24 @@ pub(super) unsafe fn text_record(
     // A value left to a calc rule is listed under the record's own name:
     // the rule's refusal names its field by it (`Order.sku`).
     let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
+    let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
+    let types_by_id = read_plan.types_by_id();
+    // A form and a query are read by each field's JSON key, by the rule
+    // `corvid serve` reads them by. The plan holds the keys and reads the
+    // record by them.
+    let given = &*corvid_public_json::request_names::under_their_keys(given, &declared);
+    let called = |name: &str| declared.iter().find(|field| field.name == name).map_or(name, |field| field.key()).to_string();
+    let fields: Vec<QueryField> = fields.iter().map(|field| QueryField { name: called(&field.name), shape: field.shape }).collect();
     let mut record = serde_json::Map::new();
     let mut refused: Vec<Refused> = Vec::new();
-    for field in fields {
+    for field in &fields {
         if refused.len() >= corvid_public_json::MOST_REFUSED {
             break;
         }
-        let declared = declared.iter().find(|declared| declared.name == field.name);
-        let type_name = declared.map(|declared| declared.ty.display_name()).unwrap_or_default();
+        let declared = declared.iter().find(|declared| declared.key() == field.name);
+        // Named as the JSON decoder names it, as `corvid serve` does: a
+        // choice by its declared name, an `Option<Int>` as the `Int` read.
+        let type_name = declared.map(|declared| corvid_public_json::text_type_name(&declared.ty, &types_by_id)).unwrap_or_default();
         // Text not of the field's shape, or JSON not a value of its type
         // (a `Decimal`'s or a time's exact text, a choice's variant), is
         // refused at the field, as serve refuses it, so every such field
@@ -1162,7 +1269,8 @@ pub(super) unsafe fn text_record(
         let value = match read {
             Ok(value) => value,
             Err(why) => {
-                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.and_then(|declared| declared.label.as_deref())));
+                let why = why.in_a_place_held_to(declared.and_then(|declared| declared.refinement.as_ref()));
+                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.map(|declared| declared.shown_label()).as_deref()));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
                 continue;
@@ -1172,7 +1280,7 @@ pub(super) unsafe fn text_record(
         // reading calls, so the next field is read too. A value left to a
         // calc rule is listed, in its public JSON form, for when another
         // field is refused.
-        if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &field.name, declared, &value)) {
+        if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &corvid_public_json::request_names::path_in_request_text(&field.name), declared, &value)) {
             // The one text sent, or none for a list, which the rule
             // measures as a whole.
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
@@ -1182,8 +1290,13 @@ pub(super) unsafe fn text_record(
         }
         record.insert(field.name.clone(), value);
     }
+    // A form's fields nobody declared come last, as `corvid serve` lists
+    // them; a query has none refused.
+    let declares = |name: &str| fields.iter().any(|field| field.name == name);
+    refused.extend(corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &record_name, declares));
+    refused.truncate(corvid_public_json::MOST_REFUSED);
     // `detail` is made from the list, and names the first refused field
-    // by its name whether or not it has a `shown as`.
+    // as it is sent, whether or not it has a `shown as`.
     if let Some(input) = RefusedInput::new(kind, refused) {
         return Err(input);
     }
@@ -1200,12 +1313,13 @@ pub(super) unsafe fn text_record_leaving_rules(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
     not_checked: fn(&str) -> !,
 ) -> i64 {
-    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, plan, plan_len, typeinfos) });
+    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, unknown, plan, plan_len, typeinfos) });
     match read {
         Ok(bits) => bits,
         Err(refused) => unsafe {
@@ -1229,7 +1343,7 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
     // Decoded with its calc rules left to the runner, which runs them next.
-    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, UnknownFields::Ignore, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
     unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, Sent::Query) };
     query
 }
@@ -1279,18 +1393,29 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");
-        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+        // A field nobody declared is refused, except in a verified
+        // delivery, whose provider adds fields without notice.
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, unknown, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
         unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, Sent::Form) };
         return form;
     }
     // Read keeping each number's text, so a refused number is answered as
     // it was sent, as `corvid serve` answers it.
     let sent = corvid_public_json::sent_json::SentJson::read(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    // A body that gives a key two values is refused before it is read, as
+    // `corvid serve` refuses it. Not a verified delivery's: its provider
+    // writes it, and signed every byte.
+    if entry.verified.is_none() {
+        if let Some(refused) = corvid_public_json::action_input_refusals::keys_given_twice(sent.repeated_keys(), Sent::Body) {
+            answer_refused_input(&refused);
+        }
+    }
     let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
         // A provider defines a webhook's body and adds fields to it without
         // notice: its declared fields are read and the rest skipped, as
         // `corvid serve` reads it. Any other body refuses an undeclared one.
-        let unknown = if entry.verified.is_some() { corvid_public_json::UnknownFields::Ignore } else { corvid_public_json::UnknownFields::Reject };
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
         sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, unknown) })
     });
     let body = match decoded {
@@ -1347,13 +1472,33 @@ pub unsafe extern "C" fn corvid_route_answered(
         print_answer(&text);
         return 0;
     }
+    // An answer below that ends the process ends the run's trace first,
+    // with the result the generated code would have recorded after this
+    // call returned (`emit_trace_run_completed`), as `corvid serve` records
+    // it; the run's end is written once, so a later end adds nothing. The
+    // answer is claimed before, as every answer is: a request stopped at
+    // its limit first is answered and recorded as stopped, and once the
+    // answer is claimed the limit no longer stops the run.
+    let end_run = || {
+        super::request_deadline::answer_or_wait();
+        crate::native_trace::run_completed(&unsafe { super::typed_json::recorded_text(value, plan, plan_len, typeinfos) })
+    };
     // A media route's bytes, checked against the format it promised.
     if let Some(promised) = REQUEST.get().and_then(|request| request.table.routes[request.route].media) {
+        end_run();
         super::media_answer_exports::answer(promised, &answer);
     }
     // A route that returned a declared error is answered with its status,
     // as an action is: said before the answer is complete, which is when
     // the server answers.
+    // A returned refusal is answered as a refused input is, by the one
+    // writer of refusals, where the request's fields were sent.
+    let sent = REQUEST.get().map(|request| request.table.routes[request.route].sent());
+    if let Some((status, refused)) = sent.and_then(|sent| returned_refusal(&answer, sent)) {
+        super::action_endpoint_exports::say_returned_refusal(status);
+        print_answer(&refused.to_json_text());
+        return 0;
+    }
     if let Some(status) = error_status {
         super::action_endpoint_exports::say_returned_error(status);
     }
@@ -1380,7 +1525,7 @@ pub unsafe extern "C" fn corvid_route_answered(
                 fetched_by_a_script: std::env::var(crate::page_part::FETCH_HEADERS_ENV).is_ok_and(|given| crate::page_part::fetched_by_a_script_from_json(&given)),
             };
             if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language, asked) {
-                eprintln!("corvid: {}: {why}", request().label());
+                say!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
             // The page's status, by the rule `corvid serve` follows: a page
@@ -1389,16 +1534,19 @@ pub unsafe extern "C" fn corvid_route_answered(
             // returned with a refusal is sent with it, and never moves on.
             match crate::page_answer::page_answer(page_status, &document) {
                 Err(why) => {
-                    eprintln!("corvid: {}: {why}", request().label());
+                    say!("corvid: {}: {why}", request().label());
                     answer_text(500, format!("This page could not be shown: {why}."));
                 }
                 Ok(crate::page_answer::PageAnswer { status: 200, location: None }) => document,
-                Ok(crate::page_answer::PageAnswer { status, location }) => send_answer(crate::sign_in::answers::SignInAnswer {
+                Ok(crate::page_answer::PageAnswer { status, location }) => {
+                    end_run();
+                    send_answer(crate::sign_in::answers::SignInAnswer {
                     status,
                     location,
                     set_cookies: Vec::new(),
                     body: crate::sign_in::answers::SignInBody::Html(document),
-                }),
+                    })
+                }
             }
         }
         (_, answer) => answer.to_string(),
@@ -1416,6 +1564,7 @@ fn answer_text(status: u16, text: String) -> ! {
 /// Print an answer envelope, and end the run with [`ANSWER_EXIT`].
 pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     use std::io::Write;
+    super::request_deadline::answer_or_wait();
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
     let _ = out.flush();
@@ -1424,6 +1573,7 @@ pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
 
 /// Print a handled request's answer and tell the server it is complete.
 pub(super) fn print_answer(text: &str) {
+    super::request_deadline::answer_or_wait();
     // The compiled `main` is not Rust's, so nothing flushes standard output
     // at exit: an answer without a final newline would be lost.
     use std::io::Write;
@@ -1506,6 +1656,9 @@ fn end_stream(event: &str, data: &str) {
     use crate::activity::StreamEnded;
     use std::io::Write;
     use std::sync::atomic::Ordering;
+    // Decided before the stream's end is claimed: a stream past its limit
+    // ends with the stop's event, not its own.
+    super::request_deadline::answer_or_wait();
     if ENDED.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -1547,9 +1700,11 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
     // waits for the stream's end.
     super::action_endpoint_exports::answers_a_stream();
     let send_chunk = |data: &str| {
-        let mut out = std::io::stdout().lock();
-        let _ = out.write_all(frame(CHUNK, data).as_bytes());
-        let _ = out.flush();
+        super::request_deadline::item_or_wait(|| {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(frame(CHUNK, data).as_bytes());
+            let _ = out.flush();
+        });
     };
     loop {
         let mut item = 0i64;
@@ -1557,7 +1712,7 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
         // A failure held for a `try` that none around the stream took.
         if let Some((message, typed)) = super::outage::held_message() {
             answer_stop(typed);
-            eprintln!("{message}");
+            say!("{message}");
             super::process_end::end_process(1);
         }
         if more == 0 {
@@ -1576,7 +1731,7 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
             Err(reason) => {
                 let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
                 end_stream(crate::route_stream_events::FAILED, &json!({ "error": error, "detail": detail }).to_string());
-                eprintln!("corvid: a stream item did not match the route's declared item type: {reason}");
+                say!("corvid: a stream item did not match the route's declared item type: {reason}");
                 super::process_end::end_process(1);
             }
         }

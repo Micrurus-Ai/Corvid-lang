@@ -2,8 +2,8 @@
 //! history an argument holds, and the turn, as compiled code passes them,
 //! and that conversation as one model is sent it. A whole-answer call
 //! (`corvid_prompt_call_typed`) and a streamed one
-//! (`corvid_prompt_stream_open`) both build theirs here, so the two send
-//! the same conversation.
+//! (`corvid_prompt_stream_open`) both build theirs here, and read the
+//! images it carries here, so the two send the same conversation.
 
 use super::*;
 use crate::conversation::MessageSegments;
@@ -26,6 +26,7 @@ pub(super) unsafe fn conversation_of(
     history_arg: i64,
     llm_args: &[serde_json::Value],
     rendered: &str,
+    images: Vec<crate::llm::PromptImage>,
 ) -> MessageSegments {
     // Role messages go with the first request to each model, as on the
     // interpreter; a repair's retry is its retry text alone.
@@ -42,10 +43,40 @@ pub(super) unsafe fn conversation_of(
     let history_index = usize::try_from(history_arg).ok();
     let (system, mut turn): (Vec<_>, Vec<_>) = messages.into_iter().partition(|message| message.role == "system");
     let history = history_index.and_then(|index| llm_args.get(index)).map(crate::conversation::history_from_json).unwrap_or_default();
-    if history_index.is_some() && system.is_empty() && turn.is_empty() {
+    // A prompt with a history, or with an image to attach, and no role
+    // messages of its own sends its text as the user's message, as on the
+    // interpreter.
+    if (history_index.is_some() || !images.is_empty()) && system.is_empty() && turn.is_empty() {
         turn.push(LlmMessage { role: "user".to_string(), content: rendered.to_owned(), images: Vec::new() });
     }
-    MessageSegments { system, history, turn }
+    let mut conversation = MessageSegments { system, history, turn };
+    conversation.attach_images(images);
+    conversation
+}
+
+/// The images a prompt's image parameters hold, read and checked as the
+/// interpreter reads them (`PromptImage::from_argument`). `image_params` is
+/// what compiled code passes: a JSON array of `[position, name]` pairs, or
+/// nothing when the prompt takes no image. An argument that is not an
+/// image is the message the call stops with.
+///
+/// # Safety
+/// `image_params` must be a live Corvid string.
+pub(super) unsafe fn images_of(
+    prompt_name: &str,
+    image_params: &CorvidString,
+    llm_args: &[serde_json::Value],
+) -> Result<Vec<crate::llm::PromptImage>, String> {
+    let text = unsafe { borrow_corvid_string(image_params) };
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let positions: Vec<(usize, String)> = serde_json::from_str(text)
+        .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` image parameters are not JSON: {err}"));
+    positions
+        .into_iter()
+        .map(|(position, name)| crate::llm::PromptImage::from_argument(&name, llm_args.get(position).cloned().unwrap_or_default()))
+        .collect()
 }
 
 /// Why a conversation cannot be sent to a model.

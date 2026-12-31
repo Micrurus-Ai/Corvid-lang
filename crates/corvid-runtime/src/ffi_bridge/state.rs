@@ -260,7 +260,7 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
     // read, connectors without their mode, a trace export without its
     // collector) stops the binary before it runs, naming it.
     let corvid = build_corvid_runtime().unwrap_or_else(|refusal| {
-        eprintln!("{refusal}");
+        say!("{refusal}");
         super::process_end::end_process(1);
     });
     let ptr = Box::into_raw(Box::new(BridgeState {
@@ -311,7 +311,7 @@ pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
             1
         }
         Err(refusal) => {
-            eprintln!("{refusal}");
+            say!("{refusal}");
             super::process_end::end_process(1);
         }
     }
@@ -323,11 +323,24 @@ pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
 /// without its collector. Nothing is started then, so no call runs on a
 /// half-started runtime; each call returns the refusal to its host, and a
 /// later call starts the runtime once the host has fixed the configuration.
+///
+/// Then, until every table the library declares is in its database as
+/// declared, each call asks, and a refusal is the call's
+/// (`start_tables::library_refusal`): the host migrates and calls again.
 pub(crate) fn embedded_start() -> Result<(), String> {
+    start_runtime_once()?;
+    match super::start_tables::library_refusal() {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
+/// [`embedded_start`]'s runtime, started once.
+fn start_runtime_once() -> Result<(), String> {
     if !BRIDGE.load(Ordering::Acquire).is_null() {
         return Ok(());
     }
-    install_library_declarations();
+    install_library_declarations()?;
     let corvid = build_embedded_corvid_runtime()?;
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
@@ -359,17 +372,48 @@ pub(crate) fn embedded_start() -> Result<(), String> {
 /// models' prices, its `traces:` block) through its exported
 /// `corvid_library_declare`, before the runtime is built from them. A call
 /// through `corvid_call_agent` starts the runtime before any exported
-/// wrapper runs, so without this the runtime ignored them (LF-2b). A
-/// program with no such symbol has nothing to install.
-fn install_library_declarations() {
+/// wrapper runs, so without this the runtime ignored them (LF-2b).
+///
+/// Every library the compiler builds exports it, and a built program has
+/// started its runtime before anything reaches here, so a library without
+/// it is refused by name: run on, it would answer without its declared
+/// prices, `traces:`, calc rules, tables, model files and Python calls, as a
+/// Windows library built before 0.2.7 did. When an exported wrapper has
+/// run the function already ([`corvid_library_declared`]), as it does in
+/// a host that links the library statically, nothing is looked up.
+fn install_library_declarations() -> Result<(), String> {
+    if LIBRARY_DECLARED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let symbol = corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL;
     // SAFETY: the symbol is looked up in the library this code runs in.
-    let Ok(address) = (unsafe { crate::catalog_c_api::resolve_current_library_symbol("corvid_library_declare") }) else {
-        return;
-    };
+    let found = unsafe { crate::catalog_c_api::resolve_current_library_symbol(symbol) }.ok();
+    let declare = declarations_or_refusal(found)?;
     // SAFETY: the compiler emits `corvid_library_declare` as a function
     // that takes and returns nothing.
-    let declare: extern "C" fn() = unsafe { std::mem::transmute(address) };
+    let declare: extern "C" fn() = unsafe { std::mem::transmute(declare) };
     declare();
+    Ok(())
+}
+
+/// Set by [`corvid_library_declared`].
+static LIBRARY_DECLARED: AtomicBool = AtomicBool::new(false);
+
+/// Called last by a library's `corvid_library_declare`: its declarations
+/// are installed, so the runtime need not look the function up.
+#[no_mangle]
+pub extern "C" fn corvid_library_declared() {
+    LIBRARY_DECLARED.store(true, Ordering::Release);
+}
+
+/// The library's declaring function, or the refusal that names it missing.
+fn declarations_or_refusal(found: Option<*const std::ffi::c_void>) -> Result<*const std::ffi::c_void, String> {
+    found.ok_or_else(|| {
+        format!(
+            "this library does not export `{}`, the function that installs its declarations, so it would run without its model prices, `traces:`, calc rules, tables and Python calls. Build it again with this release of corvid.",
+            corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL
+        )
+    })
 }
 
 /// Set when this process answers a question its server asks of it (a
@@ -382,6 +426,32 @@ static NOT_A_RUN: AtomicBool = AtomicBool::new(false);
 /// a run, so its end sends nothing to the collector.
 pub(super) fn not_a_run() {
     NOT_A_RUN.store(true, Ordering::Release);
+}
+
+/// Set once a process that is not a run has removed its trace already
+/// ([`not_a_run_from_now`]), so its end does not remove it again.
+static TRACE_REMOVED: AtomicBool = AtomicBool::new(false);
+
+/// [`not_a_run`], for a process that answers its server for as long as the
+/// server runs, such as the runner holding its start: its trace is removed
+/// now. Its end can come a moment after its server has gone, or never if it
+/// is killed, and a trace of no run would sit in the traces directory
+/// meanwhile.
+pub(super) fn not_a_run_from_now() {
+    not_a_run();
+    let runtime = runtime();
+    let tracer = runtime.tracer();
+    if tracer.is_enabled() {
+        tracer.close();
+        // A file the operator named holds other runs too: it is theirs, and
+        // is never removed.
+        if !super::recorded_in_a_named_file() {
+            if let Err(e) = crate::trace_directory::remove_run(tracer.path()) {
+                say!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", tracer.path().display());
+            }
+        }
+    }
+    TRACE_REMOVED.store(true, Ordering::Release);
 }
 
 /// Undo [`not_a_run`]: the question this process answered first let the
@@ -408,14 +478,15 @@ pub extern "C" fn corvid_runtime_shutdown() {
     crate::tools::wait_for_host_tools();
     let not_a_run = NOT_A_RUN.load(Ordering::Acquire);
     // A process that was not a run leaves no trace of one: its trace is
-    // removed once the runtime that writes it is gone.
-    let trace_to_remove = (not_a_run && bridge.corvid.tracer().is_enabled()).then(|| bridge.corvid.tracer().path().to_path_buf());
+    // removed once the runtime that writes it is gone. A file the operator
+    // named holds other runs too, and is never removed.
+    let trace_to_remove = (not_a_run && !super::recorded_in_a_named_file() && !TRACE_REMOVED.load(Ordering::Acquire) && bridge.corvid.tracer().is_enabled()).then(|| bridge.corvid.tracer().path().to_path_buf());
     // The run is finished: send it to the declared collector (lineage L4).
     if let Some(exporter) = super::tokio_handle::run_exporter().filter(|_| !not_a_run) {
         let tracer = bridge.corvid.tracer().clone();
         if tracer.is_enabled() {
             if let Err(reason) = exporter.export_run_from_exit(tracer.path()) {
-                eprintln!("corvid: {reason}");
+                say!("corvid: {reason}");
             }
         }
     }
@@ -424,7 +495,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
             .corvid
             .write_replay_differential_report(PathBuf::from(path))
         {
-            eprintln!("corvid replay differential report write failed: {err}");
+            say!("corvid replay differential report write failed: {err}");
         }
     }
     if let Some(path) = std::env::var_os("CORVID_REPLAY_MUTATION_REPORT_PATH") {
@@ -432,7 +503,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
             .corvid
             .write_replay_mutation_report(PathBuf::from(path))
         {
-            eprintln!("corvid replay mutation report write failed: {err}");
+            say!("corvid replay mutation report write failed: {err}");
         }
     }
     // Closed before it is removed: other handles to the runtime may outlive
@@ -454,7 +525,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
         // Said, not swallowed: a trace that stays is a run nobody made in
         // the traces directory, and the reason is what fixes it.
         if let Err(e) = crate::trace_directory::remove_run(&trace) {
-            eprintln!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", trace.display());
+            say!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", trace.display());
         }
     }
     crate::grounded_handles::emit_debug_leak_warning();
@@ -469,6 +540,16 @@ pub fn runtime() -> Arc<Runtime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_without_its_declaring_function_is_refused_by_name() {
+        let refusal = declarations_or_refusal(None).expect_err("a missing function is refused");
+        assert!(refusal.contains("`corvid_library_declare`"), "{refusal}");
+        assert!(refusal.contains("model prices, `traces:`, calc rules, tables and Python calls"), "{refusal}");
+        assert!(refusal.contains("Build it again with this release of corvid."), "{refusal}");
+        let found = 1usize as *const std::ffi::c_void;
+        assert_eq!(declarations_or_refusal(Some(found)), Ok(found));
+    }
 
     #[test]
     fn a_bound_runtime_is_read_without_a_lock_and_outlives_its_replacement() {

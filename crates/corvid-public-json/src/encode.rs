@@ -54,6 +54,24 @@ pub trait ValueReader {
         let _ = value;
         Err(no_json_form(&Type::Secret))
     }
+    /// A database handle, written as the one recorded form both engines
+    /// print it in (`DbHandleInner::recorded` in `corvid-runtime`): a
+    /// marker naming it, never a value that can be read back into a
+    /// handle. Every reader refuses by default; only native code's reader
+    /// writes one, for a run's printed result, as the interpreter prints it.
+    fn db_handle(&mut self, value: &Self::Value) -> Result<J, String> {
+        let _ = value;
+        Err(no_json_form(&Type::DbHandle))
+    }
+    /// A JSON builder, written as the fields it holds now
+    /// (`corvid_runtime::json::builder_fields`), never a value that can be
+    /// read back into a builder. Every reader refuses by default; only
+    /// native code's reader writes one, for a run's printed and recorded
+    /// result, as the interpreter writes it.
+    fn json_builder(&mut self, value: &Self::Value) -> Result<J, String> {
+        let _ = value;
+        Err(no_json_form(&Type::JsonBuilder))
+    }
     /// The SHA-256 of an upload's content, for a reader that writes the
     /// form a trace records: an `Upload` is then written as its name, media
     /// type, size and this digest, never its content, as the interpreter
@@ -206,6 +224,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::FailureKind => self.sum(&crate::failure_kind_decl(), value)?,
             Type::Segment => self.record(&crate::segment_decl(), value)?,
             Type::TextChunk => self.record(&crate::text_chunk_decl(), value)?,
+            Type::Refused => self.record(&crate::refused_decl(), value)?,
             Type::Ranked(item) => self.record(&crate::ranked_decl(item), value)?,
             Type::Tensor { .. } => self.reader.tensor(value)?.to_json(),
             Type::ModelOutputs(outputs) => self.record(&crate::model_outputs_decl(outputs), value)?,
@@ -236,6 +255,8 @@ impl<R: ValueReader> Encoder<'_, R> {
             }
             Type::JsonValue => self.reader.json(value)?,
             Type::Secret => self.reader.secret(value)?,
+            Type::DbHandle => self.reader.db_handle(value)?,
+            Type::JsonBuilder => self.reader.json_builder(value)?,
             Type::Embedding(_) => self.reader.embedding(ty, value)?.to_json(),
             // B06 — exact text, printed by the type's own crate.
             ty if crate::text_scalar::name(ty).is_some() => J::String(self.reader.text_scalar(ty, value)?.to_text()),
@@ -288,6 +309,10 @@ impl<R: ValueReader> Encoder<'_, R> {
     }
 }
 
+/// Why a value of `ty` cannot be written. Not [`crate::has_json_form`],
+/// which is about reading one: some types are written and never read (a
+/// `Secret`, written redacted; a grounded value, written as what it holds;
+/// a search result, written as its record), so the two lists differ.
 fn no_json_form(ty: &Type) -> String {
     match ty {
         Type::Weak(_, _) => "a weak reference has no JSON form".into(),

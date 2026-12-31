@@ -43,7 +43,7 @@ calc move_button(card: Card, to: Column, position: Int, label: String) -> View:
 - **`prompt plan`** is the AI call. It returns a list of cards, not text to parse.
 - **`move_button`** is the interface. The button is made from the action, so it cannot send what the action does not take.
 
-[The whole file](examples/project_board/src/main.cor) is 251 lines of code, 301 with its blank lines and comments. `corvid new board` gives it to you, ready to run.
+[The whole file](examples/project_board/src/main.cor) is 252 lines of code, 302 with its blank lines and comments. `corvid new board` gives it to you, ready to run.
 
 ## Try it in one minute
 
@@ -101,6 +101,7 @@ agent open_ticket(input: NewTicket) -> String:
 traces: none
 
 server helpdesk:
+    timeout: 30s
     route POST "/tickets" body NewTicket -> json String:
         return open_ticket(body)
 ```
@@ -112,10 +113,10 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 "Ticket 1 is Urgent"
 
 $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"customer":"","message":"hi"}'
-{"detail":"`customer`: Write text of 1 to 80 characters.","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"customer","refused":[{"found":"\"\"","in":"body","label":"Customer","message":"Write text of 1 to 80 characters.","missing":false,"path":"customer","rule":"len_between(1, 80)","value":""}]}
+{"detail":"`customer`: Write text of 1 to 80 characters.","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","message":"Write text of 1 to 80 characters.","path":"customer","refused":[{"found":"\"\"","in":"body","label":"Customer","message":"Write text of 1 to 80 characters.","missing":false,"path":"customer","rule":"len_between(1, 80)","value":""}],"rule":"len_between(1, 80)"}
 ```
 
-**Now build a [reading club](examples/reading_club/README.md).** Sign in, nominate a book from the page or an assistant, and save a discussion question in SQLite. Recorded answers need no key. Use `corvid serve`: it has the development sign-in, and a built server signs people in through a provider only.
+**Now build a [reading club](examples/reading_club/README.md).** Sign in, nominate a book from the page or an assistant, and save a discussion question in SQLite. Recorded answers need no key, and `corvid serve --dev-sign-in` signs you in on your own computer with no provider account. A server built with `corvid build --target server` takes the same flag.
 
 ## Run the example above
 
@@ -154,13 +155,13 @@ A message with no recorded answer is refused, and the server's log gives the lin
 
 **Every AI run can be replayed exactly.** Corvid records model calls, tool calls, time and randomness. `corvid replay` runs a production bug again, step for step, without calling the model. "Cannot reproduce" stops being an answer.
 
-**Know the cost before you run it.** The compiler works out the worst-case AI spend of a function from your models' prices and token limits. Set a budget, and code that would exceed it does not compile. Where no limit is declared, the budget is enforced as the program runs.
+**Know the cost before you run it.** The compiler works out the worst-case AI spend of a function from your models' prices and token limits. Set a budget, and code that would exceed it does not compile. Where it cannot work out the worst case, it says why, and the budget is enforced as the program runs.
 
 **And the rest of the job.** Corvid generates a typed TypeScript client, and typed models for Python, Swift and Kotlin, from your code, one command each. Tests, mocks, fixtures and AI evaluations are language features. When something is wrong, Corvid shows the line and explains why. Where it knows the fix, it gives you the line to paste.
 
 ## The same feature, two ways
 
-We built the board's assistant box both ways. The usual way is 396 lines of TypeScript in seven files. The whole board in Corvid, which also signs people in and keeps a history with undo, is 251 lines in one file. Both counts leave out blank lines and comments. [Both are in the repository](benches/comparisons/board_composer/), with the script that counts them.
+We built the board's assistant box both ways. The usual way is 396 lines of TypeScript in seven files. The whole board in Corvid, which also signs people in and keeps a history with undo, is 252 lines in one file. Both counts leave out blank lines and comments. [Both are in the repository](benches/comparisons/board_composer/), with the script that counts them.
 
 | | Typical stack | Corvid |
 | --- | --- | --- |
@@ -169,7 +170,7 @@ We built the board's assistant box both ways. The usual way is 396 lines of Type
 | Validation | Written two or three times, kept in sync by hand | Declared once on the type |
 | AI output | A string you parse | A typed value |
 | Reproducing an AI bug | Logs, and a model that may answer differently next time | `corvid replay` |
-| AI cost | Known after the run | Checked at compile time |
+| AI cost | Known after the run | Checked at compile time, or it says why not |
 
 ## Status
 

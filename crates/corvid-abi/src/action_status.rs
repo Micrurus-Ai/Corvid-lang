@@ -15,6 +15,7 @@
 //! (`returned_error_status`) for OpenAPI and every generated client to
 //! read. `corvid_runtime::action_status` is this module.
 
+use corvid_public_json::returned_refusal::InputField;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +25,11 @@ pub const REFUSED: u16 = 422;
 
 /// The stored row had moved on: `Changed`, `Deleted` or `Taken`.
 pub const CONFLICT: u16 = 409;
+
+/// A value the program asked a field's rule about, and returned refused
+/// (`Type.field.check(value)`, `docs/proposals/ask-a-rule-before-storing.md`):
+/// the status a refused input has.
+pub const REFUSED_VALUE: u16 = 400;
 
 /// What a returned `Err` of a declared type is answered with. A built
 /// server carries it in its route table, so it is written as JSON.
@@ -36,9 +42,29 @@ pub struct ReturnedErrorStatus {
     /// case's name. Empty when no case names one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_case: BTreeMap<String, u16>,
+    /// Whether the declared error is a `Refused`, or a list of them: a
+    /// value the program asked a field's rule about. Its answer is the one
+    /// a refused input gets, [`REFUSED_VALUE`] with the body the one
+    /// writer of refusals writes ([`ReturnedErrorStatus::refused_input`]),
+    /// and never the returned value as a typed `Err`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refusal: bool,
+    /// For a refusal, the fields of the request's input ([`input_of`]):
+    /// the answer names a refused field as its form does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input: Vec<InputField>,
 }
 
 impl ReturnedErrorStatus {
+    /// This status, answering a request to `handler` of `ir`: a returned
+    /// refusal then names its field as that request's input does.
+    pub fn of_request_to(mut self, ir: &corvid_ir::IrFile, handler: &str) -> Self {
+        if self.refusal {
+            self.input = input_of(ir, handler);
+        }
+        self
+    }
+
     /// The status for a returned error of the case named `case`, or for
     /// an error that is not a case of a sum type.
     pub fn for_case(&self, case: Option<&str>) -> u16 {
@@ -60,6 +86,18 @@ impl ReturnedErrorStatus {
             .and_then(|error| error.get("variant"))
             .and_then(serde_json::Value::as_str);
         Some(self.for_case(case))
+    }
+
+    /// The refusal that answers `answer`, the returned value's public
+    /// JSON, when the declared error is a `Refused` and `answer` is a
+    /// returned `Err`: each refused field as an entry of a refused input,
+    /// for a request whose input was `sent` so
+    /// ([`corvid_public_json::returned_refusal`]). Both servers answer a
+    /// returned refusal with this, at the status [`Self::for_answer`]
+    /// gives. `None` for any other declared error or answer, whose body is
+    /// the value that was returned.
+    pub fn refused_input(&self, answer: &serde_json::Value, sent: corvid_public_json::refused_input::Sent) -> Option<corvid_public_json::refused_input::RefusedInput> {
+        self.refusal.then(|| corvid_public_json::returned_refusal::of_answer(answer, sent, &self.input)).flatten()
     }
 
     /// Every status a returned error of this type can be answered with.
@@ -102,9 +140,43 @@ pub fn of_returned_error(declared_return: &Type, cases: &CasesOf<'_>) -> Option<
             REFUSED,
             cases(*id).into_iter().filter_map(|(name, status)| Some((name, status?))).collect(),
         ),
+        error if is_a_refusal(error) => return Some(ReturnedErrorStatus { status: REFUSED_VALUE, by_case: BTreeMap::new(), refusal: true, input: Vec::new() }),
         _ => (REFUSED, BTreeMap::new()),
     };
-    Some(ReturnedErrorStatus { status, by_case })
+    Some(ReturnedErrorStatus { status, by_case, refusal: false, input: Vec::new() })
+}
+
+/// The fields of the input a request to `handler` sends, the agent of a
+/// route or an action: a route's body, then its query, or the record an
+/// action takes as its whole input. An action that takes separate values
+/// has no record, and a refusal names each by its parameter.
+pub fn input_of(ir: &corvid_ir::IrFile, handler: &str) -> Vec<InputField> {
+    let fields = |ty: &Type| {
+        let id = match bare(ty) {
+            Type::Struct(id) => *id,
+            Type::ImportedStruct(imported) => imported.def_id,
+            _ => return Vec::new(),
+        };
+        ir.types.iter().find(|declared| declared.id == id).map(|record| record.fields.iter().map(InputField::of).collect()).unwrap_or_default()
+    };
+    let route = ir.servers.iter().flat_map(|server| &server.routes).find(|route| route.handler_agent == handler);
+    if let Some(route) = route {
+        return route.body_ty.iter().chain(&route.query_ty).flat_map(fields).collect();
+    }
+    let action = ir.agents.iter().find(|agent| agent.name == handler);
+    action.and_then(|agent| corvid_types::action_input::whole_input_type(agent.params.iter().map(|param| &param.ty))).map(fields).unwrap_or_default()
+}
+
+/// Whether a declared error type is a refusal the program returns: the
+/// built-in `Refused`, or a list of them, to refuse several fields at
+/// once. A program's own type named `Refused` is a record of its own, and
+/// is not one.
+fn is_a_refusal(error: &Type) -> bool {
+    match error {
+        Type::Refused => true,
+        Type::List(item) => matches!(bare(item), Type::Refused),
+        _ => false,
+    }
 }
 
 /// Every status the contract says a returned `Err` may be answered with,
@@ -113,8 +185,22 @@ pub fn of_returned_error(declared_return: &Type, cases: &CasesOf<'_>) -> Option<
 /// `Err` from the body for exactly these.
 pub fn listed_statuses(status: Option<u16>, by_case: Option<&BTreeMap<String, u16>>) -> Vec<u16> {
     let Some(status) = status else { return Vec::new() };
-    let answered = ReturnedErrorStatus { status, by_case: by_case.cloned().unwrap_or_default() };
+    let answered = ReturnedErrorStatus { status, by_case: by_case.cloned().unwrap_or_default(), refusal: false, input: Vec::new() };
     answered.statuses().into_iter().collect()
+}
+
+/// Whether a callable that returns `response_type` answers a returned
+/// `Err` as a refused input: its error is the built-in `Refused`, or a
+/// list of them (`Type.field.check(value)`). The contract lists no
+/// status of a returned error for it, which is what tells it from a
+/// program's own type named `Refused`, whose `Err` is answered `422` with
+/// the value. OpenAPI and every generated client ask this, so none of
+/// them describes an `Err` that never arrives.
+pub(crate) fn returns_a_refusal(response_type: &str, returned_error_status: Option<u16>) -> bool {
+    use crate::sdk_gen::TypeName;
+    let declared = TypeName::parse(response_type);
+    let refused = |error: &TypeName| error.head == "Refused" || (error.head == "List" && error.args.first().is_some_and(|item| item.head == "Refused"));
+    returned_error_status.is_none() && declared.head == "Result" && declared.args.len() == 2 && refused(declared.arg(1))
 }
 
 /// Whether `status` is one a returned error is answered with. A caller
@@ -191,7 +277,7 @@ mod tests {
     fn an_error_type_with_no_marked_case_has_one_status() {
         let declared = result(Type::Struct(DefId(7)));
         let answered = of_returned_error(&declared, &|_| vec![("Banned".into(), None)]).unwrap();
-        assert_eq!(answered, ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new() });
+        assert_eq!(answered, ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new(), refusal: false, input: Vec::new() });
     }
 
     #[test]
@@ -220,8 +306,38 @@ mod tests {
         let answered = of_returned_error(&result(Type::Struct(DefId(7))), &lend_error).unwrap();
         let written = serde_json::to_string(&answered).unwrap();
         assert_eq!(serde_json::from_str::<ReturnedErrorStatus>(&written).unwrap(), answered);
-        let plain = ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new() };
+        let plain = ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new(), refusal: false, input: Vec::new() };
         assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"status":422}"#);
+    }
+
+    /// A returned `Refused`, or a list of them, is answered as a refused
+    /// input is: `400`, with the refusal writer's body and not the value.
+    #[test]
+    fn a_returned_refusal_is_answered_as_a_refused_input() {
+        use corvid_public_json::refused_input::Sent;
+        let one = of_returned_error(&result(Type::Refused), &no_cases).unwrap();
+        assert_eq!((one.status, one.refusal), (super::REFUSED_VALUE, true));
+        assert_eq!(super::REFUSED_VALUE, 400);
+        let several = of_returned_error(&result(Type::List(Box::new(Type::Refused))), &no_cases).unwrap();
+        assert_eq!((several.status, several.refusal), (400, true));
+
+        let answer = serde_json::json!({"tag": "err", "err": {"field": "name", "rule": "len_between(2, 60)", "message": "Write text of 2 to 60 characters.", "found": "\"A\""}});
+        assert_eq!(one.for_answer(&answer), Some(400));
+        let body = one.refused_input(&answer, Sent::ActionParameter).unwrap().to_json();
+        assert_eq!(body["refused"][0]["path"], "name");
+        assert_eq!(body["refused"][0]["message"], "Write text of 2 to 60 characters.");
+        // What it returned when it did not refuse is the value, as ever.
+        assert!(one.refused_input(&serde_json::json!({"tag": "ok", "ok": 3}), Sent::ActionParameter).is_none());
+        // Any other declared error is answered with the value it returned.
+        let plain = of_returned_error(&result(Type::String), &no_cases).unwrap();
+        assert!(!plain.refusal && plain.refused_input(&answer, Sent::ActionParameter).is_none());
+        // The flag is carried to a built server, and left out when unset.
+        let written = serde_json::to_string(&one).unwrap();
+        assert_eq!(written, r#"{"status":400,"refusal":true}"#);
+        assert_eq!(serde_json::from_str::<ReturnedErrorStatus>(&written).unwrap(), one);
+        // A status of a returned error stays one a client reads a typed
+        // `Err` for; a refusal's is not one.
+        assert!(!is_of_a_returned_error(super::REFUSED_VALUE));
     }
 
     #[test]

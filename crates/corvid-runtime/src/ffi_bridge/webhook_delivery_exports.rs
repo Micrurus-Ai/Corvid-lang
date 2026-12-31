@@ -51,6 +51,10 @@ impl VerifiedEntry {
 /// The verified body, kept for the route's `body` once checked.
 static VERIFIED_BODY: OnceLock<Vec<u8>> = OnceLock::new();
 
+/// The line with a form delivery's media type, which the server writes
+/// before the body and the provider did not sign.
+static MEDIA_TYPE_LINE: OnceLock<String> = OnceLock::new();
+
 fn runtime() -> std::sync::Arc<crate::Runtime> {
     super::state::bridge_if_initialized()
         .map(|bridge| bridge.corvid_runtime())
@@ -59,9 +63,14 @@ fn runtime() -> std::sync::Arc<crate::Runtime> {
 
 /// Check the delivery the server handed over against the route's clause.
 /// On success the body is kept for [`verified_body`]; otherwise serve's
-/// 401 is printed and the run ends.
-pub(super) fn verify_delivery(label: &str, entry: &VerifiedEntry) {
+/// 401 is printed and the run ends. A route that reads a `form` is handed
+/// its media type on a line of its own first ([`media_type_line`]), which
+/// is no part of the bytes the provider signed.
+pub(super) fn verify_delivery(label: &str, entry: &VerifiedEntry, form: bool) {
     let webhook = entry.load(label).unwrap_or_else(|reason| super::route_runner_exports::stop(reason));
+    if form {
+        let _ = MEDIA_TYPE_LINE.set(super::route_runner_exports::read_media_type_line());
+    }
     let mut body = Vec::new();
     use std::io::Read;
     std::io::stdin()
@@ -99,7 +108,7 @@ fn record_refusal(run: &crate::Runtime, refused: &crate::refused_deliveries::Ref
     if !tracer.is_enabled() {
         return;
     }
-    if super::trace_path_from_env().is_some() {
+    if super::recorded_in_a_named_file() {
         run.emit_host_event(
             crate::refused_deliveries::REFUSED_EVENT,
             refused.payload(),
@@ -108,9 +117,15 @@ fn record_refusal(run: &crate::Runtime, refused: &crate::refused_deliveries::Ref
     }
     let Some(dir) = tracer.path().parent() else { return };
     if let Err(error) = crate::refused_deliveries::record(dir, refused, corvid_trace_schema::WRITER_NATIVE, std::time::SystemTime::now()) {
-        eprintln!("corvid: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
+        say!("corvid: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
     }
     super::state::not_a_run();
+}
+
+/// The line with a verified form delivery's media type, read as the
+/// delivery was checked.
+pub(super) fn media_type_line() -> Option<&'static str> {
+    MEDIA_TYPE_LINE.get().map(String::as_str)
 }
 
 /// The body a verified route's delivery carried, once checked.
@@ -128,7 +143,7 @@ pub(super) fn check_when_asked<'a>(routes: impl Iterator<Item = (&'a str, Option
     for (label, entry) in routes {
         if let Some(entry) = entry {
             if let Err(reason) = entry.load(label) {
-                eprintln!("corvid: {reason}");
+                say!("corvid: {reason}");
                 super::process_end::end_process(1);
             }
         }

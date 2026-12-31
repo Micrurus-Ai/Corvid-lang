@@ -37,12 +37,13 @@ use corvid_public_json::action_input_refusals as refusals;
 use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
 use corvid_public_json::request_text::field_cannot_be_text;
 use corvid_public_json::sent_json::SentJson;
+use corvid_public_json::UnknownFields;
 use corvid_types::text_parameters::QueryFieldShape;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::route_runner_exports::{
-    answer_envelope, answer_policy_refusal, answer_refused, answer_refused_envelope, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
+    answer_envelope, answer_policy_refusal, answer_refused, answer_refused_envelope, answer_refused_input, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
     session_store, stop, field_json, text_record_leaving_rules, text_refused, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
@@ -64,6 +65,13 @@ pub const ADMITTED_LINE: &str = "corvid-admitted: ";
 /// answers it with (`crate::action_status`). A browser's form is shown the
 /// error instead of being sent back to its page.
 pub const RETURNED_ERROR_LINE: &str = "corvid-returned-error: ";
+
+/// Written after the status on a [`RETURNED_ERROR_LINE`] when the returned
+/// error is a refusal (`Type.field.check(value)`), answered as a refused
+/// input is (`corvid_public_json::returned_refusal`): a browser's form is
+/// drawn again with what was typed, as for its own refused input, and not
+/// shown an error, as `corvid serve` draws it.
+pub const RETURNED_REFUSAL_MARK: &str = " refused";
 
 /// An action, as the runner's table carries it.
 #[derive(Deserialize)]
@@ -295,6 +303,13 @@ fn call_head(line: &str) -> Result<CallHead, String> {
     serde_json::from_str(line).map_err(|error| format!("the call's headers do not read: {error}"))
 }
 
+impl ActionEntry {
+    /// Whether one record is the action's whole input.
+    pub(super) fn takes_one_record(&self) -> bool {
+        self.whole
+    }
+}
+
 impl ActionCall {
     fn with_body(head: CallHead, body: Vec<u8>) -> Self {
         let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
@@ -375,6 +390,10 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
             } else {
                 SentJson::read(&call.body).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()))
             };
+            let sent_as = if entry.whole { Sent::ActionJson } else { Sent::ActionParameter };
+            if let Some(refused) = refusals::keys_given_twice(sent.repeated_keys(), sent_as) {
+                answer_refused_input(&refused);
+            }
             if !entry.whole {
                 let Some(object) = sent.json().as_object() else { answer_refused(&refusals::input_not_an_object().to_json()) };
                 if let Some(unknown) = object.keys().find(|key| !entry.params.iter().any(|param| param.name == **key)) {
@@ -469,7 +488,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                     None => bad_request("invalid_form", &field_cannot_be_text("form", &field.name)),
                 })
                 .collect();
-            unsafe { text_record_leaving_rules(&fields, given, Sent::ActionForm, plan, plan_len, typeinfos, super::decoded_rules::form_rule_not_checked) }
+            unsafe { text_record_leaving_rules(&fields, given, Sent::ActionForm, UnknownFields::Reject, plan, plan_len, typeinfos, super::decoded_rules::form_rule_not_checked) }
         }
         Input::Form(given) => {
             let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));
@@ -487,8 +506,10 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             let json = match read {
                 Ok(json) => json,
                 Err(why) => {
-                    let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
-                    REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, why, &type_name, None));
+                    // Named as the JSON decoder names it, as `corvid serve` does.
+                    let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
+                    let type_name = corvid_public_json::text_type_name(&read_plan.root, &read_plan.types_by_id());
+                    REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, why.in_a_place_held_to(param.rule.as_ref()), &type_name, None));
                     return 0;
                 }
             };
@@ -546,10 +567,13 @@ pub(super) fn change_log() -> Option<std::sync::Arc<crate::change_log::ChangeLog
     CHANGES.get().cloned()
 }
 
-/// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
+/// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`,
+/// writing for the server start that started this runner
+/// (`unanswered_calls::for_runner`), so a call it leaves unanswered is
+/// ended when that start ends.
 pub(super) fn activity_store() -> Result<ActivityStore, String> {
     let data_dir = crate::data_dir::from_environment()?.ok_or("CORVID_SERVE_DATA_DIR is not set")?;
-    ActivityStore::open(data_dir.join("activity.sqlite")).map_err(|error| error.to_string())
+    ActivityStore::open(data_dir.join("activity.sqlite")).map(crate::unanswered_calls::for_runner).map_err(|error| error.to_string())
 }
 
 /// The input is decoded: admit the call. A signed-in person's call is
@@ -568,7 +592,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     };
     // An action with no input parameters still reads its body, so a body it
     // cannot read is refused.
-    INPUT.get_or_init(|| input(entry, call));
+    let input = INPUT.get_or_init(|| input(entry, call));
     // How the input was sent, which names the code it is refused under.
     let sent = match call.media {
         Media::Form => Sent::ActionForm,
@@ -576,6 +600,13 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         _ => Sent::ActionParameter,
     };
     let mut every = std::mem::take(&mut *REFUSED.lock().unwrap());
+    // A form's fields that are no parameter, after every refused one, as
+    // `corvid serve` lists them. A whole record's are found when it is
+    // read (`text_record`).
+    if let (Input::Form(given), false) = (input, entry.whole) {
+        let declares = |name: &str| entry.params.iter().any(|param| param.name == name);
+        every.extend(corvid_public_json::request_text::undeclared_fields(given, Sent::ActionForm, UnknownFields::Reject, &entry.name, declares));
+    }
     every.truncate(corvid_public_json::MOST_REFUSED);
     if let Some(refused) = RefusedInput::new(error_code(sent, WhichRules::BuiltIn), every) {
         let passed = std::mem::take(&mut *PASSED.lock().unwrap());
@@ -616,6 +647,9 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             refuse_privately(400, json!({ "error": crate::run_receipts::NEEDS_SIGN_IN, "detail": crate::run_receipts::needs_sign_in_detail(&entry.name) }))
         };
         let run = crate::run_receipts::new_run_id();
+        // Its receipt is its answer: the request's limit covers reaching
+        // it, not the run that goes on after it (`request_deadline`).
+        super::request_deadline::answer_or_wait();
         eprintln!("{ADMITTED_LINE}{}", json!({ "run": run, "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
         super::run_progress_exports::follow(&run, call.head.body_length.is_some());
     }
@@ -648,7 +682,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             // never stops the work.
             if let (true, Some(said)) = (assistant_asked, call.head.said.as_deref()) {
                 if let Err(error) = store.set_assistant_said(&id, said) {
-                    eprintln!("corvid: the activity store failed: {error}");
+                    say!("corvid: the activity store failed: {error}");
                 }
             }
             Ok((store, id))
@@ -664,7 +698,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
                 }
             }
             // The history must not stop the work, as under `corvid serve`.
-            Err(reason) => eprintln!("corvid: the activity store failed: {reason}"),
+            Err(reason) => say!("corvid: the activity store failed: {reason}"),
         }
     }
     if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
@@ -731,7 +765,7 @@ fn hold_for_the_person(entry: &ActionEntry, caller: Option<&crate::route_policy:
         }
     }
     for failure in done.store_failures {
-        eprintln!("corvid: the activity store failed: {failure}");
+        say!("corvid: the activity store failed: {failure}");
     }
     answer_envelope(200, answer)
 }
@@ -742,7 +776,7 @@ fn offer_undo() {
     let Some(log) = CHANGES.get() else { return };
     if let Some((store, id)) = ACTIVITY.lock().unwrap().as_ref() {
         if let Err(error) = store.offer_undo(id, log) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 }
@@ -752,7 +786,7 @@ fn offer_undo() {
 fn end_activity(execution: impl FnOnce() -> Execution) {
     if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
         if let Err(error) = store.set_execution(&id, &execution()) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
         charge(&store, &id);
     }
@@ -766,7 +800,7 @@ fn end_activity(execution: impl FnOnce() -> Execution) {
 /// run's model calls were paid for too.
 fn charge(store: &ActivityStore, id: &str) {
     if let Err(error) = store.charge(id, &this_runs_cost()) {
-        eprintln!("corvid: the activity store failed: {error}");
+        say!("corvid: the activity store failed: {error}");
     }
 }
 
@@ -794,7 +828,7 @@ pub(super) fn waits_for_approval(approval_id: &str) {
     if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
         let approval = crate::activity::Approval { id: approval_id.to_string(), status: "pending".into(), reviewer: None, at_ms: None };
         if let Err(error) = store.set_approval(&id, &approval) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
         // The run up to its approval is charged now, as `corvid serve`
         // charges every run when it ends.
@@ -824,6 +858,14 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
         offer_undo();
     }
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
+    // A returned refusal is answered as a refused input is, by the one
+    // writer of refusals; an action's input is its request's body, however
+    // it was sent.
+    if let Some((status, refused)) = super::route_runner_exports::returned_refusal(&answer, Sent::ActionParameter) {
+        say_returned_refusal(status);
+        print_answer(&refused.to_json_text());
+        return 0;
+    }
     // Said before the answer is complete, which is when the server answers.
     if let Some(status) = error_status {
         say_returned_error(status);
@@ -858,6 +900,12 @@ pub(super) fn say_returned_error(error_status: u16) {
     eprintln!("{RETURNED_ERROR_LINE}{error_status}");
 }
 
+/// Tell the server the answer is a returned refusal, answered
+/// `error_status` as a refused input ([`RETURNED_REFUSAL_MARK`]).
+pub(super) fn say_returned_refusal(error_status: u16) {
+    eprintln!("{RETURNED_ERROR_LINE}{error_status}{RETURNED_REFUSAL_MARK}");
+}
+
 /// The run is stopping without an answer: end the call's entry with the
 /// sentence its caller is given, a declared limit's own or the general one.
 pub(super) fn call_stopped(typed: Option<crate::public_failure_text::TypedStop>) {
@@ -880,8 +928,14 @@ pub(super) fn call_stopped_by_person() {
 /// many items the server relayed to its caller.
 pub const ACTIVITY_END_ITEMS_ENV: &str = "CORVID_ACTIVITY_END_ITEMS";
 
-/// Set with [`ACTIVITY_END_ITEMS_ENV`] when the stream's caller left.
+/// Set with `CORVID_ACTIVITY_END` when the call's caller left: with
+/// [`ACTIVITY_END_ITEMS_ENV`] its stream had opened, and without it, it was
+/// a plain call its server stopped when the caller went away.
 pub const ACTIVITY_END_CALLER_LEFT_ENV: &str = "CORVID_ACTIVITY_END_CALLER_LEFT";
+
+/// What the runner ending a call prints when it ended it, and so the call
+/// was still pending; nothing when the run had ended it first.
+pub const ACTIVITY_ENDED_LINE: &str = "corvid-activity-ended";
 
 /// What the server asks of the runner outside any route: the person's
 /// feed, or the end of a call whose run it stopped. Each is answered here
@@ -912,12 +966,18 @@ fn end_stopped_call(id: &str) -> ! {
             };
             Execution::streamed(&ended, items_sent, now_ms())
         }
+        None if std::env::var(ACTIVITY_END_CALLER_LEFT_ENV).is_ok() => Execution::caller_left(now_ms()),
         None => Execution::failed_to_answer(&detail, now_ms()),
     };
     match activity_store().and_then(|store| store.end_if_pending(id, &execution).map_err(|error| error.to_string())) {
-        Ok(_) => super::process_end::end_process(0),
+        Ok(ended) => {
+            if ended {
+                println!("{ACTIVITY_ENDED_LINE}");
+            }
+            super::process_end::end_process(0)
+        }
         Err(reason) => {
-            eprintln!("corvid: the activity store failed: {reason}");
+            say!("corvid: the activity store failed: {reason}");
             super::process_end::end_process(1)
         }
     }

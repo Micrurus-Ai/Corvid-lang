@@ -53,7 +53,7 @@ pub(crate) fn evaluate_constant_calls(ir: &IrFile, source: &str) -> ConstantFind
     let mut constant: Vec<IrExpr> = Vec::new();
     for agent in &ir.agents {
         // A module's own file reports what is in a module.
-        if ir.agent_sources.contains_key(&agent.name) {
+        if ir.agent_modules.contains_key(&agent.id) {
             continue;
         }
         for_each_agent_expr(agent, &mut |expr| {

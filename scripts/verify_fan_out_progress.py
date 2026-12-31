@@ -186,7 +186,7 @@ def verify_durable_resume(cli, root, env, secret, browser):
     context = browser.new_context()
     posts = []
     context.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
-    with serve(cli, root, env, source="src/batch.cor") as url:
+    with serve(cli, root, env, source="src/batch.cor", for_tests=True) as url:
         auth = root / "state/auth.sqlite"
         headers = seed_session(auth, "bea", "public", secret)
         set_role(auth, "bea", "editor", True)
@@ -204,7 +204,7 @@ def verify_durable_resume(cli, root, env, secret, browser):
         assert run in urlsplit(saved_url).fragment
         page.close()
 
-    with serve(cli, root, env, port=urlsplit(url).port, source="src/batch.cor"):
+    with serve(cli, root, env, port=urlsplit(url).port, source="src/batch.cor", for_tests=True):
         page = context.new_page()
         page.goto(saved_url)
         status = page.get_by_role("status")

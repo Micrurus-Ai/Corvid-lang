@@ -4,6 +4,7 @@ import "std:ui" as ui
 traces: none
 
 server palette:
+    timeout: 30s
     page language: "en"
     route GET "/" -> html:
         picker = LocalColorPicker(Color(20, 80, 160))

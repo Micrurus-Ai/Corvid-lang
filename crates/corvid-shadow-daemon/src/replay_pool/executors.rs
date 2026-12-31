@@ -78,7 +78,9 @@ impl NativeShadowExecutor {
         let (ir, metadata) = parse_program_source(path)
             .map_err(|err| ShadowExecutorError::Compile(err.to_string()))?;
         refuse_unreadable_answers_line(path)?;
-        let cached = build_or_get_cached_native(path, &source, &ir, None)
+        // A shadow replay approves itself (`CORVID_APPROVE_AUTO`, set where
+        // the binary is started), which only a binary built for tests reads.
+        let cached = build_or_get_cached_native_for_tests(path, &source, &ir, None)
             .map_err(|err| ShadowExecutorError::Compile(err.to_string()))?;
         Ok(Self {
             source_path: path.to_path_buf(),

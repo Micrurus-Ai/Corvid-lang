@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 
 mod fixes;
 
-const DRIVER_SOURCES: [&str; 8] = [
+const DRIVER_SOURCES: [&str; 9] = [
     include_str!("pipeline/mod.rs"),
+    include_str!("pipeline/priced_budgets.rs"),
     include_str!("pipeline/connector_names.rs"),
     include_str!("pipeline/constant_calls.rs"),
     include_str!("pipeline/model_imports.rs"),
@@ -34,6 +35,7 @@ const KIND_SOURCES: &[(&str, &str, &str)] = &[
 /// holds this table to the codes the source actually writes.
 const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E0269", "constant evaluation", "An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range)."),
+    ("W0252", "priced budget", "An agent's `@budget` that the compiler could not check, because what the agent can cost has no bound: the message names each reason, as the application contract gives them (a call with no `max_tokens` from its prompt or its model, text with no longest length, the deployment's default model, an image on a model with no published ceiling). Where the agent's effects declare costs, the budget was checked against those, and the warning says it was not checked against what the models charge. The budget is still held while the program runs."),
     ("W0213", "constant evaluation", "A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run."),
     ("E0330", "ModuleLoadError::FileNotFound", "An imported module's file does not exist."),
     ("E0331", "ModuleLoadError::ReadError", "An imported module's file could not be read."),
@@ -65,6 +67,8 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
 /// stays here and `no_code_in_use_is_a_retired_one` holds the rule.
 const RETIRED_CODES: &[(&str, &str, &str)] = &[
     ("E0062", "ParseErrorKind::MockOfModuleMember", "Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does."),
+    ("E0272", "TypeErrorKind::LocalTypeDependsOnArm", "Refused a read, after a `match` or in a later arm, of a name its arms bound with different types. A name a pattern binds now belongs to its arm, so every such read is `E0346`."),
+    ("E0274", "TypeErrorKind::LocalMayHaveNoValueInArm", "Refused a `match` arm that read a name only an earlier arm's pattern could give a value. A name a pattern binds now belongs to its arm, so every such read is `E0346`."),
     ("W0703", "TypeWarningKind::VariantStatusNotAnswered", "Warned that no server answered a returned error with its case's `@status(code)`. Both servers now do."),
 ];
 

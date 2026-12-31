@@ -88,7 +88,7 @@ pub extern "C" fn corvid_grounded_confidence(handle: u64) -> f64 {
 pub extern "C" fn corvid_grounded_release(handle: u64) {
     let released = grounded_handles::release_handle(handle);
     if cfg!(debug_assertions) && handle != grounded_handles::NULL_GROUNDED_HANDLE && !released {
-        eprintln!("warning: grounded handle {handle} was already released or never existed");
+        say!("warning: grounded handle {handle} was already released or never existed");
     }
 }
 
@@ -122,7 +122,7 @@ pub extern "C" fn corvid_observation_release(handle: u64) {
     let released = observation_handles::release_handle(handle);
     if cfg!(debug_assertions) && handle != observation_handles::NULL_OBSERVATION_HANDLE && !released
     {
-        eprintln!("warning: observation handle {handle} was already released or never existed");
+        say!("warning: observation handle {handle} was already released or never existed");
     }
 }
 
@@ -378,7 +378,7 @@ pub unsafe extern "C" fn corvid_grounded_sources_attach(value: i64, kind: i64) -
         other => {
             // Codegen takes the codes from this module; any other is a
             // compiler bug, never a number to guess at.
-            eprintln!("corvid: internal compiler error: grounded sources attached with unknown kind {other}");
+            say!("corvid: internal compiler error: grounded sources attached with unknown kind {other}");
             std::process::abort()
         }
     }

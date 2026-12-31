@@ -64,14 +64,6 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
     })
 }
 
-/// What the program's migrations and stored tables must hold
-/// ([`corvid_runtime::tables::DeclaredSchemas`]), as a built server
-/// carries it.
-pub(crate) fn program_declared_schemas(text: &str, source: &Path) -> Result<corvid_runtime::tables::DeclaredSchemas> {
-    corvid_driver::declared_schemas(text, source)
-        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))
-}
-
 /// Plan one database's tables into `dir`, its migration history.
 fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>, schemas: &[TableSchema]) -> Result<u8> {
     let engine = schemas[0].engine;

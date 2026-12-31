@@ -62,7 +62,7 @@ To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` aft
 Or record a model's answer once with `corvid run --live --record`.
 ```
 
-Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from. The template uses empty text, zeros, empty lists and the first option of each choice: its name when no option of the choice carries data (`Priority` here is `Urgent`, `Normal` or `Low`), and the object otherwise. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
+Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from; for an optional choice (`Option<Priority>`) it names them too, and says to write `null` for none. The template uses empty text, zeros, empty lists and the first option of each choice: its name when no option of the choice carries data (`Priority` here is `Urgent`, `Normal` or `Low`), and the object otherwise. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
 
@@ -81,7 +81,7 @@ A recorded answer is still used first, so tests and a first run stay exact and f
 - The model is one Ollama has: `ollama:<name>`. A hosted model is not accepted on this line yet, because it would spend money on every new question; the program refuses to start and says so.
 - The line belongs beside `answers = "recorded"`. With `answers = "live"` every question already goes to the model, and the line is refused.
 - Corvid does not look for a model and use it. The name is written in the project's file.
-- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, does not read `corvid.toml` or `CORVID_ANSWERS`: it asks the model its own configuration names, unless whoever starts it sets `CORVID_RECORDED_ANSWERS_DIR` to the `answers/` directory, as below.
+- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, reads the `corvid.toml` that `corvid build` placed beside it, and the recordings beside that, as [below](#a-built-program-or-server).
 - If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
 
 `corvid new` asks this computer once whether Ollama is running. If it is, the new project's `corvid.toml` carries the line with the first model Ollama lists, and the command says so; if not, the line is there as a comment. The message for a question nobody recorded offers the line too, when a model is running. Finding a model only ever writes or shows a line: nothing is used that the project's file does not name.
@@ -130,6 +130,30 @@ Everything else prints the notice, in a test that passes too: an answer no asser
 
 Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
 
+### A recorded answer the type does not accept
+
+An answer in the file can be wrong for its prompt: a misspelled option, a field left out, text where a number belongs. Suppose line 4 of `answers/triage.jsonl` holds `"answer": "Vehicle"`, and `triage` returns `Low`, `Normal` or `Urgent`. That is a mistake in your own file, so Corvid names the line.
+
+Without a `try`, the run stops, with the line of your program that called the prompt shown beneath:
+
+```text
+error: unusable reply: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
+```
+
+Inside `try ... else`, the fallback answers, as it does for any reply a prompt's type refuses, and Corvid says so on standard error, with the same sentence:
+
+```text
+corvid: answered by a `try ... else` fallback: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
+```
+
+`corvid run` and `corvid serve` print it each time, and `corvid test` prints it by the rule above for a missing recording. With `else failure -> ...`, `failure.kind` is `Unusable` and `failure.message` is the first message, from `unusable reply` on.
+
+The file is named from the folder Corvid was started in when it is inside that folder, so a project's own file reads `answers/triage.jsonl`; a file anywhere else is named in full. The line is counted as an editor counts it, blank lines included. A reason longer than 200 characters, as when a whole paragraph was recorded where an option belongs, is cut there and followed by its length; the line named holds the rest.
+
+A live model's reply that the type refuses prints nothing inside `try ... else`: the fallback is your program's answer to a model's mistake. Neither does a reply that a model on this computer gave to a question nobody recorded (`unrecorded`), since that reply is not a line of the file.
+
+This runs under `corvid run`, `corvid serve` and `corvid test`, and in a program or server built with `corvid build`, with the same words. Not yet named by line: a recorded answer that a `with judged` guard refuses, and one for a prompt that returns a `Stream`.
+
 ## A built program or server
 
 A program or server built with `corvid build` follows its project's `answers` line too. `corvid build` places the project's `corvid.toml` beside the binary, as it always has, and for a project that says `answers = "recorded"` it places the `answers/` folder there as well:
@@ -149,9 +173,19 @@ A built library reads only the `corvid.toml` its host names with `CORVID_CONFIG`
 
 A built program whose recordings were left behind refuses each question, naming the file it looked in. It never asks a live model instead. `CORVID_CONFIG` names a different `corvid.toml`; the recordings are then the `answers/` beside that file.
 
+**The folder beside the binary is a copy, made when you build.** A built program or server never reads the project's own `answers/` folder. So an answer you add to `answers/` after a build is not used by the built program until you do one of three things:
+
+- build again, which replaces the copy with the project's folder as it is now;
+- copy the file into the folder beside the binary (`target/bin/answers/`);
+- start the program with `CORVID_RECORDED_ANSWERS_DIR` naming the project's `answers/` folder, so there is one folder and no copy.
+
+A built server says which folder it answers from when it starts: `model calls answered from recorded answers (<folder>)`. `corvid run`, `corvid serve` and `corvid test` read the project's folder itself.
+
 ## Changing answers while a server runs
 
 A prompt's file is read again whenever it has changed, so an answer you add or edit while `corvid serve` is running is used by the next call, with no restart. A change is seen by the file's write time and length.
+
+A built server reads the folder it named when it started, [the copy beside its binary](#a-built-program-or-server) unless you named another. A change to a file in that folder is used by the next request, with no restart. A change to the project's `answers/` is not seen until it reaches that folder.
 
 ## Recording from a model
 

@@ -15,6 +15,8 @@ The contract advertises it on every action that requires a sign-in:
 
 An action that can reach a `with batch` prompt is also marked `"durable": true`. It is only ever started as a run: a plain POST to it answers `409 respond_async_required`.
 
+**Where it runs.** `corvid serve` and a server built with `corvid build --target server` give a run, its state, its progress and its cancel alike. One thing is not built yet: a built server does not run a `"durable": true` action, and `corvid build --target server` refuses a program that has one, naming the action; `corvid serve` runs it.
+
 ## Starting a run
 
 Send the ordinary action POST with `Prefer: respond-async`. Every check runs as for any call: input validation, CSRF, permissions, confirmations and approvals. The server then answers:
@@ -64,6 +66,8 @@ A server that declares `retries answered for: 24 hours` keeps each action call's
 - A retry while the first call still runs: `409 retry_in_progress`.
 - A key to a server that declares no `retries answered for:`, or to an action that needs no sign-in: `400`, so no caller believes it is protected when it is not.
 - A key to an action that answers a stream: `400 retry_key_on_a_stream`, "a call that answers a stream cannot be retried by key; send it without `Idempotency-Key`". A stream is sent as it is made and is not kept to be sent again. The action does not run and nothing is kept, so the same call again gets the same refusal.
+- The store that keeps the answers stays busy for longer than a call waits for it (five seconds): `503 store_busy`, "the store that keeps answers for retried calls is busy, so this call was not run; send it again with the same `Idempotency-Key`". The action did not run and nothing was kept, so the same call with the same key is safe to send again. This happens when the disk under the data directory stalls, when another process holds the store, or when more calls arrive at once than the disk can write in that time.
+- The store that keeps the answers fails for another reason, such as a full disk: `500 store_failed`, "the store that keeps answers for retried calls failed, so this call was not run; the server log has the details". The cause is in the server's log, on the line that names the action.
 
 Which actions take a key is in the application contract: an action that does has `"retry_key": "Idempotency-Key"`, and OpenAPI lists the header on its operation. An action without it (one that answers a stream, or needs no sign-in) refuses a key. `corvid act --server` sends a key only to an action that takes one.
 
@@ -86,7 +90,6 @@ Which actions take a key is in the application contract: an action that does has
   - `failed`: the run did not answer: a fault, a passed limit, a provider that stayed down.
   - A durable run recorded by an earlier release says `failed` for a returned error, and is read as it was written.
   - A run of an action that returns `Stream<T>` is `running` until its stream ends, and then ends as the stream did: `succeeded` after its `completed` event, `failed` after its `failed` event, and `cancelled` when its person cancels it.
-  - A run whose action returns one of the error cases it declares still ends `failed` here, with that error as its `result`, while the person's record of the call (`GET /__activity`) says `returned`. A run's own `returned` state is not built yet; it comes with the built server's half, so both servers say it alike.
 - **`groups`:** one entry per fan-out. Pending items are `total` minus `running` and the three ended counts. A nested fan-out names its `parent` group and branch.
 - **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered. A reply that is not a stream is kept up to 8 MB. A larger one is not kept: the run still ends as its action did, with the status it answered, and `body` says so, with the answer's size in bytes, never an empty or cut-off answer:
 
@@ -115,7 +118,7 @@ A run keeps up to 8 MB of items, counted as their JSON text. A stream that sends
 {"items_sent": 10, "ended": "completed", "items_not_kept": "the items came to more than 8 MB, more than a run keeps, so only their count is kept"}
 ```
 
-To read a long stream's items, call the action without `Prefer: respond-async` and read the stream itself. A run's items cannot be followed live through `/runs/<run>/progress` yet; that is planned. A streamed run its person cancels has the result every cancelled run has (below). A built server answers no run receipts yet.
+To read a long stream's items, call the action without `Prefer: respond-async` and read the stream itself. A run's items cannot be followed live through `/runs/<run>/progress` yet; that is planned. A streamed run its person cancels has the result every cancelled run has (below).
 
 `GET /runs/<run>/progress` sends the same snapshots as Server-Sent Events (`event: progress`). The current one comes first, then one each time it changes. The last one carries the run's end state, and the stream then closes. Event ids increase within a run, including across a server restart for a durable run, so a client that reconnects keeps the newest.
 
@@ -158,3 +161,21 @@ A stream rechecks access before every event and every second while idle. When ac
 
 - **An in-memory run** stays readable for 15 minutes after it ends, and a server restart loses it.
 - **A durable run** is kept for the server's declared `runs kept:`, from the time it ended, and survives restarts, its fan-out counts included.
+
+## When a call never answers
+
+A person's record of a call (`GET /__activity`) says `pending` only while something can still end it: the person has yet to confirm it, a reviewer has yet to decide it, it is a durable run in the queue, or a server that is running is working on it. A call whose request never answered is ended, in a status its readers already know:
+
+| What happened | The record's `execution` |
+| --- | --- |
+| The server stopped, and the call was still running when its 30-second drain deadline passed | `{"status": "failed", "at_ms": ..., "error": {"public": "the server stopped before this call answered"}}`, written before the server exits |
+| The server's process was killed, lost power or crashed | the same record, written when a server next starts on that data directory |
+| The caller closed its connection to a plain action | `{"status": "cancelled", "at_ms": ..., "reason": "the caller left before this call answered"}`, written when the server notices |
+
+**A plain call belongs to its caller's connection.** When the caller leaves, the call is stopped at its next step. What it did before is kept and nothing is undone, as for a cancelled run. **A run belongs to the person who started it**, so a caller that leaves changes nothing: start the action as a run when it must finish whether or not anyone waits. A run still going when the server stops is recorded `failed` as above; an in-memory run is lost with the server, and a durable run is taken again by a worker.
+
+`at_ms` is when the server recorded it: for a killed server, when the next one started.
+
+Several servers may share one data directory. Each start of a server holds a lock in `server-starts/` there for as long as it runs, and each record says which start is working on it, so a server that starts ends only the calls of servers that have ended.
+
+A server built with `corvid build --target=server` records each of these in the same words, and the two kinds of server may share a data directory. When the caller of a plain call leaves, whether an action or a route, signed in or not, a built server stops the call's runner at once, where `corvid serve` stops the call at its next step; what it did before is kept either way.

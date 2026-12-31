@@ -42,6 +42,33 @@ pub struct RegisteredModel {
     /// person's prompt goes and what it costs is the author's choice, so
     /// failover is declared, never inferred.
     pub fall_back_to: Vec<String>,
+    /// The most tokens it counts for one image a prompt sends, from its
+    /// provider's published rule (`corvid_ast::image_token_ceiling`), or
+    /// `None` when none is published.
+    pub image_token_ceiling: Option<u64>,
+}
+
+/// The size of a prompt as an estimate sees it before the call: its text's
+/// tokens and how many images it sends. Each candidate model counts the
+/// images at its own ceiling, so a route compares what each model would
+/// charge for the whole request. A bare token count is a prompt with no
+/// image.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PromptSize {
+    pub text_tokens: u64,
+    pub images: u64,
+}
+
+impl PromptSize {
+    pub fn new(text_tokens: u64, images: u64) -> Self {
+        Self { text_tokens, images }
+    }
+}
+
+impl From<u64> for PromptSize {
+    fn from(text_tokens: u64) -> Self {
+        Self { text_tokens, images: 0 }
+    }
 }
 
 /// A model's prices per million tokens, as exact amounts, from its
@@ -249,6 +276,7 @@ impl RegisteredModel {
             cost_per_cache_write_token: None,
             cost_per_batch_token: None,
             fall_back_to: Vec::new(),
+            image_token_ceiling: None,
         }
     }
 
@@ -356,9 +384,24 @@ impl RegisteredModel {
         self
     }
 
+    /// The prompt tokens a call of this size is estimated at on this model:
+    /// its text, and each image at the model's ceiling. A model whose
+    /// family publishes no ceiling counts an image at the largest of its
+    /// provider's, and one whose provider publishes none at nothing, which
+    /// the provider's own count corrects when the call is charged.
+    pub fn estimated_prompt_tokens(&self, prompt: impl Into<PromptSize>) -> u64 {
+        let prompt = prompt.into();
+        let per_image = self
+            .image_token_ceiling
+            .or_else(|| self.provider.as_deref().and_then(corvid_ast::largest_image_token_ceiling))
+            .unwrap_or(0);
+        prompt.text_tokens.saturating_add(prompt.images.saturating_mul(per_image))
+    }
+
     /// The cost of a call of this size, for ranking candidates: an
     /// estimate, so a price that does not read as an amount ranks at $0.
-    pub fn estimated_cost(&self, prompt_tokens: u64, completion_tokens: u64) -> f64 {
+    pub fn estimated_cost(&self, prompt: impl Into<PromptSize>, completion_tokens: u64) -> f64 {
+        let prompt_tokens = self.estimated_prompt_tokens(prompt);
         let usage = crate::llm::TokenUsage {
             prompt_tokens: u32::try_from(prompt_tokens).unwrap_or(u32::MAX),
             completion_tokens: u32::try_from(completion_tokens).unwrap_or(u32::MAX),
@@ -461,9 +504,10 @@ impl ModelCatalog {
     pub fn select_cheapest_by_capability(
         &self,
         required_capability: &str,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<PromptSize>,
         completion_tokens: u64,
     ) -> Result<ModelSelection, RuntimeError> {
+        let prompt_tokens: PromptSize = prompt_tokens.into();
         self.select_cheapest_by_requirements(
             Some(required_capability),
             None,
@@ -476,9 +520,10 @@ impl ModelCatalog {
         &self,
         required_capability: Option<&str>,
         required_output_format: Option<&str>,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<PromptSize>,
         completion_tokens: u64,
     ) -> Result<ModelSelection, RuntimeError> {
+        let prompt_tokens: PromptSize = prompt_tokens.into();
         let available_models = self.names();
         let selected = self
             .models
@@ -531,9 +576,10 @@ impl ModelCatalog {
     pub fn describe_named_model(
         &self,
         model_name: &str,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<PromptSize>,
         completion_tokens: u64,
     ) -> ModelSelection {
+        let prompt_tokens: PromptSize = prompt_tokens.into();
         match self.get(model_name) {
             Some(model) => ModelSelection {
                 model: model.name.clone(),
@@ -576,12 +622,11 @@ impl ModelCatalog {
         }
     }
 
-    pub fn compatible_fallbacks_for(
-        &self,
-        primary_model: &str,
-        prompt_tokens: u64,
-        completion_tokens: u64,
-    ) -> Vec<ModelSelection> {
+    /// The models a failed call to `primary_model` moves to, in the order
+    /// its entry declares them (`fall_back_to`). Each is tried once, a
+    /// fallback's own fallbacks are not, and only the one that answers is
+    /// charged. The call, its price check and the cost bound all ask this.
+    pub fn fallbacks_of(&self, primary_model: &str) -> Vec<&RegisteredModel> {
         let Some(primary) = self.get(primary_model) else {
             return Vec::new();
         };
@@ -592,8 +637,46 @@ impl ModelCatalog {
             .iter()
             .filter_map(|name| self.get(name))
             .filter(|candidate| candidate.name != primary.name && model_is_compatible_fallback(primary, candidate).is_ok())
-            .map(|candidate| self.describe_named_model(&candidate.name, prompt_tokens, completion_tokens))
             .collect()
+    }
+
+    /// Prices `pricing` as this catalog says: which models a failed call
+    /// moves to, and each model's configured price over its declared one.
+    /// The compiler prices a project's bounds with its `corvid.toml` through
+    /// this, and a server its contract with its own
+    /// (`Runtime::price_contract`), so neither leaves out a model the other
+    /// counts.
+    pub fn price_contract(&self, pricing: &mut corvid_abi::contract_cost::ContractPricing) {
+        for model in pricing.model_names() {
+            let fallbacks: Vec<(String, Option<String>)> =
+                self.fallbacks_of(&model).into_iter().map(|fallback| (fallback.name.clone(), fallback.provider.clone())).collect();
+            if !fallbacks.is_empty() {
+                pricing.set_fallbacks(&model, fallbacks);
+            }
+        }
+        for model in pricing.model_names() {
+            let Some(entry) = self.get(&model) else { continue };
+            if let Some(prices) = entry.prices().filter(|_| entry.priced) {
+                pricing.configure(&model, entry.provider.clone(), prices.into(), corvid_abi::contract_cost::PricedBy::Configured);
+            }
+            // A declaration names the model as its provider knows it, so its
+            // own ceiling stands.
+            if corvid_types::effects::Pricing::image_tokens(pricing, &model).is_none() {
+                pricing.set_image_tokens(&model, entry.image_token_ceiling);
+            }
+        }
+    }
+}
+
+impl From<CallPrices> for corvid_abi::contract_cost::ModelPrices {
+    fn from(prices: CallPrices) -> Self {
+        Self {
+            input_per_million: prices.input_per_million,
+            output_per_million: prices.output_per_million,
+            cache_read_per_million: prices.cache_read_per_million,
+            cache_write_per_million: prices.cache_write_per_million,
+            batch_per_million: prices.batch_per_million,
+        }
     }
 }
 
@@ -660,6 +743,8 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
         let price = parse_price(path, name, spec)?;
         let (cache_read, cache_write) = parse_cache_prices(path, name, spec, price.is_some())?;
         let batch = parse_batch_prices(path, name, spec, price.is_some())?;
+        // A catalog entry is named as its provider knows it.
+        let image_token_ceiling = corvid_ast::image_token_ceiling(provider.as_deref(), name);
         catalog.register(RegisteredModel {
             name: name.clone(),
             provider,
@@ -682,6 +767,7 @@ fn parse_catalog_toml(path: &Path, value: toml::Value) -> Result<ModelCatalog, R
             cost_per_cache_write_token: cache_write,
             cost_per_batch_token: batch,
             fall_back_to,
+            image_token_ceiling,
         });
     }
     check_fall_back_to(path, &catalog)?;
@@ -1270,10 +1356,10 @@ output_cost_per_million = 75
                 .cost_per_token_in(0.0000001),
         );
 
-        let fallbacks = catalog.compatible_fallbacks_for("primary", 100, 0);
+        let fallbacks = catalog.fallbacks_of("primary");
         let names: Vec<_> = fallbacks
             .into_iter()
-            .map(|selection| selection.model)
+            .map(|fallback| fallback.name.clone())
             .collect();
         // The declared order, not the cheapest first; a declared model of the
         // same provider is the author's choice; one outside the primary's
@@ -1288,7 +1374,7 @@ output_cost_per_million = 75
         let mut catalog = ModelCatalog::new();
         catalog.register(RegisteredModel::new("primary").provider("openai"));
         catalog.register(RegisteredModel::new("anything").provider("anthropic"));
-        assert!(catalog.compatible_fallbacks_for("primary", 100, 0).is_empty());
+        assert!(catalog.fallbacks_of("primary").is_empty());
     }
 
     /// A declared fallback that is not a model, or that breaks what the

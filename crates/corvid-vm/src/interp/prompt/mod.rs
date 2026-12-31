@@ -273,7 +273,7 @@ impl<'ir> Interpreter<'ir> {
         // runtime's, which native code escalates through too (native
         // streamed prompts NS-5b).
         let continuation_rendered = corvid_runtime::Runtime::stream_continuation(&rendered, &partial);
-        let prompt_tokens = super::effect_compose::estimate_tokens(&continuation_rendered);
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&continuation_rendered), images_sent(arg_values));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -325,7 +325,7 @@ impl<'ir> Interpreter<'ir> {
             )
             .await
         } else if let Some(spec) = &prompt.rollout {
-            let prompt_tokens = super::effect_compose::estimate_tokens(&rendered);
+            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(arg_values));
             let completion_tokens = prompt
                 .max_tokens
                 .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -356,7 +356,7 @@ impl<'ir> Interpreter<'ir> {
             )
             .await
         } else if !prompt.progressive.is_empty() {
-            let prompt_tokens = super::effect_compose::estimate_tokens(&rendered);
+            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(arg_values));
             let completion_tokens = prompt
                 .max_tokens
                 .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -516,11 +516,8 @@ pub(crate) fn build_message_segments(
     let mut images = Vec::new();
     for (param, value) in prompt.params.iter().zip(args) {
         if is_prompt_image(value) {
-            let parse_error = |msg: String| InterpError::new(InterpErrorKind::Marshal(
-                format!("invalid image for {}: {msg}", param.name)), span);
-            let image: corvid_runtime::llm::PromptImage = serde_json::from_value(value_to_json(value))
-                .map_err(|err| parse_error(err.to_string()))?;
-            image.validate().map_err(parse_error)?;
+            let image = corvid_runtime::llm::PromptImage::from_argument(&param.name, value_to_json(value))
+                .map_err(|message| InterpError::new(InterpErrorKind::Marshal(message), span))?;
             images.push(image);
         }
     }
@@ -590,34 +587,23 @@ pub(crate) fn build_message_segments(
         }
     }
 
-    if !images.is_empty() {
-        if let Some(user) = turn.iter_mut().rev().find(|m| m.role == "user") {
-            user.images = images;
-        } else {
-            turn.push(LlmMessage { role: "user".into(), content: String::new(), images });
-        }
-    }
+    // The images go on the last user message, by the rule native code
+    // attaches them by.
+    let mut segments = MessageSegments { system, history, turn };
+    segments.attach_images(images);
 
-    // The escalation path appends continuation text to `rendered`;
-    // the canonical-prefix rule turns the suffix into a final user
-    // message (46b) — applies to the history form too.
+    // The escalation path appends continuation text to `rendered`; what
+    // it adds to the prompt's own text is one more user message, by the
+    // rule native code continues a conversation by
+    // (`MessageSegments::continued`). It applies to the history form too.
     let canonical = render_prompt(prompt, args, types).map_err(render_error)?;
-    if let Some(suffix) = rendered.strip_prefix(&canonical) {
-        let suffix = suffix.trim();
-        if !suffix.is_empty() {
-            turn.push(LlmMessage {
-                images: Vec::new(),
-                role: "user".to_string(),
-                content: suffix.to_string(),
-            });
-        }
-    }
+    Ok(segments.continued(&canonical, rendered))
+}
 
-    Ok(MessageSegments {
-        system,
-        history,
-        turn,
-    })
+/// How many images a prompt's arguments send: what an estimate before the
+/// call counts at each candidate model's ceiling.
+fn images_sent(arg_values: &[Value]) -> u64 {
+    arg_values.iter().filter(|value| is_prompt_image(value)).count() as u64
 }
 
 fn is_prompt_image(value: &Value) -> bool {
@@ -643,7 +629,7 @@ fn render_template(template: &str, prompt: &IrPrompt, args: &[Value], types: &Ty
                     return Err(format!("prompt `{}` was given too few arguments", prompt.name));
                 };
                 if is_prompt_image(value) {
-                    out.push_str("[image]");
+                    out.push_str(corvid_ast::prompt_template::IMAGE_IN_TEXT);
                 } else {
                     let text = to_model_text(value, &param.ty, types)
                         .map_err(|e| format!("prompt argument `{}`: {e}", param.name))?;

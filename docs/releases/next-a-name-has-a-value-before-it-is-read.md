@@ -4,7 +4,7 @@ This page is the record the next release's notes copy under "What stopped compil
 
 ## What changed
 
-A name can now be read only where every path that reaches the read gave it a value. A name bound in only one side of an `if`, in only some arms of a `match`, only inside a loop body, or only on some paths to a `break` out of a `while true` loop, and read after, is refused with `E0275`:
+A name can now be read only where every path that reaches the read gave it a value. A name bound in only one side of an `if`, only inside a loop body, or only on some paths to a `break` out of a `while true` loop, and read after, is refused with `E0275`:
 
 ```corvid
 agent pick(flag: Bool) -> Int:
@@ -24,11 +24,11 @@ Before, this compiled. With `flag` false, `corvid run` stopped at `return x` wit
 | --- | --- | --- |
 | a name bound only inside an `if` with no `else`, read after it | compiled; stopped at the read when the condition was false | refused, `E0275` |
 | a name bound in one side of an `if ... else`, read after it | compiled; stopped at the read on the other side | refused, `E0275` |
-| a name only some arms of a `match` bind (`Ok(v) -> ...`, `Err(_) -> ...`), read after the `match` | compiled; `corvid run` and `corvid build` failed with a compiler bug | refused, `E0275` |
+| a name only some arms of a `match` bind (`Ok(v) -> ...`, `Err(_) -> ...`), read after the `match` | compiled; `corvid run` and `corvid build` failed with a compiler bug | refused, `E0346`: see [a pattern's name belongs to its arm](next-a-patterns-name-belongs-to-its-arm.md) |
 | a name bound in a `for` or `while` body, or the loop variable, read after the loop | compiled; stopped at the read, or a built binary read `0`, when the loop ran zero times | refused, `E0275` |
 | a name bound in a `while true` loop only after a `break` that can leave first | compiled | refused, `E0275` |
 | a name read with `x += 1` or a record's shorthand field (`Point { x }`) in any of these places | compiled | refused, `E0275` |
-| a name both sides of an `if ... else` bind, or every arm of a `match` | compiled | compiles |
+| a name both sides of an `if ... else` bind | compiled | compiles |
 | a name bound in one side where the other side ends with `return`, `break` or `continue` | compiled | compiles |
 | a name bound before the `if` or loop and bound again inside it | compiled | compiles |
 | a parameter bound again inside an `if` | compiled | compiles |
@@ -41,7 +41,7 @@ Some refused programs never take the path with no value (a flag that is true in 
 
 ## Who is affected
 
-A program that binds a name inside an `if`, a loop body or some arms of a `match` and reads it after, where some path to the read does not bind it. None of this repository's examples, corpus programs or `std` modules does.
+A program that binds a name inside an `if` or a loop body and reads it after, where some path to the read does not bind it. None of this repository's examples, corpus programs or `std` modules does.
 
 ## What to do
 

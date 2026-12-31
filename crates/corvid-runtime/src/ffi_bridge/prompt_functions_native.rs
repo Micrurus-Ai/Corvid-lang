@@ -170,12 +170,12 @@ impl PromptFunctions for NativeFunctions<'_> {
             .map(|answer| Argument(Some(answer)))
     }
 
-    fn charge_turn(&mut self, _response: &LlmResponse) -> Result<(), NativeStop> {
+    fn charge_turn(&mut self, response: &LlmResponse) -> Result<(), NativeStop> {
         // The turn's price was recorded as it answered, in the runtime's
         // dispatch; a model whose price charges nothing is charged the
         // prompt's declared cost, as the interpreter charges each turn.
         match self.declared {
-            Some(declared) => super::prompt_exports::charge_declared_when_unpriced(self.state, self.model, declared)
+            Some(declared) => super::prompt_exports::charge_declared_when_unpriced(self.state, response.charged_model(self.model), declared)
                 .map_err(NativeStop::Charge),
             None => Ok(()),
         }

@@ -67,7 +67,8 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
     // check, so doctor and the build never disagree.
     match corvid_driver::server_build_toolchain_status() {
         Ok(()) => println!("  OK Rust, needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source"),
-        Err(_) => println!("  .. Rust not installed: needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)"),
+        Err(corvid_driver::ServerToolchainMissing::NotInstalled) => println!("  .. Rust not installed: needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)"),
+        Err(corvid_driver::ServerToolchainMissing::DidNotRun(said)) => println!("  .. Rust is installed but cargo did not run, and `corvid build --target server` needs it (with rustup, `rustup default stable` chooses a toolchain for this home folder): {said}"),
     }
     optional(
         command_output("rustup", &["target", "list", "--installed"])
@@ -105,6 +106,28 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
                 );
             }
             Err(_) => unset.push(setting.name),
+        }
+    }
+    // A setting no server reads any more, which a server refuses to start
+    // with; the line says what it did and what to do instead.
+    for line in corvid_runtime::retired_settings::set_in_environment() {
+        ok = false;
+        println!("  XX {line}");
+    }
+    // A setting still read for now, which a declaration in the program
+    // replaces: a server warns as it starts.
+    for line in corvid_runtime::retired_settings::retiring_in_environment() {
+        println!("  .. {line}");
+    }
+    // A test switch that is on here. It is right for a test and wrong for
+    // production, which only the reader knows, so it is said and not
+    // marked as something to fix. The value is never shown.
+    for switch in corvid_runtime::test_switches::SWITCHES {
+        if switch.is_on(std::env::var(switch.name).ok().as_deref()) {
+            println!(
+                "  .. {} is set, a test switch. {}. `corvid serve` and a jobs worker refuse to start with it unless they are given `--for-tests`",
+                switch.name, switch.refusal_says
+            );
         }
     }
     if let Ok(value) = std::env::var("CORVID_APPROVER") {

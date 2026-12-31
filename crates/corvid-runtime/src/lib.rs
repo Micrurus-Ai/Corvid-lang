@@ -28,6 +28,9 @@
 // alongside a written rationale.
 #![deny(unsafe_code)]
 
+// First, so every module below can write to the log with `say!`.
+#[macro_use]
+pub mod log_line;
 pub mod arithmetic_error;
 pub mod abi;
 // The status a returned error is answered with lives beside the contract,
@@ -45,7 +48,41 @@ pub mod number_methods;
 pub mod moved_on;
 pub mod page_answer;
 pub mod page_forms;
+pub mod asset_cache;
+#[cfg(test)]
+mod asset_cache_tests;
+/// The text of [`asset_cache`], which `corvid build` writes into the server
+/// it generates, so both servers answer a fixed file by one rule.
+pub const ASSET_CACHE_SOURCE: &str = include_str!("asset_cache.rs");
+pub mod answer_headers;
+#[cfg(test)]
+mod answer_headers_tests;
+/// The text of [`answer_headers`], which `corvid build` writes into the
+/// server it generates, so both servers decide an answer's headers by one
+/// rule.
+pub const ANSWER_HEADERS_SOURCE: &str = include_str!("answer_headers.rs");
+/// The text of `corvid_text::library_error`, which `corvid build` writes
+/// into the server it generates: its own log lines, and what it passes on
+/// from its runners, have the password of every address replaced by the
+/// rule this runtime's log follows.
+pub const LIBRARY_ERROR_SOURCE: &str = corvid_text::LIBRARY_ERROR_SOURCE;
+/// The text of `corvid_text::secret_names`, which `corvid build` writes
+/// into the server it generates: its own log lines hide the value of every
+/// variable named like a secret, by the rule this runtime's log follows.
+pub const SECRET_NAMES_SOURCE: &str = corvid_text::SECRET_NAMES_SOURCE;
+/// The text of `corvid_text::address_credentials` and of the decoder it
+/// reads, which `corvid build` writes into the server it generates: its
+/// own log lines hide the password of an address in its environment, and
+/// the value of each query parameter named like a secret, by the rule
+/// `known_secrets::note_address` follows.
+pub const ADDRESS_CREDENTIALS_SOURCE: &str = corvid_text::ADDRESS_CREDENTIALS_SOURCE;
+pub const URL_COMPONENT_SOURCE: &str = corvid_text::URL_COMPONENT_SOURCE;
+pub mod asset_tag;
 pub mod page_icon;
+pub mod page_stream;
+/// The files a web project serves from its `assets/` folder, read by both
+/// servers.
+pub mod web_assets;
 pub mod page_look;
 pub mod row_not_shown;
 pub mod page_language;
@@ -54,6 +91,7 @@ pub mod page_scripts;
 pub(crate) mod page_tags;
 pub mod readable_label;
 pub mod refused_form;
+pub mod row_buttons;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
@@ -72,6 +110,7 @@ mod route_path_tests;
 /// the same code as `corvid serve`.
 pub const ROUTE_PATH_SOURCE: &str = include_str!("route_path.rs");
 pub mod readiness;
+pub mod command_line_arguments;
 pub mod sign_in;
 pub mod judged_guard;
 pub mod approval_answers;
@@ -85,6 +124,14 @@ pub mod approval_queue;
 pub mod approval_call;
 pub mod approval_pages;
 pub mod data_dir;
+pub mod request_limit;
+pub mod request_stop;
+pub mod retired_settings;
+pub mod test_switches;
+/// The text of [`test_switches`], which `corvid build` writes into the
+/// server it generates: a built server decides which test switches it
+/// honours, and refuses the rest, by this one list.
+pub const TEST_SWITCHES_SOURCE: &str = include_str!("test_switches.rs");
 pub mod delegation_grants;
 pub mod kept_state_line;
 pub mod model_answers_line;
@@ -146,6 +193,7 @@ pub mod parallel_group;
 pub mod run_progress;
 pub mod run_receipts;
 pub mod sqlite_schema;
+pub mod sqlite_writes;
 pub mod streamed_result;
 pub mod kept_answer;
 pub mod agent_frames;
@@ -154,10 +202,21 @@ pub mod data_keys;
 pub mod answered_calls;
 pub mod held_upload;
 pub mod kept_uploads;
+pub mod known_secrets;
 pub mod upload_reading;
+pub mod process_end;
+/// The text of [`process_end`], which `corvid build` writes into the server
+/// it generates, so a built server says how a stopped handler ended in the
+/// words `corvid run` uses.
+pub const PROCESS_END_SOURCE: &str = include_str!("process_end.rs");
 pub mod process_lock;
+/// The text of [`process_lock`], which `corvid build` writes into the
+/// server it generates, so a built server holds its start by the runtime's
+/// own lock rule.
+pub const PROCESS_LOCK_SOURCE: &str = include_str!("process_lock.rs");
 pub mod approval_decider;
 pub mod approval_decision;
+pub mod request_id;
 pub mod request_run;
 pub mod approval_decisions;
 pub mod approval_activity;
@@ -173,6 +232,12 @@ pub mod models;
 pub mod native_layout;
 mod native_trace;
 pub mod observation_handles;
+pub mod live_process;
+mod live_process_draw;
+/// The text of [`live_process`], which `corvid build` writes into the
+/// server it generates beside [`PROCESS_LOCK_SOURCE`]: the built server
+/// takes its start's lock by the code `corvid serve` takes its own by.
+pub const LIVE_PROCESS_SOURCE: &str = include_str!("live_process.rs");
 pub mod live_socket;
 pub mod observe;
 pub mod ops_show;
@@ -195,7 +260,10 @@ pub mod provenance {
 mod imported_python;
 pub use imported_python::PythonReturns;
 pub mod python_calls;
+pub mod library_error;
+mod library_folder;
 mod python_library;
+pub mod python_bundle;
 #[cfg(feature = "python")]
 mod python_start_check;
 #[cfg(feature = "python")]
@@ -207,15 +275,18 @@ pub mod python_tools;
 #[cfg(feature = "python")]
 #[allow(unsafe_code)]
 pub mod python_plugin;
+pub mod python_host;
 pub mod queue;
 pub mod mcp;
 pub mod rag;
 /// Slice 38K: multi-worker durable-queue runner over `queue`.
 pub mod job_arguments;
+pub mod held_lease;
 pub mod worker_pool;
 pub mod record;
 pub mod refused_deliveries;
 pub mod redact;
+pub mod server_stop;
 pub mod stopped_program;
 pub mod replay;
 pub mod replay_dispatch;
@@ -230,7 +301,9 @@ pub mod test_from_traces;
 pub mod tools;
 pub mod run_export;
 pub mod trace_directory;
+pub mod trace_switch;
 pub mod tracing;
+pub mod unanswered_calls;
 pub mod usage;
 
 // Re-exports consumed by `corvid-macros`-expanded code. The proc-macro
@@ -334,7 +407,7 @@ pub use db::{
     SqliteDbRuntime,
 };
 pub use effect_filter::CorvidFindAgentsStatus;
-pub use ensemble::{majority_vote, weighted_vote, EnsembleVoteOutcome};
+pub use ensemble::{ensemble_measure, majority_vote, weighted_vote, EnsembleMeasure, EnsembleVoteOutcome};
 pub use env::{find_dotenv_walking, load_dotenv, load_dotenv_walking};
 pub use corvid_runtime_core::errors::RuntimeError;
 pub use http::{
@@ -376,7 +449,7 @@ pub use llm::{
     openai_compat::OpenAiCompatibleAdapter,
     LlmAdapter, LlmRegistry, LlmRequest, LlmResponse, ProviderHealth, TokenUsage,
 };
-pub use models::{CallPrices, ModelCatalog, ModelSelection, RegisteredModel};
+pub use models::{CallPrices, ModelCatalog, ModelSelection, PromptSize, RegisteredModel};
 pub use observe::{
     approval_summary, latency_histogram, provider_observations, route_summaries,
     runtime_observation_summary, ApprovalObservationSummary, LatencyObservation,

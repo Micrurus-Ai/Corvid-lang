@@ -1,6 +1,6 @@
 # A built program calls Python
 
-Status: slices 1 to 3 built, 2026-12-26. A built program and a built server call Python; a library build, an approval-gated call (slice 5) and `--target=wasm` still refuse it by name.
+Status: slices 1 to 3 built, 2026-12-26; slice 4 built, 2026-12-27. A built program and a built server call Python, and can carry a standalone Python (standard library only, Linux and macOS, for now); a library build, an approval-gated call (slice 5) and `--target=wasm` still refuse it by name.
 
 ## The gap
 
@@ -178,10 +178,10 @@ library = "/opt/python3.12/lib/libpython3.12.so.1.0"
 
 A built program, or a built server, that imports Python checks before it does any work. The check is shared runtime code, `python_plugin::start_check(&[PythonCallSpec])`, and `corvid serve` calls it too, so both servers refuse with the same words. It runs these steps in order, and stops at the first that fails, naming what failed:
 
-1. **The declared Python opens.** This uses `no_python()`'s existing words.
-2. **The plugin is found and speaks this runtime's version.** This uses the existing words of `load()`.
-3. **Each installed module the program imports can be found.** This is a new plugin request, `{"op": "check", "modules": [...], "files": [...]}`, so the plugin's version goes from 3 to 4. It uses `importlib.util.find_spec`, which runs none of the module's code.
-4. **Each project file is beside the binary, unchanged.** Its SHA-256 must match the one the program was built with. This is the same rule native local models follow (`build/models_beside.rs`). A changed file says: "`python/forecast.py` changed after this program was built; build it again".
+1. **Each project file is beside the binary, unchanged.** Its SHA-256 must match the one the program was built with. This is the same rule native local models follow (`build/models_beside.rs`). A changed file says: "`python/forecast.py` changed after this program was built; build it again". This step needs no Python, so it runs first and a changed file is refused at once (moved first on 2026-12-28; it ran fourth, after Python had opened, and a built server took 2 to 7 seconds to refuse).
+2. **The declared Python opens.** This uses `no_python()`'s existing words.
+3. **The plugin is found and speaks this runtime's version.** This uses the existing words of `load()`.
+4. **Each installed module the program imports can be found.** This is a new plugin request, `{"op": "check", "modules": [...], "files": [...]}`, so the plugin's version goes from 3 to 4. It uses `importlib.util.find_spec`, which runs none of the module's code.
 5. **The modules each project file imports at its top level can be found.** These are read with Python's own `ast` module, without running the file. An import inside `try` or `if` is skipped, because the file has its own fallback there.
 
 **A replay skips the check.** When `CORVID_REPLAY_TRACE_PATH` is set, no Python runs, so the program needs none.
@@ -318,6 +318,70 @@ The secret test and the replay tests named above get their built halves in the s
 - The `corvid` release does not carry it. A security fix reaches a program by rebuilding, as with the base image; Corvid never ships a Python release of its own.
 - For a site with no network, the build takes an already-downloaded copy of the same file (`--python-from <file>`), checked against the same hash.
 - The test runs a built program, after a Python call, on a machine with no system Python. Owner: mine, with Mac for anything in the native start-up.
+
+### Slice 4 design (2026-12-27)
+
+```toml
+# corvid.toml
+[python]
+bundle = "3.12.8"
+```
+
+```text
+$ corvid build src/main.cor
+fetched Python 3.12.8 for x86_64-unknown-linux-gnu (SHA-256 698e53b2…) into ~/.cache/corvid/python/
+placed Python 3.12.8 beside the binary in `target/python-3.12.8`
+...
+$ scp -r target/ server:/srv/bakery/ && ssh server /srv/bakery/bin/main    # no Python on the server
+```
+
+**(a) Where the pinned hash comes from: a table in Corvid.** `corvid-driver/src/build/python_bundle.rs` holds, for each version it supports, each platform's file name and SHA-256, copied from the release's `SHA256SUMS` once and reviewed in the pull request that adds the row. The download is checked against that row and nothing else.
+
+- A hash fetched beside the file is not a pin: whoever can change the file can change the hash next to it. Under "Never derive a consequential identifier from an untrusted signal", the hash must come from somewhere the download cannot reach.
+- A hash in `corvid.toml` next to the version was the other choice. It is a pin too, but it asks every author to find and paste five hashes (one per platform) for a version Corvid has never run, and it cannot say which versions the runtime has been proven with. A table names exactly the versions the runtime opens and sets a home for, so "Offer only policy values the runtime can execute completely today" holds.
+- A version not in the table is refused by name, listing the versions it has: "Corvid has no standalone Python 3.12.7; it has 3.12.8. Name one of those, or use `library` for a Python installed where the program runs".
+- The table starts with 3.12.8 (python-build-standalone release `20241219`, the `install_only_stripped` builds `uv` installs). A new version or a security release is a new row.
+
+**(b) Which platforms, and the target's Python.** The table has Linux (x86-64 and ARM64, glibc) and macOS (x86-64 and ARM64).
+
+- The platform is the platform of the binary being built, never the host's by accident: `python_bundle::platform_of_build()` is the one place it is read. `corvid build` builds only for the machine it runs on today, so the two are the same. When a cross-target build arrives, it passes its target there, and a target the table has no row for is refused by name.
+- **Windows is refused by name for now**: "a bundled Python on Windows is not built yet". Its `python3.dll` forwards to `python312.dll`, which Windows looks for in the program's folder and on `PATH`, not beside `python3.dll`, so a bundled Python could silently pick up an installed one. The widening (open `python312.dll` by its whole path first, and test it on Windows) is on the [backend and AI roadmap](../backend-ai-roadmap.md). musl Linux is not offered either.
+
+**(c) "The program's locked packages" are not built yet, so a bundle serves the standard library and the program's own files.** `[python] packages` and `[python] wheels` (owner decisions 3 and 5) are not parsed today; `[python]` refuses unknown keys. Installing a locked file into the bundled Python is its own slice.
+
+- Until then, a bundle carries Python's standard library only. After placing everything, `corvid build` runs the built program's own start check against the bundled Python (below). A program that imports an installed package, by name or from one of its own files, is refused at build time: "the bundled Python 3.12.8 has only Python's standard library for now, and this program needs more: … Installing the program's locked packages into a bundled Python is planned; until then, use `library` for a Python that has them installed".
+- This is a narrowing, refusing and never degrading, with its widening item at the front of the Python section of the [backend and AI roadmap](../backend-ai-roadmap.md).
+
+**(d) The download.**
+
+- HTTPS only, from the URL the table row builds (`https://github.com/astral-sh/python-build-standalone/releases/download/…`). A redirect to plain HTTP is refused by the HTTP client.
+- Cached at `<cache>/corvid/python/<file>` (`dirs::cache_dir()`, or `CORVID_PYTHON_CACHE_DIR`). A cached file is checked against the pin on every build, so a changed cache is caught, deleted and fetched again.
+- At most 256 MiB is read; the largest pinned file is about 21 MB. The file is written to `<file>.partial` and hashed as it arrives; only a file whose hash matches is renamed into place. A failed hash deletes the partial file and says what was expected and what arrived.
+- `CORVID_OFFLINE=1` fetches nothing, as for packages. A build that cannot fetch says what to do offline: download the named file on a machine with network and pass it with `--python-from <file>`, which is checked against the same pin. A missing `--python-from` file is refused by name. `--python-from` on a project whose `corvid.toml` declares no bundle is refused, never ignored.
+- The archive is unpacked into `target/python-<version>/`, with a marker holding the archive's SHA-256, so the next build of the same version skips unpacking. Each archive entry stays inside that folder (the `tar` crate's `unpack_in`).
+
+**(e) How the start check finds it first.**
+
+```text
+target/bin/<program>
+target/bin/corvid.toml            with `bundle = "3.12.8"`
+target/bin/python/forecast.py     the program's own files (slice 3)
+target/lib/libcorvid_python.so    the plugin (slice 3)
+target/python-3.12.8/             the standalone Python: lib/libpython3.12.so.1.0, lib/python3.12/
+```
+
+- A built program reads `bundle` from the `corvid.toml` beside it. The library is then the bundle's (`corvid_runtime::python_bundle`, the one rule for the layout, which the build places by too), at the binary's `../python-<version>/`. It is the only library tried, as a declared `library` path is, so no system Python is looked at. `CORVID_PYTHON_LIBRARY`, set where the program runs, still overrides it, as the deployment's own choice.
+- Before Python starts, the runtime sets Python's home to the bundle (`Py_SetPythonHome`) and turns off the user's own site folder (`Py_NoUserSiteDirectory`). Without the home, an embedded libpython looks for its standard library from the program's path, and on a machine with a system Python it silently used `/usr/lib/python3.12` (seen on Ubuntu, 2026-12-27). Both are set only when the library opened is the bundle's.
+- A bundle folder that is missing or broken refuses the start: "this program calls Python, and the Python bundled with it, `…/python-3.12.8/lib/libpython3.12.so.1.0`, did not open (…). Build it again, and copy the whole build folder". The start check's existing steps follow unchanged.
+- **`--check`** (owner decision 4) is not built yet. `CORVID_PYTHON_CHECK=1`, which a built server already sends its route runner, now makes a built program and a job runner end after the start check too, with status 0 when it passes. `corvid build` uses it to check the bundle against the program, and `--check` will report the same words when it is built.
+
+**`corvid run` keeps the developer's own Python.** The owner's decision 1 says the developer's packages live in the Python they installed, so `corvid run`, `corvid serve` and `corvid test` ignore `bundle` and look Python up as before. `corvid run`, choosing its tier, runs such a program on the interpreter and says why, where a `library` line would send it native. `corvid run --target native` builds a binary and places the same bundle beside it, by the same placement `corvid build` uses, so the native tier runs the bundle on both commands. The engines differ here on purpose: a bundle is a deployment choice for a built program.
+
+**A bundle declared in a program that imports no Python is a warning, not an error.** One `corvid.toml` serves every entry file in a project, and an entry that imports no Python must still build. The build says the line is unused for this program, and fetches nothing.
+
+**`library` and `bundle` together are refused.** They answer the same question, so declaring both is "declare one".
+
+**The proof** is `crates/corvid-cli/tests/a_built_program_carries_its_own_python.rs`. It builds a program that calls Python's standard library and one of its own files with `--python-from`, copies the build folder to a new place, and runs it with no `PATH`, no `PYTHON*` setting and no named library. The Python function reports the libraries mapped into the process (`/proc/self/maps`) and where `statistics` was loaded from, and the test asserts both are inside the copied bundle, so no system Python was opened or read. It needs the 21 MB file, so it is opt-in: it runs when `CORVID_TEST_PYTHON_BUNDLE` names the pinned file for the platform, and otherwise skips, saying why. The CI job `python-bundle` downloads the file once (cached by its hash) and runs it on Linux.
 
 **Slice 5: an approved Python call in a built program.** The interpreter keeps the approval of a `human_required` import in its own environment (`corvid-vm/src/env.rs`, `record_python_approval` and `consume_python_approval`), so native code has no way to check it.
 

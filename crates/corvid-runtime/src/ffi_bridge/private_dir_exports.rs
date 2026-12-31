@@ -16,7 +16,7 @@ pub(super) fn make_when_asked() {
     match crate::private_dir::make(std::path::Path::new(&dir), "this run's sign-ins") {
         Ok(()) => super::process_end::end_process(0),
         Err(why) => {
-            eprintln!("{why}");
+            say!("{why}");
             super::process_end::end_process(1)
         }
     }

@@ -8,7 +8,17 @@ draws the elements `std:ui` writes with `page-look.css` and holds it to these:
 - a focused control has an outline at 3:1 or more, which high-contrast mode
   keeps (it removes shadows);
 - a link in a sentence is underlined, so it is told from the words around
-  it by more than its colour, and a link in a page's navigation is not.
+  it by more than its colour, and a link in a page's navigation is not;
+- a button is drawn as a button, a filled shape, and not as words alone
+  (the controls of a card in `ui.card_columns` are the one exception);
+- a table's scrolling region shows focus, and takes no room for the
+  page's live region while that is empty;
+- a word longer than the window (a path, a token, an address) is wrapped
+  wherever the look draws text, so the page is never wider than its window,
+  at a phone's width and a desk's; a table keeps its words whole and
+  scrolls in its own region;
+- a refused field of a one-field form keeps its room, with its sentence
+  under it.
 
 It needs no Corvid binary. It checks the stylesheet, not a served page.
 
@@ -25,7 +35,7 @@ LOOK = Path(__file__).resolve().parents[1] / "crates/corvid-runtime/src/page-loo
 # std/ui.cor writes.
 PAGE = """<header>Site</header><main><h1>Board</h1><p>Tell the board what changed.</p><h4>Minor</h4><small>3 points</small>
 <a href="#">A link</a><p>Read <a href="#" id="in-a-sentence">the guide</a> before you start.</p><nav aria-label="Pages"><a href="#" id="in-navigation">Home</a></nav><figure><svg width="9" height="9"></svg><figcaption>Figure words</figcaption></figure>
-<table><caption>Orders</caption><thead><tr><th>Name</th></tr></thead><tbody><tr><td>Cell</td></tr></tbody></table><dl><dt>When</dt><dd>Today</dd></dl>
+<div role="region" aria-label="Orders" tabindex="0" data-corvid-table><table><caption>Orders</caption><thead><tr><th>Name</th><th>Do</th></tr></thead><tbody><tr><td>Cell</td><td><form method="post"><button type="submit" id="in-a-row">Ask to give away</button></form></td></tr></tbody></table></div><p aria-live="polite" aria-atomic="true" data-corvid-notice tabindex="-1">Add to inventory: done.</p><dl><dt>When</dt><dd>Today</dd></dl>
 <section><h2>Column</h2><section><h2>Card</h2><p>Planned, position 1</p><mark>Selected</mark><form method="post"><button type="submit">Move</button></form></section></section>
 <span data-corvid-tag="blue">Feature</span><span data-corvid-tag="green">Research</span><span data-corvid-tag="amber">Fix</span><span data-corvid-tag="violet">Other</span><span data-corvid-tag="grey">Chore</span>
 <abbr data-corvid-avatar title="Ada Reyes">AR</abbr>
@@ -76,7 +86,7 @@ def problems(page, scheme):
     texts = page.evaluate(TEXT)
     assert len(texts) > 30, "the page drew too little text to judge the look by"
     found = [f"{scheme}: `{text}` ({tag}) is at {ratio:.2f}:1, below 4.5:1" for ratio, tag, text in sorted(texts) if ratio < 4.5]
-    for what in ("input[name=t]", "input[name=q]", "textarea", "input[type=checkbox]", "summary", "a", "form:has(label) button"):
+    for what in ("input[name=t]", "input[name=q]", "textarea", "input[type=checkbox]", "summary", "a", "form:has(label) button", "[data-corvid-table]", "#in-a-row"):
         control = page.locator(what).first
         # A key press first, so a button shows focus as it does for a keyboard.
         page.keyboard.press("Tab")
@@ -84,6 +94,22 @@ def problems(page, scheme):
         ratio = control.evaluate(FOCUS)
         if ratio < 3:
             found.append(f"{scheme}: `{what}` shows focus at {ratio:.2f}:1, below 3:1 (0 is no outline)")
+    # A button is told from the text beside it before the pointer is on it:
+    # it has a fill. Approve and Deny on the approvals page, and a button in
+    # a table's row, read as plain words before (readiness item 705).
+    plain = page.evaluate(r"""() => Array.from(document.querySelectorAll('button'))
+        .filter(b => !b.closest('[data-corvid-card-columns]'))
+        .filter(b => { const s = getComputedStyle(b); const a = (s.backgroundColor.match(/[\d.]+/g) || []).map(Number);
+                       return (a.length === 4 && a[3] === 0) && s.boxShadow === 'none' && (s.borderStyle === 'none' || parseFloat(s.borderWidth) === 0); })
+        .map(b => b.textContent.trim())""")
+    if plain:
+        found.append(f"{scheme}: these buttons are drawn as words alone, with no fill, border or outline: {plain}")
+    # The page's live region takes no room while it has nothing to say, and
+    # is on the page all the same, which is what makes its words be said.
+    empty = page.evaluate("""() => { const p = document.createElement('p'); p.setAttribute('aria-live', 'polite'); p.setAttribute('data-corvid-notice', '');
+        document.querySelector('main').prepend(p); const r = [getComputedStyle(p).display, p.getBoundingClientRect().height]; p.remove(); return r; }""")
+    if empty[0] == "none" or empty[1] != 0:
+        found.append(f"{scheme}: the empty live region is drawn `{empty[0]}` and {empty[1]} px tall; it must be on the page and take no room")
     # A link in a sentence is told from the words around it by more than its
     # colour (WCAG 1.4.1), so it is underlined. A link in a page's navigation
     # stands on its own and is not.
@@ -111,6 +137,110 @@ def problems(page, scheme):
     return found
 
 
+# A word no browser breaks between two letters unless the look says so: a
+# token, an address or a file's path is one.
+W = "0123456789abcdef" * 12 + "01234567"
+# What `ui.row`, `ui.stack` and `ui.grid` write (std/ui.cor).
+ROW = '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:1rem">'
+STACK = '<div style="display:flex;flex-direction:column;gap:1rem">'
+GRID = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem">'
+
+
+def in_a_table(cell):
+    return f'<div role="region" aria-label="Orders" tabindex="0" data-corvid-table><table><caption>Orders</caption><thead><tr><th>Name</th><th>Note</th></tr></thead><tbody><tr><td>Lamp</td><td>{cell}</td></tr></tbody></table></div>'
+
+
+# Each place the look draws text, holding the long word.
+LONG_WORD_SHAPES = {
+    "a paragraph": f"<main><p>{W}</p></main>",
+    "`code` in a paragraph": f"<main><p>Kept in <code>{W}</code> until it is used.</p></main>",
+    "a heading": f"<main><h1>{W}</h1><h2>{W}</h2><h4>{W}</h4></main>",
+    "the line under a title": f"<main><h1>Title</h1><p>{W}</p></main>",
+    "a list": f"<main><ul><li>{W}</li></ul><ol><li><a href='#'>{W}</a></li></ol></main>",
+    "a list of terms": f"<main><dl><dt>{W}</dt><dd>{W}</dd></dl></main>",
+    "a link": f"<main><p><a href='#'>https://example.com/{W}</a></p></main>",
+    "preformatted text": f"<main><pre>{W}</pre></main>",
+    "a table's cell": f"<main>{in_a_table(W)}</main>",
+    "a card": f"<main><section><h2>Column</h2><section><h3>{W}</h3><p>{W}</p></section></section></main>",
+    "columns of cards": f'<main><div data-corvid-card-columns><section><h2>{W}</h2><section><h3>{W}</h3><p>x</p><mark>{W}</mark><form><button type="submit">Take</button></form></section></section></div></main>',
+    "a card with rows": f'<main><div data-corvid-card-columns><section><h2>Planned</h2><section>{ROW}<span data-corvid-tag="blue">Feature</span><small>{W}</small></div><h3>Card</h3>{ROW}<small>{W}</small><abbr data-corvid-avatar title="A">AR</abbr></div></section></section></div></main>',
+    "a stack": f"<main>{STACK}<p>{W}</p><span>{W}</span></div></main>",
+    "a row": f"<main>{ROW}<p>{W}</p><span>{W}</span><strong>ok</strong></div></main>",
+    "a grid": f"<main>{GRID}<p>{W}</p><section><h2>{W}</h2></section></div></main>",
+    "a field's label": f"<main><form><label>{W}<input name='a'></label><label>B<input name='b'></label><button type='submit'>Save</button></form></main>",
+    "a sentence under a field": f"<main><form><label>Name<input name='a'></label><p class='corvid-refused'>{W}</p><p><small>{W}</small></p><label>B<input name='b'></label><button type='submit'>Save</button></form></main>",
+    "a form of one field": f"<main><form><label>{W}<input name='q'></label><button type='submit'>Go</button></form></main>",
+    "what a field holds": f"<main><form><label>Name<input name='a' value='{W}'></label><label>B<textarea name='b'>{W}</textarea></label><label>Pick<select name='s'><option>{W}</option></select></label><button type='submit'>Save</button></form><form><label>Q<input name='q' value='{W}'></label><button type='submit'>Go</button></form></main>",
+    "a checkbox's label": f"<main><label><input type='checkbox'>{W}</label></main>",
+    "a button": f"<main><button>{W}</button><form><button type='submit'>{W}</button></form></main>",
+    "a group of choices": f"<main><form><fieldset><legend>{W}</legend><label><input type='radio' name='r'>{W}</label></fieldset><label>B<input name='b'></label><button>Save</button></form></main>",
+    "a tag": f"<main><span data-corvid-tag='blue'>{W}</span></main>",
+    "a mark": f"<main><p><mark>{W}</mark></p></main>",
+    "what the page says": f"<main><p aria-live='polite' data-corvid-notice>{W}</p><p role='alert'>{W}</p><p role='status'>{W}</p></main>",
+    "what was just done": f"<main><div data-corvid-outcome><strong>{W}</strong><span>{W}</span></div></main>",
+    "a disclosure": f"<main><details open><summary>{W}</summary>{W}</details></main>",
+    "a figure's caption": f"<main><figure><svg width='9' height='9'></svg><figcaption>{W}</figcaption></figure></main>",
+    "a side panel": f"<main><div data-corvid-side-panel><aside aria-label='Side'><section><h2>{W}</h2><form><label>{W}<input name='q'></label><button>Go</button></form><p>{W}</p></section></aside><div><p>{W}</p><h2>{W}</h2></div></div></main>",
+    "an activity history": f"<main><section data-corvid-activity><ol><li><article><h3>{W}</h3><p>{W}</p><dl><dt>By</dt><dd>{W}</dd></dl><p><button data-decision='confirm'>Confirm</button> <button>Decline</button></p></article></li></ol></section></main>",
+    "a dialog": f"<main><dialog open><p>{W}</p></dialog></main>",
+    "text in no element of its own": f"<main><blockquote>{W}</blockquote><div>{W}</div><span>{W}</span></main>",
+    "a page's header, navigation and footer": f"<header>{W}</header><main><nav><a href='#'>{W}</a></nav></main><footer>{W}</footer>",
+}
+# A table of ordinary words, wider than a phone.
+ORDINARY_TABLE = in_a_table("Good, with a few marks along the front edge and one on the left side")
+
+
+def long_word_problems(browser):
+    """A word longer than the window is wrapped where it is drawn, so the
+    page is never wider than its window; a table keeps its words whole and
+    scrolls in its own region (readiness item 756)."""
+    found = []
+    head = f"<!doctype html><html lang=en><head><meta name=viewport content='width=device-width, initial-scale=1'><style>{LOOK.read_text(encoding='utf-8')}</style></head>"
+    for width in (320, 375, 1280):
+        page = browser.new_page(viewport={"width": width, "height": 800})
+        for name, shape in LONG_WORD_SHAPES.items():
+            page.set_content(f"{head}<body>{shape}</body></html>")
+            wide, shown = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+            if wide > shown:
+                found.append(f"a long word in {name} makes the page {wide} px wide in a window of {shown} px")
+        # A table is as wide as its words need and scrolls in its region:
+        # its words are laid out as they are with no wrapping rule at all.
+        page.set_content(f"{head}<body><main>{ORDINARY_TABLE}</main></body></html>")
+        measure = "() => { const table = document.querySelector('table'); return [table.scrollWidth, table.offsetHeight]; }"
+        with_the_look = page.evaluate(measure)
+        page.add_style_tag(content="table, table * { overflow-wrap: normal !important; }")
+        if with_the_look != page.evaluate(measure):
+            found.append(f"at {width} px a table of ordinary words is laid out differently because of how a long word wraps: its words are broken to fit")
+        if page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"):
+            found.append(f"at {width} px a wide table makes the page scroll sideways")
+        page.close()
+    return found
+
+
+# A form of one field, drawn again after a refusal, as `form_for` writes
+# it: the sentence follows the label and comes before the button.
+REFUSED_FIELD = """<main><h1>Add link: one thing to fix</h1><form method="post"><label>Address<input name="address" value="example.com" aria-invalid="true" aria-describedby="said"></label><p id="said" class="corvid-refused">Write an address that begins with https://</p><button type="submit">Add link</button></form></main>"""
+
+
+def refused_field_problems(browser):
+    """A refused field of a one-field form keeps its room, with its
+    sentence under it. The sentence was a part of the row, so on a phone it
+    left the field 47 px wide and was drawn over it."""
+    found = []
+    for width in (375, 1280):
+        page = browser.new_page(viewport={"width": width, "height": 800})
+        page.set_content(f"<!doctype html><html lang=en><head><meta name=viewport content='width=device-width, initial-scale=1'><style>{LOOK.read_text(encoding='utf-8')}</style></head><body>{REFUSED_FIELD}</body></html>")
+        field, said, button, form = (page.locator(what).bounding_box() for what in ("input", "#said", "button", "form"))
+        if field["width"] < form["width"] / 2:
+            found.append(f"at {width} px a refused field of a one-field form is {field['width']:.0f} px wide in a form of {form['width']:.0f} px")
+        if said["y"] < field["y"] + field["height"]:
+            found.append(f"at {width} px a refused field's sentence is drawn beside or over the field, not under it")
+        if abs((button["y"] + button["height"]) - (field["y"] + field["height"])) > 1:
+            found.append(f"at {width} px the button of a refused one-field form is not on the field's line")
+        page.close()
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--channel", help="an installed browser to use, such as msedge")
@@ -121,10 +251,12 @@ def main():
         browser = p.chromium.launch(channel=args.channel)
         for scheme in ("light", "dark"):
             found += problems(browser.new_page(color_scheme=scheme, reduced_motion="reduce"), scheme)
+        found += long_word_problems(browser)
+        found += refused_field_problems(browser)
         browser.close()
     if found:
         raise SystemExit("\n".join(found))
-    print("page look: text is readable, focus is shown and a link in a sentence is underlined, in light and dark")
+    print("page look: text is readable, focus is shown and a link in a sentence is underlined, in light and dark; a long word widens no page")
 
 
 if __name__ == "__main__":

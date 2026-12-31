@@ -24,6 +24,19 @@ use crate::format::{
     print_schedule_summary, print_stall_check, print_stall_policy,
 };
 
+/// A job's `payload` as it was typed. One that gives a key two values is
+/// refused, as a request's body is: the job would run with the last, and
+/// its first may be what was meant.
+fn payload_json(payload: &str, named: &str) -> Result<serde_json::Value> {
+    use corvid_public_json::{action_input_refusals::keys_given_twice, refused_input::Sent, repeated_keys::read_noting_repeats};
+    let (json, repeated) = read_noting_repeats(payload.as_bytes()).with_context(|| format!("{named} must be valid JSON"))?;
+    match keys_given_twice(&repeated, Sent::ActionJson) {
+        // Exits as a payload that is not the action's input does.
+        Some(twice) => Err(corvid_driver::refused::refused(format!("the {named} gives a key more than one value: {}", twice.detail()))),
+        None => Ok(json),
+    }
+}
+
 pub(crate) fn cmd_jobs_enqueue(
     state: &Path,
     task: &str,
@@ -39,7 +52,7 @@ pub(crate) fn cmd_jobs_enqueue(
 ) -> Result<u8> {
     // The flag, else the agent's declared `@retry`, else no retries.
     let mut declared_retries = None;
-    let payload_json: serde_json::Value = serde_json::from_str(payload).context("jobs payload must be valid JSON")?;
+    let payload_json = payload_json(payload, "jobs payload")?;
     // With the program, a task that names an action is checked against
     // the action's input now, so a bad job is refused before it is stored
     // rather than failing on a worker later (B10-4b).
@@ -95,8 +108,10 @@ pub(crate) fn cmd_jobs_enqueue(
 /// N)`: N - 1, or none without `@retry`. A task names an agent, or an action,
 /// whose `@retry` is its agent's.
 fn declared_retries_for(ir: &corvid_ir::IrFile, task: &str) -> Option<u64> {
-    let agent_name = ir.actions.iter().find(|action| action.name == task).and_then(|action| ir.agents.iter().find(|agent| agent.id == action.agent)).map(|agent| agent.name.as_str()).unwrap_or(task);
-    let agent = ir.agents.iter().find(|agent| agent.name == agent_name)?;
+    let agent = match ir.actions.iter().find(|action| action.name == task) {
+        Some(action) => ir.agents.iter().find(|agent| agent.id == action.agent)?,
+        None => ir.agent_for_job(task).ok()?,
+    };
     Some(agent.retry_max_attempts.map_or(0, |attempts| attempts.saturating_sub(1)))
 }
 
@@ -150,6 +165,10 @@ pub(crate) fn cmd_jobs_run_one(
 /// - A job naming an action runs through the action path; every other
 ///   job runs its agent.
 ///
+/// - A test switch is honoured only by a worker started with
+///   `--for-tests` (`for_tests`); any other worker started with one set
+///   refuses to start.
+///
 /// `corvid schedule run` once built its own, with none of these.
 pub(crate) async fn job_worker(
     ir: corvid_ir::IrFile,
@@ -158,9 +177,20 @@ pub(crate) async fn job_worker(
     queue: std::sync::Arc<DurableQueueRuntime>,
     tools_cdylib: Option<&Path>,
     command: &str,
+    for_tests: bool,
 ) -> Result<corvid_runtime::worker_pool::JobExecutor> {
     use corvid_vm::{into_pool_executor, DefaultJobRuntimeExecutor, JobRuntimeExecutor};
     use std::sync::Arc;
+    // A worker is a production command, as `corvid serve` is: started with
+    // a test switch set and without `--for-tests`, it refuses here, before
+    // it runs a job on the interpreter or starts a built job program. With
+    // the flag it says which switches are on, once.
+    let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::worker(command, for_tests))
+        .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
+    switches.say_line_once();
+    // Whether jobs are recorded, and where: a value the environment gives
+    // that asks for nothing known stops the worker before it runs a job.
+    let recording = corvid_runtime::trace_switch::Recording::from_environment().map_err(corvid_driver::refused::refused)?;
     // The program's host tools, as `corvid serve` loads them (worker tools
     // WT-1); a declared tool nothing implements fails by name when called.
     let tools = crate::host_tools::worker_tools(source_path, &ir, tools_cdylib, command)?;
@@ -181,14 +211,14 @@ pub(crate) async fn job_worker(
     // the one step `corvid run` and `corvid serve` read it with.
     let builder = corvid_driver::apply_project_config(builder, source_path)?;
     let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
-    let runtime = corvid_driver::apply_model_wiring(builder, answers).build();
+    let runtime = corvid_driver::apply_model_wiring(builder, answers, &switches).build();
     // A `corvid.toml` whose model catalog cannot be read stops the worker,
     // naming it, as it stops `corvid run`.
     if let Some(error) = runtime.model_catalog_error() {
         anyhow::bail!("{error}");
     }
     let runtime_handle = Arc::new(runtime);
-    crate::missing_tables::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
+    corvid_driver::tables_at_start::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
     let ir = Arc::new(ir);
     // Where the project runs its jobs (native durable jobs ND-3): with
     // `[jobs] run = "native"`, every job that names no action runs in its
@@ -201,7 +231,7 @@ pub(crate) async fn job_worker(
     // finds the program without being told.
     let interpreted = DefaultJobRuntimeExecutor::new(ir.clone()).with_durable_queue(queue.clone());
     let trace_dir = std::path::absolute(interpreted.trace_dir()).unwrap_or_else(|_| interpreted.trace_dir().to_path_buf());
-    let trace_source = corvid_driver::source_for_trace(source_path, &trace_dir);
+    let trace_source = corvid_driver::source_for_trace(source_path, &recording.folder(&trace_dir));
     let interpreted = interpreted.with_trace_source(Some(trace_source.clone()));
     let mut executor = crate::jobs_actions::ActionJobExecutor::new(ir.clone(), interpreted)?;
     match tier {
@@ -220,9 +250,10 @@ pub(crate) async fn job_worker(
                     needs_tools.join(", ")
                 );
             }
-            let runner = build_job_runner(source_path)?;
+            let runner = build_job_runner(source_path, for_tests)?;
             println!("jobs run: native ({})", runner.display());
             let traces = crate::native_jobs::JobTraces {
+                recording,
                 dir: trace_dir,
                 source: trace_source,
                 agents: ir.agents.iter().filter(|agent| agent.is_replayable).map(|agent| agent.name.clone()).collect(),
@@ -258,15 +289,27 @@ pub(crate) fn dead_letter_lines() -> corvid_runtime::worker_pool::DeadLetterRepo
 /// same number while a script that reads it is given time to move: for at
 /// least two releases and six months from 2026-12-26 (`docs/stability.md`,
 /// output meant for programs keeps its field names). Then it goes.
+/// `lost=` counts the runs a worker stopped because it no longer held the
+/// job's lease; nothing was recorded for them, so `total=` leaves them out.
 pub(crate) fn result_line(counters: &corvid_runtime::worker_pool::WorkerPoolCounters) -> String {
     format!(
-        "result: succeeded={} failed={} waiting={} skipped={} total={}",
+        "result: succeeded={} failed={} waiting={} skipped={} total={} lost={}",
         counters.succeeded(),
         counters.failed(),
         counters.waiting(),
         counters.waiting(),
-        counters.total()
+        counters.total(),
+        counters.lost()
     )
+}
+
+/// What a worker says of each job it stopped working on because it no
+/// longer held the job's lease (`corvid_runtime::held_lease`), when it
+/// does. `corvid jobs run` and `corvid schedule run` both print it.
+pub(crate) fn lease_lost_lines() -> corvid_runtime::worker_pool::LeaseLostReport {
+    std::sync::Arc::new(|job: &str, why: &str| {
+        println!("job {job} is no longer this worker's, so its run stopped here and recorded nothing: {why}");
+    })
 }
 
 pub(crate) fn cmd_jobs_run(
@@ -277,6 +320,7 @@ pub(crate) fn cmd_jobs_run(
     idle_poll_ms: u64,
     max_runtime_ms: u64,
     tools_cdylib: Option<&Path>,
+    for_tests: bool,
 ) -> Result<u8> {
     use corvid_driver::compile_to_ir_with_config_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
@@ -316,11 +360,12 @@ pub(crate) fn cmd_jobs_run(
         .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()
         .build()?;
-    let job_executor = runtime.block_on(job_worker(ir, &source_text, source_path, queue.clone(), tools_cdylib, "corvid jobs run"))?;
+    let job_executor = runtime.block_on(job_worker(ir, &source_text, source_path, queue.clone(), tools_cdylib, "corvid jobs run", for_tests))?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
         .with_dead_letter_report(dead_letter_lines())
+        .with_lease_lost_report(lease_lost_lines())
         .with_lease_ttl_ms(lease_ttl_ms)
         .with_idle_poll_ms(idle_poll_ms);
     let drain = pool.drain_handle();
@@ -758,9 +803,6 @@ pub(crate) fn cmd_jobs_dlq(state: &Path) -> Result<u8> {
     println!("corvid jobs dlq");
     println!("state: {}", state.display());
     println!("dead_lettered_count: {}", jobs.len());
-    // A record written before its worker replaced secrets can still quote
-    // one: every secret this environment names is replaced on the way out.
-    let redaction = corvid_runtime::RedactionSet::from_env();
     for job in jobs {
         println!(
             "dead_lettered: {} task:{} attempts:{} failure_kind:{} failure_fingerprint:{} replay_key:{}",
@@ -768,7 +810,7 @@ pub(crate) fn cmd_jobs_dlq(state: &Path) -> Result<u8> {
             job.task,
             job.attempts,
             job.failure_kind.as_deref().unwrap_or(""),
-            redaction.redact_within(job.failure_fingerprint.as_deref().unwrap_or("")),
+            job.failure_fingerprint.as_deref().unwrap_or(""),
             job.replay_key.as_deref().unwrap_or("")
         );
     }
@@ -796,7 +838,7 @@ pub(crate) fn cmd_jobs_schedule_add(
             .with_context(|| format!("failed to create jobs state dir `{}`", parent.display()))?;
     }
     let queue = DurableQueueRuntime::open(state)?;
-    let payload = serde_json::from_str(payload).context("schedule payload must be valid JSON")?;
+    let payload = payload_json(payload, "schedule payload")?;
     let now = corvid_runtime::tracing::now_ms();
     let schedule = queue.upsert_schedule(QueueScheduleManifest {
         id: id.to_string(),
@@ -1001,8 +1043,12 @@ fn native_jobs_tier(source_path: &std::path::Path) -> Result<corvid_types::JobTi
 
 /// Build the program's job runner for `[jobs] run = "native"`, or refuse
 /// to start with why native code cannot run it.
-fn build_job_runner(source_path: &std::path::Path) -> Result<std::path::PathBuf> {
-    let built = corvid_driver::build_job_runner_to_disk(source_path, &[])
+/// A worker started with `--for-tests` builds its runner for tests too, so
+/// the runner reads the test switches the worker already said are on; any
+/// other worker builds a plain runner, which never reads one.
+fn build_job_runner(source_path: &std::path::Path, for_tests: bool) -> Result<std::path::PathBuf> {
+    let options = corvid_driver::NativeBuildOptions { for_tests, ..Default::default() };
+    let built = corvid_driver::build_job_runner_to_disk_with(source_path, &[], &options)
         .with_context(|| format!("`[jobs] run = \"native\"`: failed to build the job runner for `{}`", source_path.display()))?;
     match built.output_path {
         Some(runner) => Ok(runner),

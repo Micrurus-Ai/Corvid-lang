@@ -211,7 +211,8 @@ fn a_development_sign_in_survives_a_restart_and_only_under_the_flag() {
     let (child, port) = serve_support::serve_on_its_own_port(
         serve_command(&app.dir, "127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1"),
     );
     app.child = child;
     app.port = port;
@@ -327,7 +328,8 @@ fn without_the_flag_the_page_is_not_served() {
     let (child, port) = serve_support::serve_on_its_own_port(
         serve_command(&dir, "127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1"),
     );
     let app = ServedApp { child, port, dir };
     assert_eq!(serve_support::request(app.port, "GET", "/auth/dev", "", &[]).expect("answers").0, 404);

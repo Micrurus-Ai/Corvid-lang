@@ -33,7 +33,7 @@ impl<'ir> Interpreter<'ir> {
         callee_name: &str,
         model_name: &str,
         required_output_format: Option<&str>,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<corvid_runtime::PromptSize>,
         completion_tokens: u64,
         arm_index: Option<usize>,
         stage_index: Option<usize>,
@@ -60,7 +60,9 @@ impl<'ir> Interpreter<'ir> {
         arg_values: &[Value],
         span: Span,
     ) -> Result<Option<String>, InterpError> {
-        let prompt_tokens = super::super::effect_compose::estimate_tokens(rendered);
+        // Each candidate counts the prompt's images at its own ceiling, as
+        // native code counts them.
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(rendered), super::images_sent(arg_values));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -145,7 +147,7 @@ impl<'ir> Interpreter<'ir> {
             other => self.model_json(other, &prompt.return_ty, span)?.to_string(),
         };
         // The judge runs on the default model, a call like any other.
-        self.require_price_under_budget("", span)?;
+        self.require_price_under_budget("", true, span)?;
         let score = super::judge_score(self.runtime, criteria, &rendered_value)
             .await
             .map_err(|e| {
@@ -170,6 +172,9 @@ impl<'ir> Interpreter<'ir> {
         arg_values: &[Value],
         rendered: &str,
         actual_model: &str,
+        // The model the answer is charged at: `actual_model`, or the one
+        // its failed call moved to (`LlmResponse::charged_model`).
+        charged_model: &str,
         response_value: serde_json::Value,
         usage: TokenUsage,
         response_confidence: Option<f64>,
@@ -180,7 +185,7 @@ impl<'ir> Interpreter<'ir> {
         let answer_ty = super::answer_type(&prompt.return_ty);
         let declared_result_ty = &answer_ty;
         let response_value = super::answer_json(&prompt.return_ty, response_value)
-            .map_err(|e| InterpError::new(InterpErrorKind::UnusableReply(format!("prompt `{callee_name}`: {e}")), span))?;
+            .map_err(|e| InterpError::new(InterpErrorKind::UnusableReply(refused_by_its_type(callee_name, &e.to_string())), span))?;
         let result_ty = match declared_result_ty {
             Type::Grounded(inner) => inner.as_ref(),
             other => other,
@@ -193,7 +198,7 @@ impl<'ir> Interpreter<'ir> {
         let plain_result = grounded_items.then(|| super::super::grounding::plain_shape(result_ty));
         let value = super::from_model_json(response_value, plain_result.as_ref().unwrap_or(result_ty), &self.types_by_id).map_err(|e| {
             InterpError::new(
-                InterpErrorKind::UnusableReply(format!("prompt `{callee_name}`: {e}")),
+                InterpErrorKind::UnusableReply(refused_by_its_type(callee_name, &e.to_string())),
                 span,
             )
         })?;
@@ -278,7 +283,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             super::super::effect_compose::estimate_tokens(&self.model_json(&value, &answer_ty, span)?.to_string())
         };
-        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, reply_bytes, span)?;
+        let cost = self.prompt_call_cost(prompt, charged_model, rendered, usage, reply_bytes, span)?;
 
         Ok(PromptCallResult {
             value,
@@ -378,6 +383,9 @@ impl<'ir> Interpreter<'ir> {
                 .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
             final_rendered = segments.concat();
         }
+        // The messages the first request sends, which a retry of a prompt
+        // with an image sends again.
+        let first_messages = segments.flatten();
         let req = LlmRequest {
             output_type: corvid_prompt_format::prompt_reply_type_name(&prompt.return_ty, &self.types_by_id),
             cache_point: super::cache_point_for(prompt),
@@ -388,14 +396,14 @@ impl<'ir> Interpreter<'ir> {
             args: json_args,
             output_schema,
             sampling,
-            messages: segments.flatten(),
+            messages: first_messages.clone(),
         };
         let actual_model = if req.model.is_empty() {
             self.runtime.default_model().to_string()
         } else {
             req.model.clone()
         };
-        self.require_price_under_budget(&actual_model, span)?;
+        self.require_price_under_budget(&actual_model, !prompt.batch, span)?;
         // A cancelled run, or arm, makes no further model call (cancel a run
         // CR-1). A model call undoes nothing, so it never crosses a gate.
         if self.arm_gate.as_ref().is_some_and(|gate| gate.is_cancelled()) {
@@ -476,6 +484,7 @@ impl<'ir> Interpreter<'ir> {
             arg_values,
             rendered,
             &actual_model,
+            resp.charged_model(&actual_model),
             resp.value.clone(),
             resp.usage,
             resp.confidence,
@@ -498,12 +507,15 @@ impl<'ir> Interpreter<'ir> {
         let (mut last_err, mut refused_by, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
             Err((e, refused_by)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
+                let wasted = self.prompt_call_cost(prompt, resp.charged_model(&actual_model), rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
                 (e, refused_by, wasted)
             }
             Err((e, _)) => return Err(e),
         };
         let attempts = prompt.repair_attempts.unwrap_or(0);
+        // Where the refused reply was read from, when it is a line of the
+        // project's recorded answers and not a model's reply.
+        let mut recorded_from = resp.recorded_from;
         let mut failed_value = resp.value;
         for _ in 0..attempts {
             let InterpErrorKind::UnusableReply(feedback) = &last_err.kind else {
@@ -525,8 +537,13 @@ impl<'ir> Interpreter<'ir> {
                     rendered: retry_rendered.clone(),
                     args: self.model_args(prompt, arg_values, span)?,
                     output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
-                    sampling: self.resolve_sampling(prompt, &actual_model),
-                    messages: Vec::new(),
+                    // The first request's own, as native code retries: a
+                    // retry carries no other limit or temperature than the
+                    // request it repeats.
+                    sampling,
+                    // A prompt with an image keeps it on its retry, by the
+                    // rule native code retries by.
+                    messages: corvid_runtime::conversation::retry_messages(&first_messages, rendered, &retry_rendered),
                 };
                 // A batch prompt's retry is a batch too, at the batch price.
                 if prompt.batch {
@@ -542,6 +559,7 @@ impl<'ir> Interpreter<'ir> {
                 arg_values,
                 &retry_rendered,
                 &actual_model,
+                retry_resp.charged_model(&actual_model),
                 retry_resp.value.clone(),
                 retry_resp.usage,
                 retry_resp.confidence,
@@ -559,17 +577,51 @@ impl<'ir> Interpreter<'ir> {
                     return Ok(result);
                 }
                 Err((e, kind)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
+                    let wasted = self.prompt_call_cost(prompt, retry_resp.charged_model(&actual_model), &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
                     wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
+                    recorded_from = retry_resp.recorded_from;
                     last_err = e;
                     refused_by = kind;
                 }
                 Err((e, _)) => return Err(e),
             }
         }
-        Err(last_err)
+        // Told only now: a retry is told the type's own reason, in the
+        // words native code tells it in.
+        Err(match refused_by {
+            RefusedBy::Type => naming_the_recorded_answer(last_err, callee_name, recorded_from.as_ref()),
+            RefusedBy::Judge => last_err,
+        })
     }
+}
+
+/// What a reply of prompt `callee_name` is told when its type refuses it
+/// for `reason`.
+fn refused_by_its_type(callee_name: &str, reason: &str) -> String {
+    format!("prompt `{callee_name}`: {reason}")
+}
+
+/// `refused`, the stop for a reply its prompt's type refused, naming the
+/// line to correct when the reply was read from the project's recorded
+/// answers (`recorded_from`). Such a reply is a mistake in the project's
+/// own file, so the stop says which line, and a `try ... else` that
+/// answers in its place says so too (`InterpError::said_by_fallback`). A
+/// model's reply is the model's mistake: its stop is `refused` as it was,
+/// and a fallback answers it without a word.
+pub(super) fn naming_the_recorded_answer(
+    mut refused: InterpError,
+    callee_name: &str,
+    recorded_from: Option<&corvid_runtime::llm::recorded::RecordedSource>,
+) -> InterpError {
+    let (Some(source), InterpErrorKind::UnusableReply(told)) = (recorded_from, &refused.kind) else {
+        return refused;
+    };
+    let reason = told.strip_prefix(&refused_by_its_type(callee_name, "")).unwrap_or(told);
+    let said = source.refused(callee_name, reason);
+    refused.kind = InterpErrorKind::UnusableReply(said.clone());
+    refused.said_by_fallback = Some(said);
+    refused
 }
 
 /// Merge into `chain` the provenance of every grounded value `value`

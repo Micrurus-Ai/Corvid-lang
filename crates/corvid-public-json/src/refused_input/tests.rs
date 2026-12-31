@@ -64,12 +64,12 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
         (
             "a route's body the decoder refuses",
             RefusedInput::new("invalid_body", Refused::every_from_decoder(Sent::Body, &decoders())).unwrap(),
-            r#"{"detail":"`seats`: Write a number between 1 and 6. (1 more value was refused.)","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"}]}"#,
+            r#"{"detail":"`seats`: Write a number between 1 and 6. (1 more value was refused.)","error":"invalid_body","expected":"a number between 1 and 6","found":"0","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"}],"rule":"between(1, 6)"}"#,
         ),
         (
             "a body that is not of its type at the top",
             RefusedInput::new("invalid_body", vec![Refused::by_decoder(Sent::Body, "", "NewSignUp", "a string", None).because(Why::NotA(Kind::Object))]).unwrap(),
-            r#"{"detail":"Send an object.","error":"invalid_body","expected":"NewSignUp","found":"a string","path":"","refused":[{"found":"a string","in":"body","label":"","message":"Send an object.","missing":false,"path":"","rule":"NewSignUp"}]}"#,
+            r#"{"detail":"Send an object.","error":"invalid_body","expected":"NewSignUp","found":"a string","message":"Send an object.","path":"","refused":[{"found":"a string","in":"body","label":"","message":"Send an object.","missing":false,"path":"","rule":"NewSignUp"}],"rule":"NewSignUp"}"#,
         ),
         (
             "one of an action's several parameters",
@@ -82,17 +82,17 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
                 ],
             )
             .unwrap(),
-            r#"{"detail":"`order.pairs`: Write a whole number. (2 more values were refused.)","error":"invalid_input","expected":"Int","found":"a string","parameter":"order","path":"pairs","refused":[{"found":"a string","in":"body","label":"Pairs","message":"Write a whole number.","missing":false,"path":"order.pairs","rule":"Int"},{"found":"a string","in":"body","label":"Order","message":"Write a whole number.","missing":false,"path":"order[1]","rule":"Int"},{"found":"nothing","in":"body","label":"Limit","message":"Fill this in.","missing":true,"path":"limit","rule":"Int"}]}"#,
+            r#"{"detail":"`order.pairs`: Write a whole number. (2 more values were refused.)","error":"invalid_input","expected":"Int","found":"a string","message":"Write a whole number.","parameter":"order","path":"order.pairs","refused":[{"found":"a string","in":"body","label":"Pairs","message":"Write a whole number.","missing":false,"path":"order.pairs","rule":"Int"},{"found":"a string","in":"body","label":"Order","message":"Write a whole number.","missing":false,"path":"order[1]","rule":"Int"},{"found":"nothing","in":"body","label":"Limit","message":"Fill this in.","missing":true,"path":"limit","rule":"Int"}],"rule":"Int"}"#,
         ),
         (
             "a rule of the program's own, with the author's words",
             RefusedInput::new("invalid_input", vec![date(Sent::ActionJson, Some(WORDS))]).unwrap(),
-            r#"{"detail":"`date`: Write the date as 2027-03-13.","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","label":"Date","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"}],"rule":"is_workshop_date"}"#,
+            r#"{"detail":"`date`: Write the date as 2027-03-13.","error":"invalid_input","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","path":"date","refused":[{"found":"\"tomorrow\"","in":"body","label":"Date","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"}],"rule":"is_workshop_date"}"#,
         ),
         (
             "a rule of the program's own, without words",
             RefusedInput::new("invalid_query", vec![date(Sent::Query, None)]).unwrap(),
-            r#"{"detail":"`date`: This value is not accepted.","error":"invalid_query","field":"NewSignUp.date","refused":[{"found":"\"tomorrow\"","in":"query","label":"Date","message":"This value is not accepted.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"}],"rule":"is_workshop_date"}"#,
+            r#"{"detail":"`date`: This value is not accepted.","error":"invalid_query","field":"NewSignUp.date","message":"This value is not accepted.","path":"date","refused":[{"found":"\"tomorrow\"","in":"query","label":"Date","message":"This value is not accepted.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"}],"rule":"is_workshop_date"}"#,
         ),
         (
             "both kinds, the rule of the program's own first",
@@ -103,7 +103,7 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
                 also.add_to_input(Sent::ActionJson, &mut input);
                 input
             },
-            r#"{"detail":"`date`: Write the date as 2027-03-13. (2 more values were refused.)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","label":"Date","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
+            r#"{"detail":"`date`: Write the date as 2027-03-13. (2 more values were refused.)","error":"invalid_body","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","path":"date","refused":[{"found":"\"tomorrow\"","in":"body","label":"Date","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"}],"rule":"is_workshop_date"}"#,
         ),
         (
             "both kinds, the decoder's first",
@@ -114,7 +114,7 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
                 also.add_to_input(Sent::Body, &mut input);
                 input
             },
-            r#"{"detail":"`seats`: Write a number between 1 and 6. (2 more values were refused.)","error":"invalid_body","expected":"a number between 1 and 6","found":"0","path":"seats","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"\"tomorrow\"","in":"body","label":"Date","message":"This value is not accepted.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"}]}"#,
+            r#"{"detail":"`seats`: Write a number between 1 and 6. (2 more values were refused.)","error":"invalid_body","expected":"a number between 1 and 6","found":"0","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":0},{"found":"\"tomorrow\"","in":"body","label":"Date","message":"This value is not accepted.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"}],"rule":"between(1, 6)"}"#,
         ),
         (
             "a form's fields, each in the sentence a JSON body's has",
@@ -128,17 +128,17 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
                 ],
             )
             .unwrap(),
-            r#"{"detail":"`seats`: Write a number between 1 and 6. (3 more values were refused.)","error":"invalid_form","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"},{"found":"a","in":"body","label":"Tag","message":"Give one value here.","missing":false,"path":"tag","rule":"Option<String>","value":"a"},{"found":"a list of 3 items","in":"body","label":"Tags","message":"Send a list of 1 to 2 items.","missing":false,"path":"tags","rule":"len_between(1, 2)","value":["a","b","c"]}]}"#,
+            r#"{"detail":"`seats`: Write a number between 1 and 6. (3 more values were refused.)","error":"invalid_form","expected":"a number between 1 and 6","found":"0","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"},{"found":"a","in":"body","label":"Tag","message":"Give one value here.","missing":false,"path":"tag","rule":"Option<String>","value":"a"},{"found":"a list of 3 items","in":"body","label":"Tags","message":"Send a list of 1 to 2 items.","missing":false,"path":"tags","rule":"len_between(1, 2)","value":["a","b","c"]}],"rule":"between(1, 6)"}"#,
         ),
         (
             "a query's missing field",
             RefusedInput::new("invalid_query", vec![Refused::missing_text(Sent::Query, "seats", "Int")]).unwrap(),
-            r#"{"detail":"`seats`: Fill this in.","error":"invalid_query","refused":[{"found":"nothing","in":"query","label":"Seats","message":"Fill this in.","missing":true,"path":"seats","rule":"Int"}]}"#,
+            r#"{"detail":"`seats`: Fill this in.","error":"invalid_query","expected":"Int","found":"no value (the field is missing)","message":"Fill this in.","path":"seats","refused":[{"found":"nothing","in":"query","label":"Seats","message":"Fill this in.","missing":true,"path":"seats","rule":"Int"}],"rule":"Int"}"#,
         ),
         (
             "a form's field with a label of its own, named in detail as a program names it",
             RefusedInput::new("invalid_form", vec![seats_text().shown_as(Some("How many seats"))]).unwrap(),
-            r#"{"detail":"`seats`: Write a number between 1 and 6.","error":"invalid_form","refused":[{"found":"0","in":"body","label":"How many seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}]}"#,
+            r#"{"detail":"`seats`: Write a number between 1 and 6.","error":"invalid_form","expected":"a number between 1 and 6","found":"0","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"How many seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}],"rule":"between(1, 6)"}"#,
         ),
         (
             "a form's field, a rule of the program's own first",
@@ -149,7 +149,7 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
                 also.add_to_input(Sent::Form, &mut input);
                 input
             },
-            r#"{"detail":"`date`: Write the date as 2027-03-13. (1 more value was refused.)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","refused":[{"found":"\"tomorrow\"","in":"body","label":"Date","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}],"rule":"is_workshop_date"}"#,
+            r#"{"detail":"`date`: Write the date as 2027-03-13. (1 more value was refused.)","error":"invalid_form","field":"NewSignUp.date","message":"Write the date as 2027-03-13.","path":"date","refused":[{"found":"\"tomorrow\"","in":"body","label":"Date","message":"Write the date as 2027-03-13.","missing":false,"path":"date","rule":"is_workshop_date","value":"tomorrow"},{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}],"rule":"is_workshop_date"}"#,
         ),
         (
             "the whole request, naming no value",
@@ -174,6 +174,60 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
 fn to_json_writes_todays_bytes_for_every_shape() {
     for (shape, input, bytes) in shapes() {
         assert_eq!(serde_json::to_string(&input.to_json()).unwrap(), bytes, "{shape}");
+    }
+}
+
+/// The keys beside the list say what its first entry says, whatever
+/// refused that value and however it was sent: `path`, `rule` and
+/// `message` are the entry's own (readiness 677 and 225). One of an
+/// action's several parameters is named by `path` as its entry names it,
+/// where a value that is the whole parameter once had an empty `path`
+/// beside an entry that said `id`.
+#[test]
+fn the_keys_beside_the_list_are_the_first_entrys_however_it_was_refused() {
+    let seats = seats_refused();
+    let whole_parameter = JsonDecodeError::new("", "Int", "a string").because(not_a_whole_number()).of_value(&json!("two"));
+    for sent in Sent::ALL {
+        let every_kind = [
+            ("the decoder", Refused::from_decoder(sent, &seats)),
+            ("the decoder, inside a parameter", Refused::from_decoder(sent, &seats).under("order")),
+            ("the decoder, a whole parameter", Refused::from_decoder(sent, &whole_parameter).under("id")),
+            ("a rule of the program's own", date(sent, Some(WORDS))),
+            ("a rule of the program's own, without words", date(sent, None)),
+            ("nothing sent as text", Refused::missing_text(sent, "seats", "Int")),
+            ("text a rule refuses", Refused::text_by_rule(sent, "seats", Some("0"), &seats, None)),
+        ];
+        let mut keys_of_each = Vec::new();
+        for (kind, first) in every_kind {
+            let later = Refused::missing_text(sent, "name", "String");
+            let body = RefusedInput::new("e", vec![first, later]).unwrap().to_json();
+            let entry = &body["refused"][0];
+            for key in BESIDE_THE_LIST {
+                assert!(entry[key].is_string(), "{kind}, {sent:?}: an entry has `{key}`: {body}");
+                assert_eq!(body[key], entry[key], "{kind}, {sent:?}: `{key}` beside the list: {body}");
+            }
+            let always: Vec<String> = body.as_object().unwrap().keys().filter(|key| !OLDER_KEYS.contains(&key.as_str())).cloned().collect();
+            keys_of_each.push((kind, always));
+        }
+        // Apart from the older keys, every kind of refusal has the same keys.
+        for (kind, keys) in &keys_of_each {
+            assert_eq!(keys, &["detail", "error", "message", "path", "refused", "rule"], "{kind}, {sent:?}");
+        }
+    }
+    let said = |refused: Refused| RefusedInput::new("invalid_input", vec![refused]).unwrap().to_json();
+    let id = said(Refused::from_decoder(Sent::ActionParameter, &whole_parameter).under("id"));
+    assert_eq!((&id["path"], &id["parameter"], &id["refused"][0]["path"]), (&json!("id"), &json!("id"), &json!("id")), "{id}");
+    let nested = said(Refused::from_decoder(Sent::ActionParameter, &seats).under("order"));
+    assert_eq!((&nested["path"], &nested["parameter"]), (&json!("order.seats"), &json!("order")), "{nested}");
+    // An older key keeps the value it had, and is there only for its kind.
+    assert_eq!((&id["expected"], &id["found"]), (&json!("Int"), &json!("a string")), "{id}");
+    let own = said(date(Sent::ActionJson, None));
+    assert_eq!(own["field"], json!("NewSignUp.date"), "{own}");
+    assert!(own.get("expected").is_none() && own.get("found").is_none() && id.get("field").is_none(), "{own} {id}");
+    // A refusal of the whole request names no value, and has no such keys.
+    let whole = RefusedInput::whole("invalid_input", "Send an object.").to_json();
+    for key in BESIDE_THE_LIST.iter().chain(&OLDER_KEYS) {
+        assert!(whole.get(*key).is_none(), "`{key}`: {whole}");
     }
 }
 
@@ -542,4 +596,87 @@ fn a_value_no_json_reader_can_read_back_is_left_out() {
     // A number a reader reads back, though not as written, is kept as sent.
     assert!(written.contains(r#""value":1e-500}"#), "{written}");
     assert!(!written.contains("0.0"), "the stand-in is never written: {written}");
+}
+
+/// Beside the list, `expected` and `found` are written whenever the first
+/// value's type or a built-in rule refused it, however it was sent
+/// (readiness 881): a form's or a query's text is told what a JSON body's
+/// value is told was expected, and found as the text that was sent. A
+/// refused form once had neither key.
+#[test]
+fn expected_and_found_are_beside_the_list_however_the_value_was_sent() {
+    let seats = seats_refused();
+    let said = |refused: Refused| RefusedInput::new("e", vec![refused]).unwrap().to_json();
+    let pair = |body: &Value| (body["expected"].as_str().map(str::to_string), body["found"].as_str().map(str::to_string));
+    let both = |expected: &str, found: &str| (Some(expected.to_string()), Some(found.to_string()));
+    for sent in Sent::ALL {
+        // A built-in rule: the words a JSON body's refusal by it has.
+        let in_json = said(Refused::from_decoder(sent, &seats));
+        let as_text = said(Refused::text_by_rule(sent, "seats", Some("0"), &seats, None));
+        assert_eq!(pair(&as_text), pair(&in_json), "{sent:?}: {as_text}");
+        assert_eq!(pair(&as_text), both("a number between 1 and 6", "0"), "{sent:?}: {as_text}");
+        // A list its rule refuses as a whole is found as measured.
+        let tags = said(Refused::text_by_rule(sent, "tags", None, &tags_refused(), None));
+        assert_eq!(pair(&tags), both("a list of 1 to 2 items", "a list of 3 items"), "{sent:?}: {tags}");
+        // Text that is not a value of its type: the type, and the text.
+        let typed = said(Refused::text_refused(sent, "seats", not_a_whole_number(), Some("two"), "Int", None));
+        assert_eq!(pair(&typed), both("Int", "two"), "{sent:?}: {typed}");
+        // A choice expects one of its options, as the decoder says it.
+        let sizes = Why::NotA(Kind::Choice(vec!["Small".into(), "Large".into()]));
+        let choice = said(Refused::text_refused(sent, "size", sizes, Some("Huge"), "Size", None));
+        assert_eq!(pair(&choice), both("one of Small, Large", "Huge"), "{sent:?}: {choice}");
+        // A name given more than once: the type, and the first text sent.
+        let twice = said(Refused::text_refused(sent, "seats", Why::GivenMoreThanOnce, Some("1"), "Int", None));
+        assert_eq!(pair(&twice), both("Int", "1"), "{sent:?}: {twice}");
+        // A field left out is found as a JSON body's is.
+        let absent = JsonDecodeError::missing("seats", "Int", crate::FIELD_MISSING);
+        let left_out = said(Refused::missing_text(sent, "seats", "Int"));
+        assert_eq!(pair(&left_out), pair(&said(Refused::from_decoder(sent, &absent))), "{sent:?}: {left_out}");
+        assert_eq!(pair(&left_out), both("Int", "no value (the field is missing)"), "{sent:?}: {left_out}");
+        // A rule of the program's own has no such words, however it was
+        // sent and whoever ran it.
+        for own in [date(sent, None), Refused::returned(sent, "seats", "is_free", "Pick a free seat.", "0")] {
+            let own = said(own);
+            assert_eq!(pair(&own), (None, None), "{sent:?}: {own}");
+        }
+    }
+    // The pair beside the list is the first entry's, never a later one's.
+    let own_first = RefusedInput::new("e", vec![date(Sent::Form, None), Refused::text_by_rule(Sent::Form, "seats", Some("0"), &seats, None)]).unwrap().to_json();
+    assert_eq!(pair(&own_first), (None, None), "{own_first}");
+    // No key is added to an entry: the pair is beside the list alone.
+    let entry = Refused::text_by_rule(Sent::Form, "seats", Some("0"), &seats, None).entry();
+    let keys: Vec<&str> = entry.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["found", "in", "label", "message", "missing", "path", "rule", "value"]);
+}
+
+/// What refused text that is not a value of its type is what a JSON value
+/// there is told refused it: a choice's options, where a form's refusal
+/// once said `struct`, and otherwise the type by the name the decoder
+/// gives it.
+#[test]
+fn text_not_of_its_type_is_refused_by_what_a_json_value_is() {
+    let sizes = || Why::NotA(Kind::Choice(vec!["Small".into(), "Large".into()]));
+    let choice = Refused::text_refused(Sent::Form, "size", sizes(), Some("Huge"), "Size", None);
+    assert_eq!(choice.rule(), "one of Small, Large");
+    assert_eq!(choice.rule(), crate::refusal_words::one_of(["Small", "Large"]));
+    let number = Refused::text_refused(Sent::Query, "seats", not_a_whole_number(), Some("two"), "Int", None);
+    assert_eq!(number.rule(), "Int");
+    // Nothing sent, and a name given twice, name the type.
+    assert_eq!(Refused::text_refused(Sent::Form, "size", Why::Missing, None, "Size", None).rule(), "Size");
+    assert_eq!(Refused::text_refused(Sent::Form, "size", Why::GivenMoreThanOnce, Some("Small"), "Size", None).rule(), "Size");
+
+    // The type a text is read as is named as the decoder names it.
+    use corvid_ir::{IrEnumVariant, IrType};
+    use corvid_resolve::DefId;
+    use corvid_types::Type;
+    let span = corvid_ast::Span::new(0, 0);
+    let option = |name: &str| IrEnumVariant { name: name.into(), fields: vec![], status: None, span };
+    let size = IrType { id: DefId(1), name: "Size".into(), fields: vec![], variants: vec![option("Small"), option("Large")], span };
+    let by_id: std::collections::HashMap<DefId, &IrType> = [(size.id, &size)].into_iter().collect();
+    let named = |ty: Type| crate::text_type_name(&ty, &by_id);
+    assert_eq!(named(Type::Struct(DefId(1))), "Size");
+    assert_eq!(named(Type::Option(Box::new(Type::Int))), "Int");
+    assert_eq!(named(Type::Option(Box::new(Type::Struct(DefId(1))))), "Size");
+    assert_eq!(named(Type::List(Box::new(Type::Struct(DefId(1))))), "List<Size>");
+    assert_eq!(named(Type::Decimal), "Decimal");
 }

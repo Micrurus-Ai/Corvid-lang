@@ -16,6 +16,15 @@ pub const ITEMS_KEPT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 /// What a run's result says when its items outgrew what it keeps.
 pub const ITEMS_NOT_KEPT: &str = "the items came to more than 8 MB, more than a run keeps, so only their count is kept";
 
+/// The word `ended` holds in a streamed run's result when its stream
+/// completed, and when it failed. A built server writes the same words
+/// (`run_receipts_template.rs`, filled from these).
+pub const ENDED_COMPLETED: &str = "completed";
+pub const ENDED_FAILED: &str = "failed";
+/// The word for a stream whose caller left. A built server's template never
+/// writes it: a cancelled run's result is `run_receipts::cancelled_result`.
+pub const ENDED_CANCELLED: &str = "cancelled";
+
 /// Why a run's stream failed when it ended without saying how: its last
 /// event was neither the stream's completion nor its failure.
 pub const STREAM_ENDED_UNSAID: &str = "the stream ended without saying how";
@@ -61,11 +70,11 @@ impl StreamedResult {
         }
         result.insert("items_sent".into(), items_sent.into());
         let (word, detail) = match ended {
-            StreamEnded::Completed => ("completed", None),
-            StreamEnded::Failed { detail } => ("failed", Some(detail.as_str())),
+            StreamEnded::Completed => (ENDED_COMPLETED, None),
+            StreamEnded::Failed { detail } => (ENDED_FAILED, Some(detail.as_str())),
             // A run reads its own stream to its end, so it has no caller to
             // leave; said for completeness, in the record's words.
-            StreamEnded::CallerLeft => ("cancelled", Some(crate::activity::CALLER_LEFT)),
+            StreamEnded::CallerLeft => (ENDED_CANCELLED, Some(crate::activity::CALLER_LEFT)),
         };
         result.insert("ended".into(), word.into());
         if let Some(detail) = detail {

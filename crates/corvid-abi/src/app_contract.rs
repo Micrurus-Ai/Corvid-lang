@@ -679,6 +679,12 @@ pub struct ContractRoute {
     /// such a route out. The secret's name is never published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified: Option<ContractWebhook>,
+    /// How long a request may run before it is answered `504`, in seconds,
+    /// as the source declares it (`timeout:`), so a page can say how long
+    /// it may take and a client can wait at least that long. Absent when
+    /// the request has no limit or its server declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
 }
 
 /// A verified route's scheme, as the contract publishes it.
@@ -775,6 +781,12 @@ pub struct ContractAction {
     /// this is absent is refused, `400`. See [`ContractRetries::key_for`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_key: Option<String>,
+    /// How long a request may run before it is answered `504`, in seconds,
+    /// as the source declares it (`timeout:`), so a page can say how long
+    /// it may take and a client can wait at least that long. Absent when
+    /// the request has no limit or its server declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
 }
 
 /// How a caller follows a run of an action:the `Prefer` token that asks
@@ -990,6 +1002,7 @@ pub fn emit_application_contract_and_plan(
         })
         .chain(builtin_segment(checked))
         .chain(builtin_text_chunk(checked))
+        .chain(builtin_refused(checked))
         .chain(builtin_failure(checked))
         .chain(model_outputs(checked))
         .collect();
@@ -1002,7 +1015,7 @@ pub fn emit_application_contract_and_plan(
             Decl::Server(server) => Some(server),
             _ => None,
         })
-        .flat_map(|server| server.routes.iter().filter(|route| !route.is_live()).map(|route| contract_route(route, &names)))
+        .flat_map(|server| server.routes.iter().filter(|route| !route.is_live()).map(|route| contract_route(server, route, &names)))
         .collect();
     let tables: std::collections::HashMap<_, _> = file.decls.iter().filter_map(|decl| match decl {
         Decl::Table(table) => Some((table.name().name.as_str(), table)),
@@ -1064,7 +1077,12 @@ pub fn emit_application_contract_and_plan(
         .collect();
 
     // An action is reachable from outside by declaration, whatever its
-    // visibility, so every one is listed.
+    // visibility, so every one is listed. Every server answers it, so it
+    // runs under the limit they declare, unless it declares its own.
+    let servers: Vec<&corvid_ast::ServerDecl> = file.decls.iter().filter_map(|decl| match decl {
+        Decl::Server(server) => Some(server),
+        _ => None,
+    }).collect();
     let mut actions: Vec<ContractAction> = file
         .decls
         .iter()
@@ -1094,6 +1112,8 @@ pub fn emit_application_contract_and_plan(
                     progress: contract_policy(&spec.policy).is_some().then(ContractActionProgress::served),
                     retired: a.retired.as_ref().map(|retired| retired.reason.clone()),
                     retry_key: None,
+                    timeout_secs: corvid_ast::RequestLimit::for_action(servers.iter().map(|server| server.timeout.as_ref()), spec.timeout.as_ref())
+                        .and_then(corvid_ast::RequestLimit::seconds),
                 }
             }),
             _ => None,
@@ -1143,7 +1163,7 @@ pub fn emit_application_contract_and_plan(
     // measures the reply schemas from the program's own IR (the driver
     // does, lowering with its modules); unmeasured, a structured reply's
     // bound is unknown.
-    let pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file));
+    let pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file, opts.cost_imports));
     let costs = CallableCosts { file, resolved, checked, registry, imports: opts.cost_imports };
     let mut plans = std::collections::BTreeMap::new();
     for agent in &mut agents {
@@ -1237,7 +1257,7 @@ impl CallableCosts<'_> {
                 reaches_batch
             }
             Some(Err(prompt)) => {
-                let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry);
+                let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry, self.file, self.imports);
                 plans.insert(name.to_string(), corvid_types::effects::CostPlan::of(&estimate));
                 prompt.stream.batch.is_some()
             }
@@ -1577,6 +1597,14 @@ fn builtin_text_chunk(checked: &Checked) -> Option<ContractType> {
     builtin_record(checked, "TextChunk", corvid_types::Type::TextChunk, &corvid_types::text_chunk_fields())
 }
 
+/// The compiler-known `Refused` (`Type.field.check(value)`), when the
+/// program writes it, described from the field list the checker types it
+/// by. A program's own type named `Refused` resolves to that type
+/// instead, so it is not counted.
+fn builtin_refused(checked: &Checked) -> Option<ContractType> {
+    builtin_record(checked, "Refused", corvid_types::Type::Refused, &corvid_types::refused_fields())
+}
+
 /// The compiler-known `Failure` a `try ... else failure -> ...` fallback
 /// reads, and its `FailureKind`, when the program writes either type
 /// (failure values FV-3): a route that answers with a failure, a page and
@@ -1810,7 +1838,7 @@ pub fn default_mime_for_format(format: &str) -> Vec<String> {
     mimes.iter().map(|m| m.to_string()).collect()
 }
 
-fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> ContractRoute {
+fn contract_route(server: &corvid_ast::ServerDecl, r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> ContractRoute {
     let error_status = matches!(r.response.kind, corvid_ast::RouteResponseKind::Json)
         .then(|| names.returned_error_status(&r.response.ty))
         .flatten();
@@ -1854,6 +1882,7 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
         pagination: names.pagination(&r.response.ty),
         policy: route_policy(r),
         verified: r.verified.as_ref().and_then(ContractWebhook::of),
+        timeout_secs: corvid_ast::RequestLimit::for_route(server.timeout.as_ref(), r.timeout.as_ref()).seconds(),
     }
 }
 
@@ -2109,9 +2138,14 @@ impl<'a> ContractTypes<'a> {
     /// The status a returned `Err` of this declared return is answered
     /// with, read from the type the checker resolved by the rule both
     /// servers answer from, so the contract cannot say another status.
+    ///
+    /// A returned `Refused` is not listed: it is answered as a refused
+    /// input is (`ReturnedErrorStatus::refusal`), with the body every
+    /// client already reads for a `400`, and never as a typed `Err` for a
+    /// client to read from the body.
     fn returned_error_status(&self, ty: &TypeRef) -> Option<crate::action_status::ReturnedErrorStatus> {
         let resolved = self.checked.type_refs.get(&ty.span())?;
-        crate::action_status::of_returned_error(resolved, &|id| self.cases.get(&id).cloned().unwrap_or_default())
+        crate::action_status::of_returned_error(resolved, &|id| self.cases.get(&id).cloned().unwrap_or_default()).filter(|answered| !answered.refusal)
     }
 
     fn pagination(&self, ty: &TypeRef) -> Option<Pagination> {
@@ -2398,7 +2432,7 @@ action search(query: String where len_between(1, 200), limit: Int where between(
         );
         let json = serde_json::to_value(&action.callable.inputs[1]).expect("json");
         assert_eq!(json, serde_json::json!({"name": "limit", "type": "Int", "minimum": 1, "maximum": 50}));
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         assert_eq!(schema["properties"]["limit"]["maximum"], 50);
         assert_eq!(schema["properties"]["query"]["minLength"], 1);
     }
@@ -2437,7 +2471,7 @@ action pay(amount: Decimal where between(0.30, 999.99), copies: Int where betwee
         assert_eq!(tip.bounds, ContractBounds { decimal_minimum: Some("0".into()), decimal_maximum: Some("50".into()), ..ContractBounds::default() });
 
         let action = contract.actions.iter().find(|a| a.callable.name == "pay").expect("action");
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         let amount = &schema["properties"]["amount"];
         assert_eq!(amount["type"], "string");
         assert_eq!(amount["x-corvid-minimum"], "0.30");
@@ -2483,7 +2517,7 @@ action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), we
         assert_eq!(ContractBounds::default().decimal_rule(), None);
 
         let action = contract.actions.iter().find(|a| a.callable.name == "pay").expect("action");
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         let amount = &schema["properties"]["amount"];
         assert_eq!(amount["type"], "string");
         assert_eq!(amount["pattern"], "^[+\\-]?[0-9]+(\\.[0-9]{1,2})?$");
@@ -2527,7 +2561,7 @@ action order(quantity: Int where between(1, 99) else \"Order between 1 and 99\",
         assert_eq!(order.fields[2].bounds.rule_message, None);
 
         let action = contract.actions.iter().find(|a| a.callable.name == "order").expect("action");
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         let quantity = &schema["properties"]["quantity"];
         assert_eq!((&quantity["minimum"], &quantity["maximum"], &quantity["description"]), (&serde_json::json!(1), &serde_json::json!(99), &serde_json::json!("Order between 1 and 99")));
         let total = &schema["properties"]["total"];

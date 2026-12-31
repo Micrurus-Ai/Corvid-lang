@@ -86,7 +86,7 @@ pub const RECORDED_SESSIONS: &[(&str, RecordedSession)] = &[(
                 path: "/cards",
                 sends: r#"{"title":""}"#,
                 status: 400,
-                replies: r#"{"detail":"`title`: Write text of 1 to 80 characters.","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"title","refused":[{"found":"\"\"","in":"body","label":"Title","message":"Write text of 1 to 80 characters.","missing":false,"path":"title","rule":"len_between(1, 80)","value":""}]}"#,
+                replies: r#"{"detail":"`title`: Write text of 1 to 80 characters.","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","message":"Write text of 1 to 80 characters.","path":"title","refused":[{"found":"\"\"","in":"body","label":"Title","message":"Write text of 1 to 80 characters.","missing":false,"path":"title","rule":"len_between(1, 80)","value":""}],"rule":"len_between(1, 80)"}"#,
             },
         ],
     },

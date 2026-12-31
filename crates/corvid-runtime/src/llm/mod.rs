@@ -242,9 +242,22 @@ pub struct LlmResponse {
     /// answer, which the trace records.
     pub engine: Option<String>,
     pub device: Option<String>,
+    /// For an answer read from a project's recorded answers, the file and
+    /// the line it was read from; `None` for every other answer. It
+    /// travels with the answer, so whoever refuses the answer can say
+    /// which line to correct without looking the question up again.
+    pub recorded_from: Option<recorded::RecordedSource>,
+    /// The model that answered, when it is not the one the call was sent
+    /// to: the call failed there and moved (`fall_back_to`). Whoever charges
+    /// the answer charges it at this model's price
+    /// ([`Self::charged_model`]).
+    pub answered_by: Option<String>,
 }
 
 impl LlmResponse {
+    /// An answer and what it cost, with nothing else known about it. Every
+    /// other way to make a response starts here, so a new field is given
+    /// its empty value in this one place.
     pub fn new(value: serde_json::Value, usage: TokenUsage) -> Self {
         Self {
             value,
@@ -254,7 +267,14 @@ impl LlmResponse {
             chunk_boundaries: None,
             engine: None,
             device: None,
+            recorded_from: None,
+            answered_by: None,
         }
+    }
+
+    /// The model this answer is charged at, for a call sent to `sent_to`.
+    pub fn charged_model<'a>(&'a self, sent_to: &'a str) -> &'a str {
+        self.answered_by.as_deref().unwrap_or(sent_to)
     }
 
     pub fn with_confidence(
@@ -262,15 +282,7 @@ impl LlmResponse {
         usage: TokenUsage,
         confidence: f64,
     ) -> Self {
-        Self {
-            value,
-            usage,
-            confidence: Some(confidence.clamp(0.0, 1.0)),
-            calibration: None,
-            chunk_boundaries: None,
-            engine: None,
-            device: None,
-        }
+        Self { confidence: Some(confidence.clamp(0.0, 1.0)), ..Self::new(value, usage) }
     }
 
     pub fn with_calibration(
@@ -278,15 +290,13 @@ impl LlmResponse {
         usage: TokenUsage,
         actual_correct: bool,
     ) -> Self {
-        Self {
-            value,
-            usage,
-            confidence: None,
-            calibration: Some(CalibrationObservation { actual_correct }),
-            chunk_boundaries: None,
-            engine: None,
-            device: None,
-        }
+        Self { calibration: Some(CalibrationObservation { actual_correct }), ..Self::new(value, usage) }
+    }
+
+    /// An answer read from a project's recorded answers, at `source`. It
+    /// cost nothing.
+    pub fn recorded(value: serde_json::Value, source: recorded::RecordedSource) -> Self {
+        Self { recorded_from: Some(source), ..Self::new(value, TokenUsage::default()) }
     }
 }
 
@@ -367,6 +377,14 @@ pub trait LlmAdapter: Send + Sync {
     /// The provider's batch API (batch requests BR-3), or `None` when it has
     /// none, so a `with batch` call is refused rather than sent ordinarily.
     fn batch(&self) -> Option<&dyn batch::BatchApi> { None }
+
+    /// This adapter again, its HTTPS client made to trust the certificate
+    /// authorities `[http] trust` names besides the built-in roots, or
+    /// `None` for one that makes no HTTPS call of its own (a stand-in, a
+    /// local model). `RuntimeBuilder::build` calls it on every registered
+    /// adapter, so the declaration reaches every provider however the
+    /// runtime was put together.
+    fn trusting(&self, _trust: &crate::http_trust::HttpTrust) -> Option<Arc<dyn LlmAdapter>> { None }
 
     /// Perform the call. Implementations may take however long they need;
     /// the interpreter awaits.
@@ -474,6 +492,16 @@ impl LlmRegistry {
             })
             .collect();
         *local = wrapped;
+    }
+
+    /// Make every registered adapter that calls a provider over HTTPS
+    /// trust the authorities `trust` names, besides the built-in roots.
+    /// Called by `RuntimeBuilder::build` before any call is made.
+    pub fn trust_all(&mut self, trust: &crate::http_trust::HttpTrust) {
+        let trusting = |adapter: &Arc<dyn LlmAdapter>| adapter.trusting(trust).unwrap_or_else(|| Arc::clone(adapter));
+        self.adapters = self.adapters.iter().map(trusting).collect();
+        let mut local = self.local.write().unwrap();
+        *local = local.iter().map(trusting).collect();
     }
 
     /// Add a local model the program imports, replacing one of the same

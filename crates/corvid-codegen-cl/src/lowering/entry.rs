@@ -109,7 +109,7 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
         | IrExprKind::Ask { prompt: inner, .. }
         | IrExprKind::Choose { options: inner }
         | IrExprKind::TryPropagate { inner } => expr_uses_runtime(inner),
-        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => false,
+        IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear { .. } | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => false,
         IrExprKind::TrustBoundary { inner: body, .. } | IrExprKind::Outage(corvid_ir::IrOutage::Checked(body) | corvid_ir::IrOutage::PendingFor(body)) | IrExprKind::TryRetry { body, .. } => {
             expr_uses_runtime(body)
         }
@@ -130,11 +130,10 @@ fn expr_uses_runtime(expr: &IrExpr) -> bool {
 /// Emit a signature-aware `int main(int argc, char** argv)` that:
 ///
 ///   1. Calls `corvid_init()` to register the leak-counter atexit.
-///   2. Verifies `argc - 1 == n_params`, calling `corvid_arity_mismatch`
-///      and aborting if not.
-///   3. For each entry parameter, decodes `argv[i+1]` via the
-///      appropriate parse helper (or `corvid_string_from_cstr` for
-///      String parameters).
+///   2. Checks the number of arguments and reads each `argv[i+1]` as
+///      the interpreter reads it, through the runtime's
+///      `corvid_entry_argument_count` and `corvid_entry_argument`, which
+///      refuse in the interpreter's words.
 ///   4. Calls the entry agent.
 ///   5. Prints the result via the matching helper.
 ///   6. Returns 0.
@@ -153,6 +152,9 @@ pub(super) fn emit_entry_main(
     // startup benchmark baseline.
     uses_runtime: bool,
     connector_specs: Option<&str>,
+    // The tables the program checks before it reads its arguments, as
+    // `corvid run` checks them before it runs (`corvid_entry_check_tables`).
+    start_tables: Option<&str>,
 ) -> Result<(), CodegenError> {
     // I32 is imported at file scope since runtime setup needs it in
     // `declare_runtime_funcs` too.
@@ -204,30 +206,24 @@ pub(super) fn emit_entry_main(
         // is LIFO), so any refcount activity from the runtime settles
         // before the counter prints — that's the intended ordering.
         emit_runtime_start(&mut builder, module, runtime, uses_runtime, connector_specs, entry_agent.span)?;
+        super::build_mark::emit_server_checks(&mut builder, module, runtime);
+        if let Some(tables) = start_tables {
+            let tables = super::prompt::emit_string_const(&mut builder, module, runtime, tables, entry_agent.span)?;
+            let check = module.declare_func_in_func(runtime.entry_check_tables, builder.func);
+            builder.ins().call(check, &[tables]);
+        }
 
-        // 2. Arity check.
-        let n_params = entry_agent.params.len() as i64;
+        // 2. The arguments, read as the interpreter reads them: the count
+        // checked once, then each argument by the request-text rule and
+        // decoded into its parameter's native value, refused in the
+        // interpreter's words (`corvid_runtime::command_line_arguments`).
+        let table = super::prompt::emit_string_const(&mut builder, module, runtime, &argument_table(entry_agent, runtime)?, entry_agent.span)?;
         let argc_i64 = builder.ins().sextend(I64, argc_i32);
-        let expected = builder.ins().iconst(I64, n_params + 1);
-        let matches = builder.ins().icmp(IntCC::Equal, argc_i64, expected);
-        let proceed_b = builder.create_block();
-        let mismatch_b = builder.create_block();
-        builder.ins().brif(matches, proceed_b, &[], mismatch_b, &[]);
-
-        // mismatch path: call the helper, trap (it never returns).
-        builder.switch_to_block(mismatch_b);
-        builder.seal_block(mismatch_b);
-        let arity_ref = module.declare_func_in_func(runtime.entry_arity_mismatch, builder.func);
-        let expected_const = builder.ins().iconst(I64, n_params);
-        let got = builder.ins().iadd_imm(argc_i64, -1);
-        builder.ins().call(arity_ref, &[expected_const, got]);
-        builder
-            .ins()
-            .trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+        let given = builder.ins().iadd_imm(argc_i64, -1);
+        let count_ref = module.declare_func_in_func(runtime.entry_argument_count, builder.func);
+        builder.ins().call(count_ref, &[table, given]);
 
         // 3. Decode each parameter from argv[i+1].
-        builder.switch_to_block(proceed_b);
-        builder.seal_block(proceed_b);
         let mut decoded_args: Vec<ClValue> = Vec::with_capacity(entry_agent.params.len());
         for (i, p) in entry_agent.params.iter().enumerate() {
             // Load argv[i+1] (a C string pointer).
@@ -237,42 +233,16 @@ pub(super) fn emit_entry_main(
                 argv,
                 ((i as i32) + 1) * 8,
             );
-            let argv_index = builder.ins().iconst(I64, (i as i64) + 1);
-            let value = match &p.ty {
-                Type::Int => {
-                    let r = module.declare_func_in_func(runtime.parse_i64, builder.func);
-                    let c = builder.ins().call(r, &[cstr, argv_index]);
-                    builder.inst_results(c)[0]
-                }
-                Type::Float => {
-                    let r = module.declare_func_in_func(runtime.parse_f64, builder.func);
-                    let c = builder.ins().call(r, &[cstr, argv_index]);
-                    builder.inst_results(c)[0]
-                }
-                Type::Bool => {
-                    let r = module.declare_func_in_func(runtime.parse_bool, builder.func);
-                    let c = builder.ins().call(r, &[cstr, argv_index]);
-                    builder.inst_results(c)[0]
-                }
-                Type::String => {
-                    let r = module.declare_func_in_func(runtime.string_from_cstr, builder.func);
-                    let c = builder.ins().call(r, &[cstr]);
-                    builder.inst_results(c)[0]
-                }
-                _ => {
-                    // Already rejected by check_entry_boundary_type above;
-                    // unreachable in practice.
-                    return Err(CodegenError::cranelift(
-                        format!(
-                            "entry parameter `{}` of type `{}` reached lowering despite the boundary check",
-                            p.name,
-                            runtime.type_name(&p.ty)
-                        ),
-                        p.span,
-                    ));
-                }
-            };
-            decoded_args.push(value);
+            let index = builder.ins().iconst(I64, i as i64);
+            let words = super::route_main::plan_words(&mut builder, module, runtime, &p.ty, p.span)?;
+            let read = module.declare_func_in_func(runtime.entry_argument, builder.func);
+            let call = builder.ins().call(read, &[table, index, cstr, words[0], words[1], words[2]]);
+            let bits = builder.inst_results(call)[0];
+            decoded_args.push(match cl_type_for(&p.ty, p.span)? {
+                I8 => builder.ins().ireduce(I8, bits),
+                F64 => builder.ins().bitcast(F64, cranelift_codegen::ir::MemFlags::new(), bits),
+                _ => bits,
+            });
         }
 
         let entry_ref = module.declare_func_in_func(entry_func_id, builder.func);
@@ -479,6 +449,26 @@ pub(super) fn emit_trace_run_completed(
     Ok(())
 }
 
+/// Install the program's Python calls, to be installed and checked when the
+/// runtime is built: in a program's `main`, and in a library's
+/// `corvid_library_declare` before its first call starts its runtime.
+/// Nothing for a program that imports no Python.
+pub(super) fn emit_register_python_calls(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    span: Span,
+) -> Result<(), CodegenError> {
+    if let Some(calls) = &runtime.python_calls {
+        let text = super::prompt::emit_string_const(builder, module, runtime, calls, span)?;
+        let program = super::prompt::emit_string_const(builder, module, runtime, &runtime.shown_program, span)?;
+        let checked = builder.ins().iconst(I64, i64::from(runtime.python_checked_at_start));
+        let register_ref = module.declare_func_in_func(runtime.register_python_calls, builder.func);
+        builder.ins().call(register_ref, &[text, program, checked]);
+    }
+    Ok(())
+}
+
 /// Start what the program needs before its first call: the connectors'
 /// dispatch specs and, when it uses the async runtime, the declarations
 /// the runtime is built with, the runtime itself, outage catching, budget
@@ -497,14 +487,11 @@ pub(super) fn emit_runtime_start(
         let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
         builder.ins().call(register_ref, &[text]);
     }
-    // The Python calls, installed and checked when the runtime is built.
-    if let Some(calls) = &runtime.python_calls {
-        let text = super::prompt::emit_string_const(builder, module, runtime, calls, span)?;
-        let program = super::prompt::emit_string_const(builder, module, runtime, &runtime.shown_program, span)?;
-        let checked = builder.ins().iconst(I64, i64::from(runtime.python_checked_at_start));
-        let register_ref = module.declare_func_in_func(runtime.register_python_calls, builder.func);
-        builder.ins().call(register_ref, &[text, program, checked]);
-    }
+    emit_register_python_calls(builder, module, runtime, span)?;
+    // What the build was made for, before the runtime is built.
+    super::build_mark::emit_build_mark(builder, module, runtime);
+    // The settings it was built with, before the runtime reads them.
+    super::build_mark::emit_settings_mark(builder, module, runtime, span)?;
     // The program's rules, which its decoder runs on what it decodes.
     super::rule_entries::emit_register_rules(builder, module, runtime);
     if uses_runtime {
@@ -572,6 +559,29 @@ pub(super) fn emit_runtime_start(
 /// scalar as its text, and a record, variant, list, option, result or map
 /// as its public JSON form, which native code writes through the embedded
 /// plan whenever the type has a native form.
+/// The entry agent and each parameter's text shape, which the runtime's
+/// argument reader is given: the shape says how the parameter is written
+/// as one piece of text, by the rule the interpreter reads it by.
+fn argument_table(entry_agent: &IrAgent, runtime: &RuntimeFuncs) -> Result<String, CodegenError> {
+    let types_by_id: HashMap<DefId, &corvid_ir::IrType> = runtime.ir_types.iter().map(|(id, ty)| (*id, ty)).collect();
+    let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
+    let params = entry_agent
+        .params
+        .iter()
+        .map(|param| {
+            // Taint is compile-time only: the argument is its inner type's text.
+            let read_as = match &param.ty {
+                Type::Tainted(inner) | Type::Uncertain(inner) => inner.as_ref(),
+                other => other,
+            };
+            corvid_types::text_parameters::text_shape(read_as, &plain)
+                .map(|shape| serde_json::json!({"name": param.name, "shape": shape}))
+                .ok_or_else(|| CodegenError::cranelift(format!("entry parameter `{}` reached lowering with no text form despite the boundary check", param.name), param.span))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(serde_json::json!({"agent": entry_agent.name, "params": params}).to_string())
+}
+
 pub(crate) fn check_entry_boundary(entry_agent: &IrAgent, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
     for p in &entry_agent.params {
         check_entry_boundary_type(&p.ty, p.span, "parameter", types)?;
@@ -585,6 +595,22 @@ fn prints_as_json(ty: &Type) -> bool {
 }
 
 fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_ir::IrType]) -> Result<(), CodegenError> {
+    // An argument is read as the interpreter reads it: every type written
+    // as one piece of request text (`text_shape`) that native code decodes.
+    if role == "parameter" {
+        let types_by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
+        let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
+        if corvid_types::text_parameters::text_shape(ty, &plain).is_some() {
+            return if native_json_encodable_type(ty, types) {
+                Ok(())
+            } else {
+                Err(CodegenError::not_supported(
+                    format!("entry agent parameter of type `{}` - native code has no decoder for it yet; take a `String` and convert it inside the program", corvid_ir::type_name_among(types, ty)),
+                    span,
+                ))
+            };
+        }
+    }
     match ty {
         // Native local models NL-1 — a returned tensor prints the
         // interpreter's form; neither tier reads one from the command line.
@@ -595,7 +621,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
-            if native_json_encodable_type(ty, types) {
+            if super::public_json::native_printed_result_type(ty, types) {
                 Ok(())
             } else {
                 Err(CodegenError::not_supported(
@@ -615,22 +641,18 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         // Taint is compile-time only: the entry boundary sees the inner.
         Type::Tainted(inner) | Type::Uncertain(inner) => check_entry_boundary_type(inner, span, role, types),
         Type::Struct(_) if role == "parameter" => Err(CodegenError::not_supported(
-            "entry agent parameter of a record type - `corvid run` passes arguments as `Int`, `Float`, `Bool` or `String` text; take a `String` and decode it with the record type's `from_json(text)`",
+            "entry agent parameter of a record type - `corvid run` passes each argument as one piece of text; take a `String` and decode it with the record type's `from_json(text)`",
             span,
         )),
         Type::Struct(_) => Ok(()),
-        Type::ImportedStruct(_) => Err(CodegenError::not_supported(
-            format!(
-                "entry agent {role} of type `{}` - `ImportedStruct` requires the cross-file native layout work tracked separately as the lang-cor-imports-basic driver-integration slice; declare a file-local struct alias and convert internally for now",
-                corvid_ir::type_name_among(types, &ty)
-            ),
-            span,
-        )),
+        // A record from an imported file is the record it is in the merged
+        // program (`imported_record`), so it crosses the boundary as one.
+        Type::ImportedStruct(imported) => check_entry_boundary_type(&Type::Struct(imported.def_id), span, role, types),
         Type::List(_) | Type::Nothing | Type::Result(_, _) | Type::Option(_) | Type::Weak(_, _)
         | Type::Stream(_) | Type::Partial(_) | Type::ResumeToken(_) | Type::RouteParams(_) => {
             Err(CodegenError::not_supported(
                 format!(
-                    "entry agent {role} of type `{}` - the native command line takes `Int`, `Float`, `Bool` and `String` arguments and prints scalars, records, variants, lists, options, results and maps; a `Weak`, `Stream`, `Partial`, `ResumeToken` or `RouteParams` has no form there, nor does a `List`, `Option` or `Result` argument",
+                    "entry agent {role} of type `{}` - the native command line takes arguments written as one piece of text and prints scalars, records, variants, lists, options, results and maps; a `Weak`, `Stream`, `Partial`, `ResumeToken` or `RouteParams` has no form there, nor does a `List`, `Option` or `Result` argument",
                     corvid_ir::type_name_among(types, &ty)
                 ),
                 span,
@@ -653,6 +675,9 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             ),
             span,
         )),
+        // A `JsonValue` or `JsonBuilder` result prints in the interpreter's
+        // words (`corvid_runtime::json::shown_value`, `shown_builder`).
+        Type::JsonValue | Type::JsonBuilder if role == "return" => Ok(()),
         Type::JsonValue | Type::JsonBuilder | Type::JsonError => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a JSON handle runs on the interpreter only; an entry agent that returns a JSON handle has no native command-line representation. Convert to a printable shape (e.g. via `json_object_finish` returning String) for native execution, or use the interpreter tier (`corvid run --target interpreter`).",
@@ -679,38 +704,22 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             ),
             span,
         )),
+        Type::Refused => Err(CodegenError::cranelift(
+            "internal compiler error: `Refused` reached native lowering; `compile_to_object` represents it as a record first",
+            span,
+        )),
         Type::Secret => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `Secret` - the command line prints a result and passes arguments as text, so a secret can neither enter nor leave through it; read one with `secret(name)` inside the program"
             ),
             span,
         )),
-        // B06 — a returned `Decimal`, time, currency or locale value
-        // prints its canonical text, as the interpreter prints it. B04 —
-        // a returned `Bytes` prints `Bytes(<hex>)`, as the interpreter
-        // prints it.
-        Type::Decimal | Type::Duration | Type::Instant | Type::TimeZone | Type::ZonedTime | Type::Currency | Type::Locale | Type::Bytes
-            if role == "return" => Ok(()),
-        // Neither tier reads these types from the command line.
-        Type::Decimal | Type::Duration | Type::Instant | Type::TimeZone | Type::ZonedTime | Type::Currency | Type::Locale | Type::Bytes => {
-            let read = match ty {
-                Type::Decimal => "call `parse_decimal()` on it",
-                Type::Duration => "call `parse_duration()` on it",
-                Type::Instant => "call `parse_instant()` on it",
-                Type::TimeZone => "call `parse_time_zone()` on it",
-                Type::ZonedTime => "call `parse_zoned_time()` on it",
-                Type::Currency => "call `parse_currency()` on it",
-                Type::Bytes => "decode it with `Bytes.from_hex(text)` or `Bytes.from_base64_url(text)`",
-                _ => "call `parse_locale()` on it",
-            };
-            Err(CodegenError::not_supported(
-                format!(
-                    "entry agent {role} of type `{}` - `corvid run` passes `Int`, `Float`, `Bool` and `String` arguments; take a `String` and {read}",
-                    corvid_ir::type_name_among(types, &ty)
-                ),
-                span,
-            ))
-        }
+        // A returned `Decimal`, time, currency or locale value prints its
+        // canonical text, and a returned `Bytes` prints `Bytes(<hex>)`, as
+        // the interpreter prints them.
+        // Each of these is read from its text above when a parameter, and
+        // printed in its canonical text when a result.
+        Type::Decimal | Type::Duration | Type::Instant | Type::TimeZone | Type::ZonedTime | Type::Currency | Type::Locale | Type::Bytes => Ok(()),
         Type::Ranked(_) => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a search result comes from a table search, which runs on the interpreter until tables compile natively",
@@ -830,12 +839,25 @@ fn emit_entry_result_print(
             emit_release(builder, module, runtime, text);
             emit_release(builder, module, runtime, result_val);
         }
+        // `JsonValue({"a":1})` and `JsonBuilder(2 fields)`, the
+        // interpreter's printed forms, written by the runtime.
+        Type::JsonValue | Type::JsonBuilder => {
+            let display = if *return_ty == Type::JsonValue { runtime.json_value_display } else { runtime.json_builder_display };
+            let display = module.declare_func_in_func(display, builder.func);
+            let call = builder.ins().call(display, &[result_val]);
+            let text = builder.inst_results(call)[0];
+            builder.declare_value_needs_stack_map(text);
+            let r = module.declare_func_in_func(runtime.print_string, builder.func);
+            builder.ins().call(r, &[text]);
+            emit_release(builder, module, runtime, text);
+            emit_release(builder, module, runtime, result_val);
+        }
         // A record, variant, list, option, result or map prints its
         // public JSON form, through the embedded plan, as the interpreter
         // prints it (`printed_result`).
         ty if prints_as_json(ty) => {
             builder.declare_value_needs_stack_map(result_val);
-            let json_str = lower_json_encode(builder, module, runtime, ty, result_val, span)?;
+            let json_str = super::public_json::lower_printed_result_encode(builder, module, runtime, ty, result_val, span)?;
             builder.declare_value_needs_stack_map(json_str);
             let print_ref = module.declare_func_in_func(runtime.print_string, builder.func);
             builder.ins().call(print_ref, &[json_str]);
@@ -869,28 +891,20 @@ mod tests {
         check_entry_boundary_type(&ty, span, "return", &[]).unwrap();
     }
 
-    /// The native entry boundary REFUSES `ImportedStruct` loudly with
-    /// the file-local-alias workaround in the message — never a
-    /// silent degradation. The cross-file native layout work is the
-    /// tracked post-v1.0 follow-up; until it lands, this diagnostic
-    /// is the contract.
+    /// A record from an imported file meets the boundary as the record it
+    /// is in the merged program: returned, it prints as JSON; taken as a
+    /// parameter, it is told what a record declared here is told.
     #[test]
-    fn imported_struct_entry_boundary_refuses_loudly_with_workaround() {
-        let ty = Type::ImportedStruct(ImportedStructType {
+    fn an_imported_record_crosses_the_entry_boundary_as_a_local_one_does() {
+        let imported = Type::ImportedStruct(ImportedStructType {
             def_id: DefId(7),
             name: "Ticket".to_string(),
             module_path: "./types".to_string(),
         });
-        let err = check_entry_boundary_type(&ty, Span::new(0, 0), "parameter", &[])
-            .expect_err("ImportedStruct at the entry boundary must refuse");
-        let message = format!("{err:?}");
-        assert!(
-            message.contains("ImportedStruct"),
-            "diagnostic must name the unsupported shape; got {message}"
-        );
-        assert!(
-            message.contains("file-local struct alias"),
-            "diagnostic must state the workaround; got {message}"
-        );
+        let declared_here = Type::Struct(DefId(7));
+        let span = Span::new(0, 0);
+        let told = |ty: &Type| check_entry_boundary_type(ty, span, "parameter", &[]).unwrap_err().to_string();
+        assert_eq!(told(&imported), told(&declared_here));
+        assert!(!told(&imported).contains("ImportedStruct"), "{}", told(&imported));
     }
 }

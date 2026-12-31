@@ -123,8 +123,9 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
             Err(refused) => return refused,
         },
     };
-    let Ok(request) = serde_json::from_slice::<Json_>(body) else {
-        return rpc_error(Json_::Null, answers::PARSE_ERROR, "the request is not JSON");
+    let answers::Asked { request, repeated_arguments } = match answers::read_request(body) {
+        Ok(asked) => asked,
+        Err(refused) => return Json(refused).into_response(),
     };
     let id = request.get("id").cloned();
     let method = request["method"].as_str().unwrap_or_default();
@@ -160,6 +161,9 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
                 return Json(answers::unknown_tool(id, name)).into_response();
             };
             let arguments = request["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
+            if let Some(refused) = answers::arguments_given_twice(&repeated_arguments, tool.endpoint.whole_input.is_some()) {
+                return rpc_result(id, refused);
+            }
             // What the assistant says about its call, from the call's
             // `_meta`, never its arguments: kept on the person's record and
             // in the trace as its words, and decided by nowhere.
@@ -288,7 +292,7 @@ async fn decide(
     debug_assert!(traces.is_empty(), "a confirmed call is traced in its run");
     let did_not_run = |reason: &str| {
         if let Some(error) = confirmations::did_not_run(&state.activity, pending.activity.as_deref(), reason, epoch_ms()) {
-            eprintln!("corvid serve: the activity store failed: {error}");
+            say!("corvid serve: the activity store failed: {error}");
         }
     };
     let Some(tool) = offered.iter().find(|o| o.endpoint.name == pending.action) else {
@@ -349,7 +353,7 @@ fn report(runtime: &corvid_driver::Runtime, done: Done) {
 /// hand back what it traced, to record in the request's run.
 fn reported_failures(done: Done) -> Vec<(&'static str, Json_)> {
     for failure in done.store_failures {
-        eprintln!("corvid serve: the activity store failed: {failure}");
+        say!("corvid serve: the activity store failed: {failure}");
     }
     done.traces
 }

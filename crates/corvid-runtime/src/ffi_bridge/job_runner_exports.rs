@@ -23,10 +23,16 @@ use crate::worker_pool::JobOutcome;
 /// agents whose parameters or result native code cannot carry, with why;
 /// and every table the program declares, which the runner checks before it
 /// reads its job.
+///
+/// Each agent carries its own name, which a refusal shows, and its job
+/// name (`corvid_ir::IrFile::job_name`), which a job's task is matched
+/// against through `corvid_ir::job_target`, the rule the interpreter's
+/// executor uses, so an agent of an imported module is never taken for
+/// one of the same name in another file.
 #[derive(Deserialize)]
 struct RunnerTable {
     agents: Vec<RunnableAgent>,
-    actions: Vec<String>,
+    actions: Vec<ActionBody>,
     unsupported: Vec<UnsupportedAgent>,
     checked_tables: Vec<crate::tables::DeclaredTable>,
     #[serde(default)]
@@ -36,12 +42,20 @@ struct RunnerTable {
 #[derive(Deserialize)]
 struct RunnableAgent {
     name: String,
+    job: String,
     params: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ActionBody {
+    name: String,
+    job: String,
 }
 
 #[derive(Deserialize)]
 struct UnsupportedAgent {
     name: String,
+    job: String,
     reason: String,
 }
 
@@ -60,7 +74,7 @@ fn finish(outcome: JobOutcome) -> ! {
     super::durable_job::record(&outcome);
     match outcome {
         JobOutcome::Failure { failure_kind, failure_fingerprint, .. } => {
-            eprintln!("corvid: the job is refused ({failure_kind}): {failure_fingerprint}");
+            say!("corvid: the job is refused ({failure_kind}): {failure_fingerprint}");
             super::process_end::end_process(1)
         }
         _ => super::process_end::end_process(0),
@@ -68,28 +82,20 @@ fn finish(outcome: JobOutcome) -> ! {
 }
 
 fn stop(message: String) -> ! {
-    eprintln!("corvid: {message}");
+    say!("corvid: {message}");
     super::process_end::end_process(1)
 }
 
 /// End the run with 1 and `message` as written: a refusal already in the
 /// runtime's words.
 fn stop_with(message: String) -> ! {
-    eprintln!("{message}");
+    say!("{message}");
     super::process_end::end_process(1)
 }
 
-/// The runner's own name, as its refusal names it: the file it was started
-/// as, without a directory or an extension.
+/// The runner's own name, as its refusal names it.
 fn runner_name() -> String {
-    std::env::args_os()
-        .next()
-        .as_deref()
-        .map(std::path::Path::new)
-        .and_then(|path| path.file_stem())
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "this job runner".to_string())
+    super::start_tables::started_as().unwrap_or_else(|| "this job runner".to_string())
 }
 
 /// The position in the table's `agents` of the agent the bound job names,
@@ -124,19 +130,31 @@ pub unsafe extern "C" fn corvid_job_select(table: CorvidString) -> i64 {
         Ok(None) => stop(format!("the durable job `{}` is not in its queue", bound.job_id)),
         Err(error) => stop(format!("the durable job `{}` cannot be read: {error}", bound.job_id)),
     };
-    if table.actions.iter().any(|action| *action == job.task) {
-        finish(job_arguments::action_body_refused(&job.task));
+    // Every agent of the program, actions' bodies first, then those native
+    // code cannot run, then those it runs: the task names one of them.
+    let job_names: Vec<&str> = table
+        .actions
+        .iter()
+        .map(|action| action.job.as_str())
+        .chain(table.unsupported.iter().map(|agent| agent.job.as_str()))
+        .chain(table.agents.iter().map(|agent| agent.job.as_str()))
+        .collect();
+    let position = match corvid_ir::job_target(&job.task, &job_names) {
+        corvid_ir::JobTarget::Found(position) => position,
+        other => finish(job_arguments::no_one_agent(&job.task, other)),
+    };
+    if let Some(action) = table.actions.get(position) {
+        finish(job_arguments::action_body_refused(&action.name));
     }
-    if let Some(unsupported) = table.unsupported.iter().find(|agent| agent.name == job.task) {
+    let position = position - table.actions.len();
+    if let Some(unsupported) = table.unsupported.get(position) {
         finish(JobOutcome::Failure {
             failure_kind: "NativeUnsupported".to_string(),
             failure_fingerprint: format!("agent `{}` cannot run as compiled code: {}", unsupported.name, unsupported.reason),
             base_delay_ms: 1_000,
         });
     }
-    let Some(index) = table.agents.iter().position(|agent| agent.name == job.task) else {
-        finish(JobOutcome::Skip);
-    };
+    let index = position - table.unsupported.len();
     let agent = &table.agents[index];
     let arguments = match job_arguments::job_arguments(&job.payload) {
         Ok(arguments) => arguments.to_vec(),

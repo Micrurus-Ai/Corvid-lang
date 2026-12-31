@@ -17,7 +17,7 @@ use corvid_types::{Type, RANKED_RECORD_IDS};
 
 /// Rewrite every `Ranked<Row>` in `ir` as its record, and declare one per
 /// distinct row type.
-pub(crate) fn represent_ranked_as_records(ir: &mut IrFile) {
+pub(crate) fn represent_ranked_as_records(ir: &mut IrFile, written: &mut crate::written_types::WrittenTypes) {
     let mut rows: Vec<Type> = Vec::new();
     corvid_ir::for_each_compiled_type_mut(ir, &mut |slot| {
         slot.replace_within(&mut |ty| {
@@ -31,6 +31,7 @@ pub(crate) fn represent_ranked_as_records(ir: &mut IrFile) {
         });
     });
     for (index, row) in rows.into_iter().enumerate() {
+        written.record(record_id(index), Type::Ranked(Box::new(row.clone())));
         ir.types.push(ranked_record(record_id(index), &row));
     }
 }

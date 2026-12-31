@@ -11,9 +11,32 @@ type Expense:
     paid_by: String
 ```
 
-`form_for` uses the label on a blank form, a filled form and a form sent back for correction. A refusal names the field by that label. An assistant sees it as the field's `title` in the action's input schema; the field's `description` still says its rule in words, as it does for a field without a label, so a field written `amount: Decimal shown as "Amount" where between(0.01, 100000)` is published with `"title": "Amount"` and a description ending `a number between 0.01 and 100000`. A label on a field with no rule is a title alone. The name in code and the JSON key stay the same. A separate `@json(key: "...")` still controls the JSON key.
+`form_for` uses the label on a blank form, a filled form and a form sent back for correction. A refusal names the field by that label. An assistant sees it as the field's `title` in the action's input schema; the field's `description` still says its rule in words, as it does for a field without a label, so a field written `amount: Decimal shown as "Amount" where between(0.01, 100000)` is published with `"title": "Amount"` and a description ending `a number between 0.01 and 100000`. A label on a field with no rule is a title alone. The name in code and the JSON key stay the same. A separate `@json(key: "...")` still controls the JSON key ([below](#what-a-request-calls-a-field)).
 
 The quoted label must contain more than spaces. Without a label, the form turns `paid_by` into “Paid by”.
+
+## What a request calls a field
+
+A field is sent under its name. When the sender uses another name, give it with `@json(key: "...")`:
+
+```corvid
+type NewComment:
+    name: String where not_blank
+    @json(key: "cf-turnstile-response")
+    captcha: String where not_blank
+
+action add_comment(new: NewComment) -> String requires anyone:
+    return new.name
+```
+
+The name in the quotes is the field's key. It is what a JSON body, a form and a query string call the field, on `corvid serve` and on a built server, what OpenAPI publishes, and what the generated TypeScript and Python clients send. `form_for`, `button_for` and `address_for` send it. Your code uses the field's name, `new.captcha`. `@json(case: camel)` before a `type` gives every field of it such a key (`reply_to` is `replyTo`); `pascal` and `kebab` do the same.
+
+This is how a form with a captcha is read: the captcha adds a field with a name of its own to the page's form, such as `cf-turnstile-response` or `g-recaptcha-response`. Write that form by hand, as `form_for` would draw a second control with the same name.
+
+- **A refusal** calls the field its key in `path`, written as for a JSON body: `replyTo`, and `["cf-turnstile-response"]` for a key that is not a plain name. Its `label` is the field's `shown as`, or is made from the field's name: `Captcha`.
+- **The field's name is read too**, in a form and a query, so a page or a link written before the key was read keeps working. A form that sends both is refused with "Give one value here." A JSON body is read by the key alone.
+- **A key cannot be** `corvid_csrf`, `corvid_form` or `corvid_back` on a record that a form sends: a form keeps those names for itself.
+- **A segment of a route's path, a parameter of an action and a flag of `corvid act`** have no key: each is its own name.
 
 ## Which values a field accepts
 
@@ -217,25 +240,78 @@ A rule holds for every value of the field, wherever the value comes
 from: built in your code, a JSON body, a form, a query string, an
 action's input, a model's answer and an assistant's call. A constant in
 the source that breaks a rule is a compile error. A form generated for
-the type carries an `Int`'s range, a text's smallest length and
-`not_blank` to the browser, which checks before sending; the server
-checks either way. A `Decimal` is typed into a text field, so that what
-is typed is never rewritten; the browser checks that it has the shape of
-a decimal number, with no more digits after the point than
-`at_most_places` allows, and the server checks its range. A text's greatest
-length is checked by the server only. In a box of several lines, which a text that allows more than 100
-characters gets, the browser refuses empty text for `not_blank` and the
-server refuses text that is only white space. A rule of your own that
-refuses empty text makes its field required in the browser; the rest of
-what it refuses is checked by the server. When the browser refuses a
-value, it says the sentence the server's refusal says for the same text
-(the rule's sentence, your words after `else`, or for text that is not a
-number at all, "Write a whole number."), set by the page's forms script,
-on `corvid serve` and on a built server.
+the type carries an `Int`'s range, a text's lengths and `not_blank` to
+the browser, which checks before sending; the server checks either way.
+The table below says what each rule gives its control. A `Decimal` is
+typed into a text field, so that what is typed is never rewritten; the
+browser checks that it has the shape of a decimal number, with no more
+digits after the point than `at_most_places` allows, and the server
+checks its range. A rule of your own that refuses empty text makes its
+field required in the browser; the rest of what it refuses is checked by
+the server. When the browser refuses a value, it says the sentence the
+server's refusal says for the same text (the rule's sentence, your words
+after `else`, or for text that is not a number at all, "Write a whole
+number."), set by the page's forms script, on `corvid serve` and on a
+built server.
+
+| Rule | What the field's control carries | What the browser checks before sending |
+| --- | --- | --- |
+| `between(min, max)` on an `Int` | `min` and `max` | the range |
+| `between(min, max)` on a `Decimal` | nothing for the range | only that it is an amount; the server checks the range |
+| `at_most_places(n)` | a `pattern` with no more than `n` digits after the point | the places |
+| `len_between(min, max)` on a `String` | `required` and `minlength` when `min` is 1 or more, and a `pattern` that holds both lengths | both lengths |
+| `not_blank` | `required`, `minlength="1"` and a `pattern` that needs a character that is not white space | that it is not blank |
+| `len_between(min, max) and not_blank` | the two rows above, in one `pattern` | both lengths and that it is not blank |
+| a `calc` of your own | `required` when it refuses empty text | only that |
+
+A text's length is counted in characters, in the browser as on the
+server: `Ada` is three, and one emoji is one. The control does not carry
+HTML's `maxlength`. That attribute counts in UTF-16 units, two for an
+emoji, so `maxlength="20"` on `len_between(2, 20)` would stop a person at
+ten emoji that the server accepts; it also cuts a paste short without
+saying so. The `pattern` counts characters as the server does and refuses
+the whole text in the rule's sentence, "Write text of 2 to 20
+characters.", so nothing typed or pasted is cut and nothing the server
+accepts is refused.
+
+A text that allows more than 100 characters is a box of several lines,
+and HTML gives such a box no `pattern`. The box carries the same pattern
+in `data-corvid-pattern`, and the page's forms script checks it, counting
+each line end as the two characters a form sends for it, which is how
+the server counts it. Without the script the browser checks the box's
+`required` and `minlength` only, and the server refuses the rest.
+
+### The amount a refusal shows
+
+Text that is no amount is told to write one, with an example: "Write an
+amount such as 12.50." On a field held to a rule the example is an
+amount that rule accepts, in the form before anything is sent and in the
+server's refusal alike:
+
+| Field | It is told |
+| --- | --- |
+| `price: Decimal` | Write an amount such as 12.50. |
+| `tip: Decimal where at_most_places(1)` | Write an amount such as 12.5. |
+| `units: Decimal where at_most_places(0)` | Write an amount such as 12. |
+| `fee: Decimal where between(100, 200)` | Write an amount such as 100. |
+| `share: Decimal where between(0, 1)` | Write an amount such as 0.50. |
+| a `Decimal` held to a `calc` of your own | Write an amount in digits, with a point before any decimals. |
+
+The example is the first of `12.50`, `1.50` and `0.50`, written with no
+more places than the rule allows, that the rule accepts; then one of the
+range's own bounds. A rule of your own has to be run to know what it
+accepts, so its field is shown no example, and neither is a field whose
+range and places no amount can meet. An argument given on the command
+line to `corvid run`, or to a built program, is not read with its
+parameter's rule in hand yet and is still shown `12.50`.
 
 An optional field left empty on a form, or sent as empty text in a
 query, is `None`, as a field left out is; in a JSON body, `null` and a
 field left out are `None`, and `""` is text.
+
+Text a request brings is refused if it holds a NUL character, the
+character with the number 0, whatever rule its field has: PostgreSQL
+cannot store it, and nobody can see it. Text already stored is still read.
 
 A refused value from a request is answered `400`. Its `refused` list
 names every value a rule refused, each where it sits in what was sent
@@ -284,6 +360,117 @@ places"). The application contract carries the same as
 `max_decimal_places` and `pattern`. A built-in rule with your own words
 after `else` has them as its description in the schema, on a field of
 any type, and as `rule_message` in the application contract.
+
+## Ask a rule before storing
+
+A value your own code builds is held to its field's rule where the
+record is built, and a value that breaks it stops the run: the line
+that built it is at fault. On a server the caller is answered `500`,
+and the log names the field. That is right for a value the program
+computed wrongly. For a value a person sent and the program tidied,
+ask the rule first and answer them:
+
+```corvid
+database people:
+    engine: sqlite
+    location: "people.sqlite"
+
+table Person:
+    key id: Int numbered
+    name: String where len_between(2, 60)
+
+action add_person(name: String where not_blank) -> Result<Person, Refused> requires anyone:
+    tidy = Person.name.check(name.trim().to_upper())?
+    return Ok(Person.add(tidy))
+```
+
+`Type.field.check(value)` is `Result<T, Refused>`, where `T` is the
+field's type. It asks the rule the field declares: a built-in rule,
+joined or not, or a calc of your own, on a record's field or a table's
+column. It is `Ok(value)` when the rule takes the value and
+`Err(refused)` when it does not. It stores nothing and has no effect.
+
+`Refused` is a built-in record of four fields, all `String`:
+
+| Field | Holds | For `" a "` sent to the action above |
+| --- | --- | --- |
+| `field` | the field's name | `name` |
+| `rule` | the rule as written | `len_between(2, 60)` |
+| `message` | the sentence a refused input of that rule is told, or your words after `else` | `Write text of 2 to 60 characters.` |
+| `found` | the value as a refusal shows it: JSON for text and numbers, and a list by its length | `"A"` |
+
+An action, or a route that answers `json`, whose error is `Refused`
+answers a returned one as a refused input is answered: `400`, and the
+entry a refused parameter gets.
+
+```json
+{
+  "error": "invalid_input",
+  "detail": "`name`: Write text of 2 to 60 characters.",
+  "path": "name",
+  "rule": "len_between(2, 60)",
+  "message": "Write text of 2 to 60 characters.",
+  "refused": [
+    {"path": "name", "in": "body", "label": "Name", "rule": "len_between(2, 60)",
+     "message": "Write text of 2 to 60 characters.", "found": "\"A\"", "value": "A", "missing": false}
+  ]
+}
+```
+
+- A program that sends JSON reads the shape it already reads for its
+  own input. The generated TypeScript and Python clients throw it, with
+  each entry in [`error.refused`](../book/12-errors.md#a-route-or-an-action-that-returns-an-error).
+- A form a person posted is drawn again, holding what they typed, with
+  the sentence beside the field named `name`. When the form has no
+  field of that name, the sentence is said in the list at the top.
+- An assistant's call is told the entry as a tool error it can correct.
+
+To refuse several fields in one answer, return `Result<T, List<Refused>>`:
+each refusal is one entry, in the list's order. `in` is `body` for an
+action, and for a route the part its input arrives in.
+
+The entry names the field as the request's own input does. When the
+record the caller sent has a field of the same name, the entry's `path`
+is that field's JSON key and its `label` is that field's label, so a
+form says "Book title" beside the control called "Book title", even
+when the rule asked is another type's. When it has none, `path` is the
+name of the field whose rule was asked, and `label` is made from it.
+
+The `error` code for an action is `invalid_input`, however the input was
+sent. An action that takes one record answers its own refused input
+`invalid_body` for JSON and `invalid_form` for a form, so a client that
+reads the code expects either. A route's code is the one its own refused
+input has.
+
+A value nobody asked about still stops the request, with `500` and
+nothing stored. The server's log says which rule to ask:
+
+```console
+corvid serve: POST /actions/add_person failed (handler_failed): `Person.name`: Write text of 2 to 60 characters (this value is "A", which `len_between(2, 60)` refuses); to answer the caller instead, ask the rule first: `Person.name.check(...)`
+```
+
+`check` runs alike on the interpreter (`corvid run`, `corvid serve`,
+`corvid test`) and in a native build (`corvid build`, and a built server
+from `corvid build --target=server`): the same answer, the same `400`
+body, the same form drawn again, and the same sentence in the log, which
+a built server writes as the `error` of its JSON failure line.
+
+What is refused when you compile:
+
+- a field that declares no rule: there is nothing to ask;
+- a field that holds a `Secret`: a refusal shows the value it refused,
+  and a secret is never shown;
+- a value that is not of the field's type.
+
+Only `check` makes a `Refused`: it has no constructor and is not read
+from JSON. A program that already declares its own type named `Refused`
+keeps it, and is told where it calls `check` that the call returns the
+built-in one.
+
+A published OpenAPI document describes the `400` of such an action with
+the schema a refused input has, and its `200` as the `Ok` case alone. A
+generated client is given no status to read a typed `Err` from: it
+meets the `400` as it meets a refused input.
 
 ## What is not built yet
 

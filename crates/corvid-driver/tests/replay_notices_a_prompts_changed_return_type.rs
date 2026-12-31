@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, run_ir_with_runtime};
 use corvid_runtime::llm::mock::EnvVarMockAdapter;
 use corvid_runtime::Runtime;
 use corvid_trace_schema::{read_events_from_path, write_events_to_path, TraceEvent};
@@ -178,7 +178,7 @@ fn a_changed_return_type_diverges_as_a_built_program() {
         let (dir, source) = project(program);
         let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
         assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "the program runs natively");
-        let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+        let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
         (dir, binary)
     };
     let (dir, recorded_binary) = build(RECORDED);
@@ -266,7 +266,7 @@ fn a_changed_record_is_named_as_a_built_program() {
         let (dir, source) = project(program);
         let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
         assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "the program runs natively");
-        let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+        let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
         (dir, binary)
     };
     let (dir, recorded_binary) = build(RECORDED_RECORD);

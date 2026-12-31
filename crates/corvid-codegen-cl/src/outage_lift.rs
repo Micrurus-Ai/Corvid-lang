@@ -43,7 +43,24 @@ use std::collections::HashSet;
 /// `ir` with every liftable failing `match` arm lifted, or `None` when
 /// there is nothing to lift.
 pub fn lift_failing_arms(ir: &IrFile) -> Option<IrFile> {
-    lift_arms(ir, false)
+    lift_arms(ir, false, &mut std::collections::HashMap::new())
+}
+
+/// [`lift_failing_arms`], with the agent the author wrote each lifted
+/// agent in, by id. A lifted agent is the compiler's, so a refusal found
+/// in one names the author's agent; by id, since two files may each hold
+/// an agent of that name.
+pub fn lift_failing_arms_with_authors(ir: &IrFile) -> Option<(IrFile, std::collections::HashMap<DefId, DefId>)> {
+    let mut lifted_from = std::collections::HashMap::new();
+    let out = lift_arms(ir, false, &mut lifted_from)?;
+    let author = |mut id: DefId| {
+        while let Some(owner) = lifted_from.get(&id) {
+            id = *owner;
+        }
+        id
+    };
+    let authors = lifted_from.keys().map(|lifted| (*lifted, author(*lifted))).collect();
+    Some((out, authors))
 }
 
 /// The same, for a library build, where an operation that can trap (integer
@@ -51,17 +68,19 @@ pub fn lift_failing_arms(ir: &IrFile) -> Option<IrFile> {
 /// arm or guard is lifted so the failure unwinds to the host (library
 /// failures LF-4).
 pub fn lift_failing_arms_in_library(ir: &IrFile) -> Option<IrFile> {
-    lift_arms(ir, true)
+    lift_arms(ir, true, &mut std::collections::HashMap::new())
 }
 
-fn lift_arms(ir: &IrFile, library: bool) -> Option<IrFile> {
+/// `lifted_from` gains each lifted agent's id with the id of the agent its
+/// arm was taken from.
+fn lift_arms(ir: &IrFile, library: bool, lifted_from: &mut std::collections::HashMap<DefId, DefId>) -> Option<IrFile> {
     let plan = if library { OutagePlan::for_library(ir) } else { OutagePlan::for_file(ir) };
     let mut lifted = Vec::new();
     let mut agents = ir.agents.clone();
-    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, has_try: has_try(ir) };
+    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, lifted_from, has_try: has_try(ir) };
     for agent in &mut agents {
         let _within = plan.within(agent.id);
-        let owner = Owner { name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic };
+        let owner = Owner { id: agent.id, name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic, return_ty: agent.return_ty.clone() };
         next.block(&mut agent.body, &owner);
     }
     if lifted.is_empty() {
@@ -71,7 +90,7 @@ fn lift_arms(ir: &IrFile, library: bool) -> Option<IrFile> {
     let mut out = ir.clone();
     out.agents = agents;
     out.agents.extend(lifted);
-    Some(lift_arms(&out, library).unwrap_or(out))
+    Some(lift_arms(&out, library, lifted_from).unwrap_or(out))
 }
 
 /// `ir` with every `parallel:` arm that is not already one call of an
@@ -81,9 +100,10 @@ pub fn lift_parallel_arms(ir: &IrFile) -> Option<IrFile> {
     let plan = OutagePlan::for_file(ir);
     let mut lifted = Vec::new();
     let mut agents = ir.agents.clone();
-    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, has_try: has_try(ir) };
+    let mut lifted_from = std::collections::HashMap::new();
+    let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, lifted_from: &mut lifted_from, has_try: has_try(ir) };
     for agent in &mut agents {
-        let owner = Owner { name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic };
+        let owner = Owner { id: agent.id, name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic, return_ty: agent.return_ty.clone() };
         next.parallel_arms(&mut agent.body, &owner);
     }
     if lifted.is_empty() {
@@ -141,8 +161,11 @@ pub(crate) fn used_ids(ir: &IrFile) -> HashSet<u32> {
 
 /// What a lifted agent takes from the agent its arm came from.
 struct Owner {
+    id: DefId,
     name: String,
     wrapping_arithmetic: bool,
+    /// What the agent returns, which a `?` written in it returns early.
+    return_ty: corvid_types::Type,
 }
 
 struct Lifter<'a> {
@@ -151,6 +174,8 @@ struct Lifter<'a> {
     /// The next candidate id, counting down.
     next_id: u32,
     lifted: &'a mut Vec<IrAgent>,
+    /// Each lifted agent's id, with the id of the agent it was taken from.
+    lifted_from: &'a mut std::collections::HashMap<DefId, DefId>,
     /// Whether the program has a `try`, whose outage a lifted lambda's
     /// caller may catch (TE-3f). Asked before lifting, since a `try` that
     /// reaches an unlifted lambda does not yet catch natively.
@@ -231,21 +256,62 @@ impl Lifter<'_> {
     /// arms of each `match` met there.
     fn expr(&mut self, expr: &mut IrExpr, owner: &Owner) {
         use IrExprKind::*;
+        // Set when a `match`'s arms pass a failure on: the `match` then
+        // gives `Ok(value)` and one `?` on it passes the failure on.
+        let mut passes_on = false;
         match &mut expr.kind {
             Match { scrutinee, arms } => {
                 self.expr(scrutinee, owner);
+                // An arm holding a `?` of its agent's own, `Some(t) ->
+                // Ok(parsed(t)? * 2)`, becomes a call of an agent returning
+                // `Ok(Ok(parsed(t)? * 2))`, every other arm gives
+                // `Ok(its value)`, and the `match` is passed on with one
+                // `?`. So the `?` stands outside every arm, where the
+                // expansion makes it a statement and the agent lets go of
+                // what it holds before it leaves, and each arm's `?` stands
+                // in a lifted agent's `return`, a statement too. A guard's
+                // `?` decides which arm runs, so it stays in place, and
+                // native code refuses it by name.
+                passes_on = arms.iter().any(|arm| passes_failure_to_its_agent(&arm.body))
+                    && !arms.iter().any(|arm| arm.guard.as_ref().is_some_and(passes_failure_to_its_agent));
                 for arm in arms {
+                    if passes_on && passes_failure_to_its_agent(&arm.body) {
+                        if let Some(guard) = &mut arm.guard {
+                            if self.plan.can_fail_or_trap(guard) && !self.is_checkable_call(guard) {
+                                self.lift(guard, owner);
+                            } else {
+                                self.expr(guard, owner);
+                            }
+                        }
+                        wrap_as_passed_on(&mut arm.body, &owner.return_ty);
+                        self.lift(&mut arm.body, owner);
+                        continue;
+                    }
                     if let Some(guard) = &mut arm.guard {
-                        if self.plan.can_fail_or_trap(guard) && !self.is_checkable_call(guard) {
+                        if self.plan.can_fail_or_trap(guard) && !self.is_checkable_call(guard) && !passes_failure_to_its_agent(guard) {
                             self.lift(guard, owner);
+                        } else {
+                            self.expr(guard, owner);
                         }
                     }
                     // An arm that works on a grounded value it has not
                     // named is lifted too: in the lifted agent its body
                     // is a statement, where the expansion names each
                     // operand, as it does everywhere else.
-                    if (self.plan.can_fail_or_trap(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body) {
+                    if passes_failure_to_its_agent(&arm.body) {
+                        // A guard of this `match` passes a failure on; the
+                        // arm is left as written, which native code refuses.
+                    } else if (self.plan.can_fail_or_trap(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body) {
                         self.lift(&mut arm.body, owner);
+                    } else {
+                        // An arm or guard kept in place is walked as any
+                        // expression is, so a function written in it is
+                        // lifted as one written anywhere else:
+                        // `Some(n) -> holds((m) -> m > n)`.
+                        self.expr(&mut arm.body, owner);
+                    }
+                    if passes_on {
+                        wrap_as_passed_on(&mut arm.body, &owner.return_ty);
                     }
                 }
             }
@@ -395,6 +461,13 @@ impl Lifter<'_> {
             }
             _ => {}
         }
+        if passes_on {
+            let span = expr.span;
+            let ty = expr.ty.clone();
+            let mut matched = std::mem::replace(expr, nothing(span));
+            matched.ty = passed_on_type(&ty, &owner.return_ty);
+            *expr = IrExpr { kind: TryPropagate { inner: Box::new(matched) }, ty, span };
+        }
     }
 
     /// An arm whose whole body is a failing call with arguments that
@@ -464,6 +537,7 @@ impl Lifter<'_> {
         }
         let id = DefId(self.next_id);
         self.used.insert(self.next_id);
+        self.lifted_from.insert(id, owner.id);
         let name = name(id.0);
         self.lifted.push(IrAgent {
             id,
@@ -488,6 +562,46 @@ impl Lifter<'_> {
 }
 
 /// The name of the agent an arm of `owner` is lifted into.
+/// Whether `expr` passes a failure on with `?` to the agent it is
+/// written in: a `?` outside any function written in place. Lifted into
+/// an agent of its own, that `?` would return from the lifted agent, so
+/// the arm would take the failure as its value and the agent that wrote
+/// it would go on. Such an arm is lifted inside `Ok(...)` instead, and
+/// its `match` passed on with one `?` (see `Lifter::expr`).
+/// What a `match` of type `ty` gives once its arms pass a failure on:
+/// `Result<ty, E>` in an agent returning `Result<_, E>`, else `Option<ty>`.
+fn passed_on_type(ty: &corvid_types::Type, returned: &corvid_types::Type) -> corvid_types::Type {
+    match returned {
+        corvid_types::Type::Result(_, err) => corvid_types::Type::Result(Box::new(ty.clone()), err.clone()),
+        _ => corvid_types::Type::Option(Box::new(ty.clone())),
+    }
+}
+
+/// `body` as the success a `?` passes through: `Ok(body)`, or `Some(body)`
+/// in an agent returning an `Option`.
+fn wrap_as_passed_on(body: &mut IrExpr, returned: &corvid_types::Type) {
+    let span = body.span;
+    let ty = passed_on_type(&body.ty, returned);
+    let inner = Box::new(std::mem::replace(body, nothing(span)));
+    let kind = match returned {
+        corvid_types::Type::Result(_, _) => IrExprKind::ResultOk { inner },
+        _ => IrExprKind::OptionSome { inner },
+    };
+    *body = IrExpr { kind, ty, span };
+}
+
+fn passes_failure_to_its_agent(expr: &IrExpr) -> bool {
+    match &expr.kind {
+        IrExprKind::TryPropagate { .. } => true,
+        IrExprKind::Lambda { .. } => false,
+        _ => {
+            let mut found = false;
+            corvid_ir::for_each_child_expr(expr, &mut |child| found = found || passes_failure_to_its_agent(child));
+            found
+        }
+    }
+}
+
 /// A placeholder left where an expression was taken out, until the call
 /// that stands for it is written in.
 fn nothing(span: corvid_ast::Span) -> IrExpr {

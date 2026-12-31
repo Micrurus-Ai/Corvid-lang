@@ -19,7 +19,7 @@ use crate::tracing::{fresh_run_id, Tracer};
 use corvid_trace_schema::WRITER_NATIVE;
 
 use super::state::bridge;
-use super::trace_path_from_env;
+use crate::trace_switch::Recording;
 
 /// Tokio handle the `#[tool]` wrappers block_on. Panics if
 /// `corvid_runtime_init` hasn't run — matches the eager-init contract.
@@ -29,6 +29,10 @@ pub fn tokio_handle() -> tokio::runtime::Handle {
 pub(super) fn build_tokio_runtime() -> tokio::runtime::Runtime {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.enable_all();
+    // A task the runtime starts on its own threads has the stack a wait
+    // has (`work_stack`), not the two megabytes tokio would choose.
+    #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
+    builder.thread_stack_size(super::work_stack::WORK_STACK_BYTES);
     if let Ok(n) = std::env::var("CORVID_TOKIO_WORKERS") {
         if let Ok(parsed) = n.parse::<usize>() {
             if parsed > 0 {
@@ -73,7 +77,7 @@ fn carried_io_policy(config: Option<PathBuf>) -> Result<crate::io::IoToolPolicy,
 /// `config`, read from that file's directory, as `corvid run` reads them
 /// from the project's. No configuration means the built-in roots only; a
 /// named file that cannot be used stops the program, by name.
-fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_trust::HttpTrust, String> {
+pub(super) fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_trust::HttpTrust, String> {
     match config {
         Some(config) => crate::http_trust::HttpTrust::from_config_file(&config).map_err(|refusal| format!("corvid: {refusal}")),
         None => Ok(crate::http_trust::HttpTrust::built_in_only()),
@@ -83,11 +87,19 @@ fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_trust::Http
 /// The runtime a native executable runs on, or the configuration it
 /// refuses, as the line the binary prints before it stops.
 pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
+    // The test switches the build honours, from its mark: a plain build
+    // started with one set stops here and names it.
+    let switches = super::build_mark::honoured()?;
+    // The settings beside it are the ones it was built with, or named by
+    // the operator, before anything reads them.
+    super::build_mark::settings_refusal()?;
     // The models the program imports, opened beside the binary before it
     // runs (a library calls no model yet); a missing or changed file stops it here (NL-2b).
     super::model_exports::open_registered_models();
+    // Read first: the trace exporter reaches its collector trusting it too.
+    let trust = carried_http_trust(crate::llm::answer_source::carried_config())?;
     let mut b: RuntimeBuilder = Runtime::builder()
-        .tracer(build_tracer_from_env_or_default()?)
+        .tracer(build_tracer_from_env_or_default(&trust)?)
         .trace_source(trace_source())
         .trace_schema_writer(WRITER_NATIVE);
     // A native executable's configuration is the `corvid.toml` beside it
@@ -97,14 +109,14 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
         b = b.model_catalog_file(dir.join("corvid.toml"));
     }
     b = b.mcp_servers(carried_mcp_servers()?);
-    b = b.http_trust(carried_http_trust(crate::llm::answer_source::carried_config())?);
+    b = b.http_trust(trust);
     b = b.io_policy(carried_io_policy(crate::llm::answer_source::carried_config())?);
 
-    // Approver: interactive stdin by default; programmatic-yes if the
-    // user has opted into auto-approve (useful for batch / CI runs).
-    // A served request decides by its route's approver instead, as
-    // `corvid serve` does (`approval_exports::RunApprover`).
-    let own: Arc<dyn crate::approvals::Approver> = if std::env::var("CORVID_APPROVE_AUTO").ok().as_deref() == Some("1") {
+    // Approver: the terminal by default; yes to every approval when a
+    // build for tests honours `CORVID_APPROVE_AUTO`. A served request
+    // decides by its route's approver instead, as `corvid serve` does
+    // (`approval_exports::RunApprover`).
+    let own: Arc<dyn crate::approvals::Approver> = if switches.approves_all() {
         Arc::new(ProgrammaticApprover::always_yes())
     } else {
         Arc::new(StdinApprover::new())
@@ -116,7 +128,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -150,40 +162,11 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     // test stand-in, the recorded answers its project chose (or `corvid
     // run` hands over), `CORVID_MODEL`, then every provider.
     let recorded = crate::llm::answer_source::recorded_answers_for_built_program().map_err(|reason| format!("corvid: {reason}"))?;
-    b = crate::llm::providers::with_model_wiring(b, recorded);
+    b = crate::llm::providers::with_model_wiring(b, recorded, &switches);
 
-    // Test-only mock-tool registration. Format:
-    //   CORVID_TEST_MOCK_INT_TOOLS="name1:value1;name2:value2"
-    //
-    // Each name becomes a tool that ignores its args and returns the
-    // given Int. Used by the parity harness to exercise the compiled
-    // tool-call path before the user-facing proc-macro
-    // registry. Not a production feature — users never set this env
-    // var, and nothing in the driver surfaces it.
-    if let Ok(spec) = std::env::var("CORVID_TEST_MOCK_INT_TOOLS") {
-        for pair in spec.split(';') {
-            let pair = pair.trim();
-            if pair.is_empty() {
-                continue;
-            }
-            let Some((name, value_str)) = pair.split_once(':') else {
-                eprintln!(
-                    "corvid: malformed CORVID_TEST_MOCK_INT_TOOLS entry `{pair}` (expected `name:value`); skipping"
-                );
-                continue;
-            };
-            let Ok(value) = value_str.trim().parse::<i64>() else {
-                eprintln!(
-                    "corvid: CORVID_TEST_MOCK_INT_TOOLS value `{value_str}` for `{name}` isn't a valid i64; skipping"
-                );
-                continue;
-            };
-            let name_owned = name.trim().to_string();
-            b = b.tool(name_owned, move |_args| async move {
-                Ok(serde_json::json!(value))
-            });
-        }
-    }
+    // The tool stand-ins the build honours, through the one registration
+    // the interpreter takes too.
+    b = b.tool_stand_ins(&switches);
 
     b = install_connectors(b)?;
     b = install_python_calls(b);
@@ -250,10 +233,14 @@ pub unsafe extern "C" fn corvid_register_python_calls(specs: crate::abi::CorvidS
 pub const PYTHON_CHECK_ENV: &str = "CORVID_PYTHON_CHECK";
 
 /// Install the embedded Python calls on `b`. Each project file is found
-/// beside the binary, where the build placed it.
+/// beside the binary, or beside a library's own file, where the build
+/// placed it.
 fn install_python_calls(b: crate::runtime::RuntimeBuilder) -> crate::runtime::RuntimeBuilder {
     let Some((text, _, _)) = REGISTERED_PYTHON_CALLS.get() else { return b };
-    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)).unwrap_or_default();
+    let beside = match crate::library_folder::library_folder() {
+        Some(folder) => folder.to_path_buf(),
+        None => std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)).unwrap_or_default(),
+    };
     let calls = crate::python_calls::python_calls_from_json(text, &beside).unwrap_or_else(|reason| panic!("internal compiler error: {reason}"));
     b.python_calls(calls)
 }
@@ -263,11 +250,21 @@ fn install_python_calls(b: crate::runtime::RuntimeBuilder) -> crate::runtime::Ru
 /// server asked: refused in `corvid run`'s words, naming the program.
 fn check_python(runtime: Runtime) -> Result<Runtime, String> {
     let Some((_, program, check_at_start)) = REGISTERED_PYTHON_CALLS.get() else { return Ok(runtime) };
-    let asked = std::env::var(PYTHON_CHECK_ENV).as_deref() == Ok("1");
+    // The runner a server keeps to hold Python checks as it starts, so a
+    // server whose machine lacks what the calls need refuses to start.
+    let asked = std::env::var(PYTHON_CHECK_ENV).as_deref() == Ok("1") || std::env::var(crate::python_host::HOST_ENV).as_deref() == Ok("serve");
     if !check_at_start && !asked {
         return Ok(runtime);
     }
     match runtime.check_python_at_start() {
+        // Asked of a built program or a job runner, the check is the whole
+        // run, as it is for a route runner (which ends in its route
+        // selection): `corvid build` asks it of a program it placed a
+        // bundled Python beside.
+        Ok(()) if asked && *check_at_start => {
+            super::state::not_a_run();
+            super::process_end::end_process(0)
+        }
         Ok(()) => Ok(runtime),
         Err(problem) => Err(format!("error: {program} cannot start: {problem}")),
     }
@@ -349,23 +346,35 @@ fn install_connectors(mut b: crate::runtime::RuntimeBuilder) -> Result<crate::ru
 /// The runtime a library's calls run on, or the configuration it refuses,
 /// which each call then returns to the host (LF-2b).
 pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
+    // The test switches the library honours, from its mark: a plain
+    // library refuses each call while one is set, naming it.
+    let switches = super::build_mark::honoured()?;
+    // A library that calls Python finds its files, its configuration and the
+    // plugin beside its own file, never beside its host's executable.
+    if REGISTERED_PYTHON_CALLS.get().is_some() {
+        let library = crate::catalog_c_api::current_library_path()
+            .map_err(|error| format!("corvid: the library's Python files cannot be found: {error}"))?;
+        crate::library_folder::runs_in_library(library.parent().map(std::path::Path::to_path_buf).unwrap_or_default());
+    }
     // The model files the library imports, opened beside it (NL-5).
     super::model_exports::open_library_models()?;
+    // A library reads only the configuration its host names (CL-1). Read
+    // first: the trace exporter reaches its collector trusting it too.
+    let trust = carried_http_trust(crate::llm::answer_source::named_config())?;
     let mut b = Runtime::builder()
-        .tracer(build_tracer_from_env_or_default()?)
+        .tracer(build_tracer_from_env_or_default(&trust)?)
         .trace_schema_writer(WRITER_NATIVE)
         .approver(Arc::new(ProgrammaticApprover::new(|req| {
             crate::catalog_c_api::decide_registered_approval(req)
         })));
-    // A library reads only the configuration its host names (CL-1).
-    b = b.http_trust(carried_http_trust(crate::llm::answer_source::named_config())?);
+    b = b.http_trust(trust);
 
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -388,66 +397,51 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     // configuration its host names chose, `CORVID_MODEL`, then every
     // provider.
     let recorded = crate::llm::answer_source::recorded_answers_for_library().map_err(|reason| format!("corvid: {reason}"))?;
-    b = crate::llm::providers::with_model_wiring(b, recorded);
+    b = crate::llm::providers::with_model_wiring(b, recorded, &switches);
 
-    if let Ok(spec) = std::env::var("CORVID_TEST_MOCK_INT_TOOLS") {
-        for pair in spec.split(';') {
-            let pair = pair.trim();
-            if pair.is_empty() {
-                continue;
-            }
-            let Some((name, value_str)) = pair.split_once(':') else {
-                eprintln!(
-                    "corvid: malformed CORVID_TEST_MOCK_INT_TOOLS entry `{pair}` (expected `name:value`); skipping"
-                );
-                continue;
-            };
-            let Ok(value) = value_str.trim().parse::<i64>() else {
-                eprintln!(
-                    "corvid: CORVID_TEST_MOCK_INT_TOOLS value `{value_str}` for `{name}` isn't a valid i64; skipping"
-                );
-                continue;
-            };
-            let name_owned = name.trim().to_string();
-            b = b.tool(name_owned, move |_args| async move {
-                Ok(serde_json::json!(value))
-            });
-        }
-    }
+    b = b.tool_stand_ins(&switches);
 
     b = install_connectors(b)?;
-    let runtime = with_model_declarations(refuse_unread_catalog(b.build())?);
+    b = install_python_calls(b);
+    // A library has no start of its own, so its Python is checked on its
+    // first call, and a refusal answers that call and every later one.
+    let runtime = check_python(with_model_declarations(refuse_unread_catalog(b.build())?))?;
     // The local embedding models the library imports (NL-3b, NL-5).
     super::model_exports::register_opened_embedders(&runtime);
     Ok(runtime)
 }
 
-/// Where a compiled run is recorded (lineage L5). An operator's override
-/// comes first: `CORVID_TRACE_DISABLE=1` records nothing, and
-/// `CORVID_TRACE_PATH` names the one file to write, as the replay and
-/// differential tools set it. Otherwise the run follows the program's
+/// Where a compiled run is recorded (lineage L5). What the environment asks
+/// for comes first, by the rule every command follows
+/// ([`crate::trace_switch::Recording`]): nothing, or the one file it names,
+/// as the replay and differential tools name one. Otherwise the run follows the program's
 /// `traces:` declaration, as `corvid serve` does: `traces: none` or no
 /// declaration records nothing, and a block records under its location.
 /// A location that cannot be opened is refused by name, as the server
 /// refuses it: a binary stops, and a library refuses each call (LF-2b).
-pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
-    if std::env::var("CORVID_TRACE_DISABLE").ok().as_deref() == Some("1") {
-        return Ok(Tracer::null());
-    }
-    if let Some(trace_path) = trace_path_from_env() {
-        // The run's id is the one its file is named for, when the caller
-        // gave it (`corvid run`); otherwise a fresh one.
-        let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
-        return Ok(Tracer::open_path(trace_path, run_id));
-    }
+/// The collector, when the block exports, is reached trusting `trust`.
+pub(super) fn build_tracer_from_env_or_default(trust: &crate::http_trust::HttpTrust) -> Result<Tracer, String> {
+    let recording = Recording::from_environment().map_err(|reason| format!("corvid: {reason}"))?;
     let declared = REGISTERED_TRACES.get().map(|text| {
         serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
             .unwrap_or_else(|reason| panic!("internal compiler error: the embedded `traces:` declaration does not read: {reason}"))
     });
+    if recording != Recording::AsUsual {
+        // The declared folder is not recorded in, and what it holds past
+        // `keep:` still goes.
+        if let Err(reason) = crate::trace_directory::clear_declared(declared.as_ref()) {
+            say!("corvid: traces past the declared `keep:` could not be deleted: {reason}");
+        }
+        // The run's id is the one its file is named for, when the caller
+        // gave it (`corvid run`); otherwise a fresh one.
+        let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
+        // Off or in the named file, so nothing is written in a folder.
+        return Ok(recording.tracer(std::path::Path::new(""), run_id));
+    }
     // A block that exports names its collector; one that is not set stops
     // the program now, as it stops `corvid serve` (lineage L4).
     if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), export_auth, .. }) = &declared {
-        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, export_auth.as_ref(), "corvid-native") {
+        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, export_auth.as_ref(), "corvid-native", trust) {
             Ok(exporter) => {
                 let _ = RUN_EXPORTER.set(exporter);
             }
@@ -466,7 +460,9 @@ fn trace_source() -> Option<String> {
     if let Some(named) = std::env::var(crate::TRACE_SOURCE_ENV).ok().filter(|source| !source.is_empty()) {
         return Some(named);
     }
-    if trace_path_from_env().is_some() {
+    // With recording off, or in a named file, the declared folder is not
+    // read: reading it would make it.
+    if Recording::from_environment() != Ok(Recording::AsUsual) {
         return None;
     }
     let declared = REGISTERED_TRACES.get().and_then(|text| serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text).ok());

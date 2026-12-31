@@ -120,15 +120,16 @@ choice_variant    ::= IDENT ('(' field_list ')')? NEWLINE
 # are duplicate-declaration errors).
 type_field        ::= json_key_attr? IDENT ':' type_ref ('shown' 'as' STRING)? refinement? NEWLINE
                     | '|' IDENT ('(' field_list ')')? NEWLINE       # sum-type variant, the deprecated
-                                                                    # spelling of `choice` (W0216)
+                                                                    # spelling of `choice` (W0217)
 
 # A field's key in the public JSON form (HTTP bodies, `to_json`,
-# `from_json`, prompts, OpenAPI, generated clients) when it differs from
-# the field name. `@json(case:)` derives every key from the snake_case
-# name (`created_at` is `createdAt`, `CreatedAt` or `created-at`); a
-# field's own `@json(key:)` wins. Code always uses the field name. Two
-# fields with one key, or an empty key, is a compile error. A variant's
-# payload travels by position, so its fields take no `@json`.
+# `from_json`, prompts, OpenAPI, generated clients), in a form and in a
+# query string, when it differs from the field name. `@json(case:)`
+# derives every key from the snake_case name (`created_at` is
+# `createdAt`, `CreatedAt` or `created-at`); a field's own `@json(key:)`
+# wins. Code always uses the field name. Two fields with one key, or an
+# empty key, is a compile error. A variant's payload travels by position,
+# so its fields take no `@json`.
 json_case_attr    ::= '@' 'json' '(' 'case' ':' ('camel' | 'pascal' | 'kebab') ')' NEWLINE
 json_key_attr     ::= '@' 'json' '(' 'key' ':' STRING_LITERAL ')' NEWLINE
 
@@ -392,12 +393,12 @@ action_policy     ::= route_policy
 # grant that names it with `allow`; an `approve` inside still applies.
 assistants_line   ::= 'assistants' ':' ('confirm' | 'allow') STRING_LITERAL NEWLINE
 
-# An action's first lines, in either order, each at most once.
+# An action's first lines, in any order, each at most once.
 # `runs at once:` on an action: at most that many of a
 # durable action's runs are busy at once, within the server's own
 # `runs at once:`; `corvid serve` refuses it on an action that does not
 # run as a durable job. `runs`, `at` and `once` stay ordinary names elsewhere.
-action_header_line ::= assistants_line | runs_at_once
+action_header_line ::= assistants_line | runs_at_once | request_timeout
 
 # A calc: a function that only computes. The body is statically
 # EFFECT-FREE: it may call other calcs and pure builtins, but no
@@ -452,7 +453,7 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered | page_language)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered | page_language | request_timeout)+ DEDENT
 
 # Durable action runs: how long a finished durable run's result stays
 # readable, at most once per server. A program with an action that can reach
@@ -482,11 +483,22 @@ retries_answered  ::= 'retries' 'answered' 'for' ':' INT duration_unit
 # `page` and `language` are contextual.
 page_language     ::= 'page' 'language' ':' STRING
 
+# How long a request may run, from once it is read until its answer
+# starts: a whole number of seconds from 1 to 3600 (E0750), or `none` for
+# no limit, at most once per server. A request past it is answered `504`.
+# As a route's first line, or among an action's first lines, it replaces
+# the server's for that one. An action with none of its own runs under
+# the one every server declares (E0751 when they differ). A server that
+# declares none is warned about (W0704), then refused in a later release;
+# `corvid upgrade` writes `timeout: 30s`. `timeout` is contextual: a line
+# such as `timeout: Int = 5` is an ordinary binding.
+request_timeout   ::= 'timeout' ':' (INT 's' | 'none') NEWLINE
+
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?
                       'route' http_method route_path
                       (route_query route_payload? | route_payload route_query?)? route_verified?
-                      '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT block DEDENT
+                      '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT request_timeout? block DEDENT
 
 # Routes with media: the body returns `Bytes`, answered raw with the
 # format's media type. The formats are those a model may declare.
@@ -857,18 +869,18 @@ pass_stmt         ::= 'pass' NEWLINE
 # A name lives for the whole body, so `x = expr` on a name already bound
 # binds it again. Outside every block it may take another type, and so may
 # a name first bound inside a block, in that block's straight-line code.
-# Inside an `if`, an `else`, a loop body or a match arm, a name bound
+# Inside an `if`, an `else` or a loop body, a name bound
 # before the block keeps the type it holds
 # (E0271): when the block is skipped, left part way or run again, the
-# name still holds its earlier value. A name a match pattern binds that
-# held nothing before the match is each arm's own; read after the match
-# where the arms gave it different types, it is refused (E0272), as is a
-# read after a loop whose `break` or `continue` left a name first bound in
-# its body with another type (E0273). A name is read only where every path
+# name still holds its earlier value. A read after a loop whose `break` or
+# `continue` left a name first bound in its body with another type is
+# refused (E0273). A name is read only where every path
 # to the read gave it a value (E0275): one bound in only one side of an
-# `if`, some arms of a `match` or a loop body that may run zero times is
+# `if` or in a loop body that may run zero times is
 # refused after it; a side that ends with `return`, `break` or `continue`
-# does not count.
+# does not count. So a name both sides of an `if ... else` bind is read
+# after it. The names a `match` pattern binds are not names of the body:
+# see `match_expr`.
 #
 # Place assignment writes through a path rooted at a local:
 # `w.balance = v`, `xs[i] = v`, nested `acct.wallet.scores[0] = v`,
@@ -1003,6 +1015,19 @@ atomic_stmt       ::= 'atomic' ':' NEWLINE INDENT stmt+ DEDENT
 # IDENT pattern is a unit-variant test when the name resolves to a
 # variant (or None), otherwise it BINDS the scrutinee. `x @ pattern`
 # binds and narrows.
+#
+# A name a pattern binds belongs to its arm: the arm's guard and result
+# read it, and it ends with the arm. Two arms may bind one name, each its
+# own, of its own type (`Ok(v) -> v + 1` beside `Err(v) -> v.length()`).
+# A read of it after the `match` or in another arm is refused (E0346):
+# the value wanted after a `match` is the `match`'s own, `n = match r:`
+# with each arm ending in what it gives. A pattern may not bind a name
+# that already has a value where the `match` is written: a name of the
+# body, a parameter, a loop variable, a lambda's parameter, a name an
+# enclosing arm's pattern binds, or the same name twice in one pattern
+# (E0347). This is unlike `if`, whose branches bind names of the body.
+# A destructuring statement (`destructure_stmt`) binds names of the body
+# too, as `name = ...` does.
 match_expr        ::= 'match' expr ':' INDENT match_arm+ DEDENT
 match_arm         ::= pattern ('if' expr)? '->' expr NEWLINE
 

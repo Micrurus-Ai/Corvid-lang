@@ -97,6 +97,48 @@ def gate_wrong_results(root: Path) -> Gate:
     return Gate(name, True)
 
 
+# A known limit is a wrong result the owner has agreed to ship with,
+# because it is said where a reader meets it. Its line on the list names
+# that page and quotes the words that say it.
+KNOWN_LIMITS_HEADING = "known limits at launch"
+STATED_IN = re.compile(r'Stated in `([^`]+)`: "([^"]+)"')
+
+
+def known_limits(list_text: str) -> list[str]:
+    """The open items under the list's "Known limits at launch" heading."""
+    section: list[str] = []
+    inside = False
+    for line in list_text.splitlines():
+        if line.startswith("#"):
+            inside = line.lstrip("#").strip().lower().startswith(KNOWN_LIMITS_HEADING)
+            continue
+        if inside and line.startswith("- [ ]"):
+            section.append(line[5:].strip())
+    return section
+
+
+def gate_known_limits(root: Path) -> Gate:
+    name = "every known limit at launch is stated on the page its line names"
+    limits = known_limits((root / LIST).read_text(encoding="utf-8"))
+    if not limits:
+        return Gate(name, True, "the list names no known limit")
+    problems = []
+    for limit in limits:
+        said = STATED_IN.findall(limit)
+        if not said:
+            problems.append(f'{limit[:80]}: its line has no `Stated in `page`: "words"`')
+            continue
+        for page, words in said:
+            path = root / page
+            if not path.is_file():
+                problems.append(f"{limit[:80]}: {page} does not exist")
+            elif words not in path.read_text(encoding="utf-8"):
+                problems.append(f'{limit[:80]}: {page} does not say "{words}"')
+    if problems:
+        return Gate(name, False, f"{len(problems)} of {len(limits)} limits:\n" + "\n".join(problems))
+    return Gate(name, True, f"{len(limits)} limits, each said on its page")
+
+
 def gate_pages_in_the_test(root: Path) -> Gate:
     name = "every page with examples is in the test that compiles them"
     guarded = guarded_pages((root / SNIPPET_TEST).read_text(encoding="utf-8"))
@@ -241,6 +283,99 @@ def gate_what_works_today(root: Path) -> Gate:
         return Gate(name, False, f"{len(problems)} problems in {len(rows)} rows:\n" + "\n".join(problems))
     built = sum(1 for row in rows if not row[3].startswith("not built:"))
     return Gate(name, True, f"{built} rows name tests that exist; marked not built: {len(rows) - built}")
+
+
+# The pages a developer reads to learn what a built server does: the front
+# page, the reference, the guides, the book and each example's own page.
+BUILT_SERVER_PAGES = ("README.md", "docs/reference", "docs/guides", "docs/book", "examples")
+# How a page names a server made by `corvid build --target server`.
+BUILT_SERVER = re.compile(r"built servers?|server build|native server|--target[= ]server", re.IGNORECASE)
+# A file a page names under `target/server/`.
+SERVER_FILE = re.compile(r"target[/\\]server[/\\]([\w.-]+)")
+# What the server build writes there beside the server itself.
+SERVER_BUILD_FILES = ("Cargo.toml", "Cargo.lock", "src", "target")
+# How a sentence says something is not there, or not there yet. Narrow on
+# purpose: "only the flag turns it on" and "it refuses to start unless" are
+# rules a feature has, not a feature that is missing.
+DENIES = re.compile(
+    r"\bnot (yet )?(served|recorded|built|supported|drawn|sent|run|read|given|there)\b"
+    r"|\bdoes not (serve|record|run|take|draw|send|read|give|have)\b"
+    r"|\brefuses? `|\byet\b|\bcurrently\b|\bfor now\b",
+    re.IGNORECASE,
+)
+CODE_SPAN = re.compile(r"`([^`]+)`")
+CLAUSE_BREAK = re.compile(r'(?<=[.!?;])\s+')
+
+
+def pages_about_the_product(root: Path) -> list[Path]:
+    pages: list[Path] = []
+    for entry in BUILT_SERVER_PAGES:
+        path = root / entry
+        if path.is_file():
+            pages.append(path)
+        elif entry == "examples":
+            pages.extend(sorted(path.rglob("README.md")))
+        elif path.is_dir():
+            pages.extend(sorted(path.rglob("*.md")))
+    return pages
+
+
+def works_on_a_built_server(root: Path) -> dict[str, str]:
+    """What the page that says what works says works on a built server:
+    each name written as code in a row's first column, with the row. A
+    name is an address, a flag, a field or a function (`/__activity`,
+    `--dev-sign-in`, `cost_usd`, `form_for`): a plain word such as `min`
+    is in too many sentences that are about something else."""
+    page = root / WORKS_TODAY
+    if not page.is_file():
+        return {}
+    named: dict[str, str] = {}
+    for row in table_rows(page.read_text(encoding="utf-8").splitlines()):
+        if len(row) == 4 and row[1].startswith("Works") and BUILT_SERVER.search(row[2]):
+            for span in CODE_SPAN.findall(row[0]):
+                if len(span) >= 6 and re.search(r"[/_-]", span):
+                    named[span] = row[0]
+    return named
+
+
+def gate_built_server_pages(root: Path) -> Gate:
+    """The pages agree about a built server, in the two ways five testers
+    found them disagreeing. A page names a built server's file as the build
+    names it, `<source file's name>_server`. And no page says a built
+    server lacks something that the page of what works says works on one:
+    a sentence about a built server that names such a thing and says it is
+    not served, not recorded, refused, or not there yet is shown, to be
+    corrected against a run. It reads words, so it holds the contradictions
+    it can name and not every one: a sentence that names no address, flag,
+    field or function of a row is not seen."""
+    name = "the pages agree about what a built server does"
+    works = works_on_a_built_server(root)
+    if not works:
+        return Gate(name, False, f"{WORKS_TODAY} names nothing that works on a built server, so nothing was checked")
+    problems = []
+    for page in pages_about_the_product(root):
+        where = page.relative_to(root).as_posix()
+        heading_is_about_one = False
+        for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):
+            for found in SERVER_FILE.finditer(line):
+                file = found.group(1).rstrip(".")
+                if file not in SERVER_BUILD_FILES and not re.fullmatch(r"\w+_server(\.exe)?", file):
+                    problems.append(f"{where}:{number}: `target/server/{file}` is not a file the build writes; the server is `<source file's name>_server`")
+            if line.startswith("#"):
+                heading_is_about_one = bool(BUILT_SERVER.search(line))
+            if where == WORKS_TODAY or line.lstrip().startswith("|"):
+                continue
+            if not (heading_is_about_one or BUILT_SERVER.search(line)):
+                continue
+            for clause in CLAUSE_BREAK.split(line):
+                if not DENIES.search(clause):
+                    continue
+                for span, row in works.items():
+                    if f"`{span}`" in clause:
+                        problems.append(f"{where}:{number}: says `{span}` is not there, in a passage about a built server, and {WORKS_TODAY} says it works on one (\"{row}\"):\n    {clause.strip()}")
+    if problems:
+        return Gate(name, False, f"{len(problems)} places:\n" + "\n".join(problems))
+    return Gate(name, True, f"{len(works)} things {WORKS_TODAY} says work on a built server; no page says one is missing, and each names the server's file as the build does")
 
 
 ERROR_REFERENCE = "docs/reference/errors.md"
@@ -398,12 +533,13 @@ def gate_book_runs(root: Path, skip: bool) -> Gate:
     return Gate(name, False, "could not build corvid for the book examples")
 
 
-def check_book_examples(root: Path, cli: Path) -> Gate:
-    from book_runs import programs, run_example
-    from queue import Empty
+def book_programs(root: Path):
+    """Every complete program in the book and the README that a check runs:
+    its page, the line it starts on, its source, and the page's text. The
+    both-engines check (`both_engines.py`) takes the book's programs from
+    here, so a program one check runs the other runs too."""
+    from book_runs import programs
 
-    failures = []
-    count = 0
     pages = sorted((root / "docs/book").rglob("*.md"))
     if (root / "README.md").is_file():
         pages.append(root / "README.md")
@@ -417,11 +553,21 @@ def check_book_examples(root: Path, cli: Path) -> Gate:
             # The driver runs this listing against its loopback HTTP fixture.
             if index == 0 and page.name == "18-talking-to-the-outside-world.md" and "connector users:" in body:
                 continue
-            count += 1
-            try:
-                run_example(cli, body, text)
-            except (OSError, ValueError, Empty, subprocess.TimeoutExpired) as error:
-                failures.append(f"{page.relative_to(root)}:{line}: {str(error) or 'server timed out'}")
+            yield page, line, body, text
+
+
+def check_book_examples(root: Path, cli: Path) -> Gate:
+    from book_runs import run_example
+    from queue import Empty
+
+    failures = []
+    count = 0
+    for page, line, body, text in book_programs(root):
+        count += 1
+        try:
+            run_example(cli, body, text)
+        except (OSError, ValueError, Empty, subprocess.TimeoutExpired) as error:
+            failures.append(f"{page.relative_to(root)}:{line}: {str(error) or 'server timed out'}")
     return Gate("book programs run offline", count > 0 and not failures,
                 "\n".join(failures) or f"{count} programs found")
 
@@ -429,6 +575,7 @@ def check_book_examples(root: Path, cli: Path) -> Gate:
 def example_gates(root: Path, skip_tests: bool) -> list[Gate]:
     return [
         gate_wrong_results(root),
+        gate_known_limits(root),
         gate_pages_in_the_test(root),
         gate_cargo_test("every example in the checked pages compiles", ["-p", "corvid-driver", "--test", "book_snippets_compile", "--test", "book_outside_world_pipeline"], skip_tests),
         # Two claims on the front page. The lead example is run with the
@@ -450,6 +597,7 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
         gate_book_runs(root, skip_tests),
         gate_cargo_test("every tour topic plays to the end", ["-p", "corvid-cli", "--test", "tour_plays"], skip_tests),
         gate_what_works_today(root),
+        gate_built_server_pages(root),
         gate_front_page_excerpt(root),
         gate_error_codes_with_a_fix(root),
         # Waived for 0.2.2 by the owner (2026-12-11) while the playground
@@ -460,13 +608,15 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
 
 def run_on_a_pull_request(root: Path) -> list[Gate]:
     """The gates a single change can break without any test failing: a
-    page with examples left out of the test that compiles them, and a
-    front-page claim with no evidence. They read files only. The gates
+    page with examples left out of the test that compiles them, a
+    front-page claim with no evidence, a known limit whose page no longer
+    says it, and a page that says a built server
+    lacks what the page of what works says it has. They read files only. The gates
     that run tests are CI jobs already; the book's programs run in their
     own CI step, with the `corvid` that job builds, through
     `--book-programs-with`. The ones about the state of the release (open
     wrong results, the playground) are not a pull request's to pass."""
-    return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root), gate_front_page_excerpt(root)]
+    return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root), gate_built_server_pages(root), gate_front_page_excerpt(root), gate_known_limits(root)]
 
 
 def report(gates: list[Gate]) -> str:

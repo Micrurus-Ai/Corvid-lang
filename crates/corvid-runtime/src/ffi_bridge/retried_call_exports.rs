@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::route_runner_exports::{answer_refused_envelope, bad_request, now_ms, stop};
-use crate::answered_calls::{Admitted, AnsweredCalls, KeptAnswer, KeptCall, REPLAYED_HEADER};
+use crate::answered_calls::{Admitted, AnsweredCalls, KeptAnswer, KeptCall, StoreProblem, REPLAYED_HEADER};
 
 /// The start of the line on standard error that names the call whose
 /// answer the server keeps for its retries, as JSON ([`KeptCall`]).
@@ -39,8 +39,10 @@ const DELIVERY_HEADERS: [&str; 4] = ["x-corvid-request-id", "connection", "conte
 /// runners the directory it made for this run, where its sign-ins are
 /// kept, and removes it when it stops: answers kept there last as long as
 /// the server runs, as `corvid serve` keeps them in memory.
-fn store(kept_ms: u64) -> Result<AnsweredCalls, String> {
-    let data_dir = crate::data_dir::from_environment()?.ok_or("CORVID_SERVE_DATA_DIR is not set")?;
+fn store(kept_ms: u64) -> Result<AnsweredCalls, StoreProblem> {
+    let data_dir = crate::data_dir::from_environment()
+        .and_then(|dir| dir.ok_or_else(|| "CORVID_SERVE_DATA_DIR is not set".to_string()))
+        .map_err(StoreProblem::Failed)?;
     AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)
 }
 
@@ -50,15 +52,28 @@ fn store(kept_ms: u64) -> Result<AnsweredCalls, String> {
 /// keep its answer.
 pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw_key: &str, content_type: &str, body: &[u8]) {
     let Some(kept_ms) = kept_ms else { bad_request(corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.0, corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.1) };
-    let admitted = store(kept_ms)
-        .map_err(crate::answered_calls::RetryRefusal::StoreFailed)
-        .and_then(|calls| calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now_ms()));
+    let admitted = store(kept_ms).map_err(crate::answered_calls::RetryRefusal::from).and_then(|calls| {
+        let now = now_ms();
+        // Answers past their declared time are forgotten first. The store
+        // is a file that outlives the server, so nothing else would: it
+        // would grow without end and keep an action's answer longer than
+        // the source says. A sweep that finds the store busy is left to
+        // the next call; the call itself is not held to it.
+        let _ = calls.sweep(now);
+        calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now)
+    });
     match admitted {
         Ok(Admitted::First(call)) => eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default()),
         Ok(Admitted::Answered(kept)) => replay(kept),
-        // A store that failed answers 500, which is not a refusal and is
-        // recorded as none.
-        Err(refusal) => answer_refused_envelope(refusal.status(), refusal.body()),
+        // A store that failed answers 500, and one busy for the whole wait
+        // 503 with the call not run: neither is a refusal, and neither is
+        // recorded as one.
+        Err(refusal) => {
+            if let Some(cause) = refusal.cause() {
+                say!("corvid server: POST /actions/{action} failed ({}): {cause}", crate::answered_calls::STORE_FAILED.0);
+            }
+            answer_refused_envelope(refusal.status(), refusal.body())
+        }
     }
 }
 
@@ -115,10 +130,22 @@ pub(super) fn keep_when_asked(kept_ms: Option<u64>) {
         body: body.as_slice().to_vec(),
     };
     let kept_ms = kept_ms.unwrap_or_else(|| stop("internal compiler error: an answer was kept by a program that keeps none".into()));
-    match store(kept_ms).and_then(|calls| calls.answer(&given.call.actor, &given.call.action, &given.call.key, &kept)) {
+    // The call has run, so opening the store is offered the patience that
+    // saving the answer has ([`KEEP_TRIES`] waits): giving up would leave
+    // its key held as running and let the action run again once it counts
+    // as unfinished.
+    let mut tries = 0;
+    let opened = loop {
+        tries += 1;
+        match store(kept_ms) {
+            Err(StoreProblem::Busy) if tries < crate::answered_calls::KEEP_TRIES => continue,
+            opened => break opened,
+        }
+    };
+    match opened.and_then(|calls| calls.answer(&given.call.actor, &given.call.action, &given.call.key, &kept)) {
         Ok(()) => super::process_end::end_process(0),
         Err(problem) => {
-            eprintln!("corvid: an answer could not be kept for retries: {problem}");
+            say!("corvid: an answer could not be kept for retries: {problem}");
             super::process_end::end_process(1)
         }
     }

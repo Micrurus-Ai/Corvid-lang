@@ -41,6 +41,8 @@ pub(super) fn render_module() -> String {
         ("__ITEMS_KEPT_LIMIT_BYTES__", streamed_result::ITEMS_KEPT_LIMIT_BYTES.to_string()),
         ("__ITEMS_NOT_KEPT__", format!("{:?}", streamed_result::ITEMS_NOT_KEPT)),
         ("__STREAM_ENDED_UNSAID__", format!("{:?}", streamed_result::STREAM_ENDED_UNSAID)),
+        ("__ENDED_COMPLETED__", format!("{:?}", streamed_result::ENDED_COMPLETED)),
+        ("__ENDED_FAILED__", format!("{:?}", streamed_result::ENDED_FAILED)),
     ];
     let mut module = include_str!("run_receipts_template.rs").to_string();
     for (name, value) in filled {
@@ -71,6 +73,17 @@ mod tests {
             .collect();
         assert!(unfilled.is_empty(), "unfilled: {unfilled:?}");
         assert!(module.contains(&format!("const RETENTION_MS: u64 = {};", run_receipts::FINISHED_RUN_RETENTION_MS)));
+    }
+
+    /// A built server says a streamed run ended in the runtime's words, and
+    /// writes no word of its own for it.
+    #[test]
+    fn a_streamed_run_ends_in_the_runtimes_words() {
+        let module = render_module();
+        assert!(module.contains(&format!("const ENDED_COMPLETED: &str = {:?};", streamed_result::ENDED_COMPLETED)));
+        assert!(module.contains(&format!("const ENDED_FAILED: &str = {:?};", streamed_result::ENDED_FAILED)));
+        let template = include_str!("run_receipts_template.rs");
+        assert!(!template.contains("\"completed\"") && !template.contains("\"failed\""), "the template spells an ending word itself");
     }
 
     /// The words around the size give back the runtime's sentence.

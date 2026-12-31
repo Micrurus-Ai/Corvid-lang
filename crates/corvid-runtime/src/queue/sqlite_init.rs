@@ -158,6 +158,7 @@ impl DurableQueueRuntime {
             ] {
                 crate::sqlite_schema::add_column_if_missing(conn, table, column, declaration)?;
             }
+            super::identity::make(conn)?;
             // No two pending or active jobs share an idempotency key; jobs
             // without one (the column is null) coexist. Made after the
             // columns, so a queue written before the key had a column opens.

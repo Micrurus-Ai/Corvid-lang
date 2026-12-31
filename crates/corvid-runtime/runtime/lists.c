@@ -32,7 +32,7 @@ extern void* corvid_alloc_typed(long long bytes, const struct corvid_typeinfo* i
 extern void* corvid_try_alloc_typed(long long bytes, const struct corvid_typeinfo* info);
 /* Stops the program in Rust (`ffi_bridge/number_method_exports.rs`) with
    the sentence the interpreter gives (`list_size::range_out_of_memory`). */
-extern void corvid_range_out_of_memory(int64_t start, int64_t end, int64_t line);
+extern void corvid_range_out_of_memory(int64_t start, int64_t end, int64_t place);
 
 static const struct corvid_typeinfo* list_info(const void* list) {
     return ((const corvid_header*)list - 1)->typeinfo;
@@ -110,13 +110,13 @@ corvid_list* corvid_list_slice(corvid_list* source, int64_t start, int64_t end, 
    to, not including, `end`, as the interpreter makes it; empty when `end`
    is not past `start`. The count was checked against what a list can hold
    (`corvid_range_length`); memory the system will not give stops the
-   program naming the range and `line`, as the interpreter stops. */
-corvid_list* corvid_list_range(int64_t start, int64_t end, const struct corvid_typeinfo* info, int64_t line) {
+   program naming the range at `place`, as the interpreter stops. */
+corvid_list* corvid_list_range(int64_t start, int64_t end, const struct corvid_typeinfo* info, int64_t place) {
     const int64_t count = end > start ? (int64_t)((uint64_t)end - (uint64_t)start) : 0;
     if (count < 0 || count > (INT64_MAX - (int64_t)sizeof(corvid_list)) / 8) abort();
     corvid_list* result = corvid_try_alloc_typed(sizeof(corvid_list) + count * 8, info);
     if (result == NULL) {
-        corvid_range_out_of_memory(start, end, line);
+        corvid_range_out_of_memory(start, end, place);
         abort();
     }
     result->length = 0;

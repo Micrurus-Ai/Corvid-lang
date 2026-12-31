@@ -13,8 +13,8 @@
 
 use anyhow::{Context, Result};
 use corvid_driver::{
-    build_job_runner_to_disk, build_native_to_disk, build_server_to_disk, build_target_to_disk,
-    build_wasm_to_disk, render_all_pretty, BuildTarget,
+    build_job_runner_to_disk_with, build_native_to_disk_with, build_server_to_disk_with, build_target_to_disk_with,
+    build_wasm_to_disk, render_all_pretty, BuildTarget, NativeBuildOptions,
 };
 use std::path::Path;
 
@@ -34,6 +34,8 @@ pub(crate) fn cmd_build(
     all_artifacts: bool,
     sign_key_path: Option<&Path>,
     key_id: Option<&str>,
+    python_from: Option<&Path>,
+    for_tests: bool,
 ) -> Result<u8> {
     let header = header || all_artifacts;
     let abi_descriptor = abi_descriptor || all_artifacts;
@@ -63,6 +65,23 @@ pub(crate) fn cmd_build(
         );
     }
     let extra_libs_owned: Vec<&Path> = tools_lib.iter().copied().collect();
+    // A standalone Python goes beside a native program, job runner or
+    // server; no other target places one, so the flag is refused there.
+    if python_from.is_some() && !matches!(target, BuildTargetName::Native | BuildTargetName::Jobs | BuildTargetName::Server) {
+        anyhow::bail!(
+            "`--python-from` gives the standalone Python placed beside a native program, job runner or server; it is not valid for `{}`",
+            target.name()
+        );
+    }
+    // A build for tests makes something that runs natively; a web bundle
+    // and a WebAssembly module read no test switch.
+    if for_tests && matches!(target, BuildTargetName::Web | BuildTargetName::Wasm) {
+        anyhow::bail!(
+            "`--for-tests` builds a native program, job runner, server or library that may be started with a test switch set; it is not valid for `{}`",
+            target.name()
+        );
+    }
+    let options = NativeBuildOptions { python_from: python_from.map(Path::to_path_buf), for_tests };
     match target {
         BuildTargetName::Native => {
             if header || abi_descriptor {
@@ -70,7 +89,7 @@ pub(crate) fn cmd_build(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
                 );
             }
-            let out = build_native_to_disk(file, &extra_libs_owned)
+            let out = build_native_to_disk_with(file, &extra_libs_owned, &options)
                 .with_context(|| format!("failed to build `{}` (native)", file.display()))?;
             show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
@@ -89,7 +108,7 @@ pub(crate) fn cmd_build(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
                 );
             }
-            let out = build_job_runner_to_disk(file, &extra_libs_owned)
+            let out = build_job_runner_to_disk_with(file, &extra_libs_owned, &options)
                 .with_context(|| format!("failed to build `{}` (jobs)", file.display()))?;
             show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
@@ -107,7 +126,7 @@ pub(crate) fn cmd_build(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
                 );
             }
-            let out = build_server_to_disk(file, &extra_libs_owned)
+            let out = build_server_to_disk_with(file, &extra_libs_owned, &options)
                 .with_context(|| format!("failed to build `{}` (server)", file.display()))?;
             show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
@@ -166,6 +185,7 @@ pub(crate) fn cmd_build(
             abi_descriptor,
             sign_key_path,
             key_id,
+            &options,
         ),
         BuildTargetName::Staticlib => {
             if abi_descriptor {
@@ -181,6 +201,7 @@ pub(crate) fn cmd_build(
                 false,
                 None,
                 None,
+                &options,
             )
         }
     }
@@ -194,6 +215,7 @@ fn cmd_build_library(
     abi_descriptor: bool,
     sign_key_path: Option<&Path>,
     key_id: Option<&str>,
+    options: &NativeBuildOptions,
 ) -> Result<u8> {
     // Resolve the signing key once at flag-parse time. The driver
     // stays string-typed; key parsing belongs at the CLI boundary
@@ -220,7 +242,7 @@ fn cmd_build_library(
             _ => None,
         },
     };
-    let out = build_target_to_disk(file, target, header, abi_descriptor, tools_libs, signing)
+    let out = build_target_to_disk_with(file, target, header, abi_descriptor, tools_libs, signing, options)
         .with_context(|| {
             format!(
                 "failed to build `{}` ({})",

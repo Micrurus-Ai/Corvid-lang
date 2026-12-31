@@ -22,9 +22,9 @@ pub struct RefusedByRule {
     pub message: Option<String>,
     /// The value as public JSON text, a `Secret` redacted.
     pub found: String,
-    /// The field's `shown as`, when it has one: each engine holds the
-    /// field where its rule runs. `None` when it has none, and the entry's
-    /// label is then made from the field's name.
+    /// What a page calls the field, as each engine says it where the rule
+    /// runs, holding the field ([`corvid_ir::IrField::shown_label`]). `None`
+    /// makes the entry's label from the path.
     pub label: Option<String>,
 }
 
@@ -38,8 +38,8 @@ impl RefusedByRule {
 
 /// The refusal of values calc rules refused in what was `sent`, under
 /// `error` (`invalid_body`, `invalid_query`, `invalid_form`,
-/// `invalid_input`): the first refusal's sentence as `detail`, its field,
-/// rule and message, and every refusal in `refused`. `None` when nothing
+/// `invalid_input`): the first refusal as `detail` and in the keys beside
+/// the list, and every refusal in `refused`. `None` when nothing
 /// was refused.
 pub fn rules_refused_input(error: &str, sent: Sent, every: &[RefusedByRule]) -> Option<RefusedInput> {
     RefusedInput::new(error, every.iter().map(|refused| refused.refused(sent)).collect())
@@ -134,6 +134,7 @@ mod tests {
                 "error": "invalid_body",
                 "detail": "`lines[1].sku`: a SKU is three letters",
                 "field": "Line.sku",
+                "path": "lines[1].sku",
                 "rule": "valid_sku",
                 "message": "a SKU is three letters",
                 "refused": [{ "path": "lines[1].sku", "in": "body", "label": "Sku", "message": "a SKU is three letters", "found": "\"ab\"", "rule": "valid_sku", "missing": false, "value": "ab" }],
@@ -148,7 +149,7 @@ mod tests {
     fn a_rule_without_words_is_named_only_in_the_rule_key() {
         let body = rules_refused_input("invalid_query", Sent::Query, &[refused(None)]).unwrap().to_json();
         assert_eq!(body["detail"], json!("`lines[1].sku`: This value is not accepted."));
-        assert!(body.get("message").is_none());
+        assert_eq!(body["message"], json!("This value is not accepted."));
         assert_eq!(body["refused"][0]["message"], json!("This value is not accepted."));
         assert_eq!((&body["rule"], &body["refused"][0]["rule"]), (&json!("valid_sku"), &json!("valid_sku")));
         assert!(rules_refused_input("invalid_query", Sent::Query, &[]).is_none());
@@ -212,18 +213,19 @@ mod tests {
         alone["detail"] = json!("`lines[1].sku`: a SKU is three letters (1 more value was refused.)");
         assert_eq!(answer, alone);
         assert_eq!(answer["refused"][0]["path"], json!("lines[1].sku"));
-        for key in ["path", "expected", "found", "parameter"] {
+        assert_eq!(answer["path"], json!("lines[1].sku"));
+        for key in ["expected", "found", "parameter"] {
             assert!(answer.get(key).is_none(), "`{key}` described the second entry: {answer}");
         }
 
-        // A rule without words of its own leaves no `message` behind.
+        // A rule without words of its own says the first entry's sentence.
         let mut also = AlsoRefused::default();
         also.push(0, refused(None));
         let mut answer = decoders_answer("invalid_input");
         also.add_to_input(Sent::ActionParameter, &mut answer);
         let answer = answer.to_json();
         assert_eq!(answer["detail"], json!("`lines[1].sku`: This value is not accepted. (1 more value was refused.)"));
-        assert!(answer.get("message").is_none(), "{answer}");
+        assert_eq!(answer["message"], json!("This value is not accepted."), "{answer}");
         assert_eq!(answer["error"], json!("invalid_input"));
     }
 

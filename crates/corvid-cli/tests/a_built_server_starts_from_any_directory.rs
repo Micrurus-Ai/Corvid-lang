@@ -56,6 +56,7 @@ fn start(project: &Path, cwd: &Path) -> Child {
         .env("CORVID_SERVE_DATA_DIR", cwd.join("state"))
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .current_dir(cwd)
         .stdout(Stdio::piped())
@@ -109,6 +110,6 @@ fn a_built_server_without_its_handlers_names_where_it_looked() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains("this server cannot start: its handlers are not at `"), "{said}");
-    assert!(said.contains(&format!("{}", Path::new("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" }).display())), "{said}");
+    assert!(said.contains(&format!("{}", Path::new("target").join("bin").join(if cfg!(windows) { "main-routes.exe" } else { "main-routes" }).display())), "{said}");
     assert!(!said.contains("settings are fixed"), "a missing file is not a setting: {said}");
 }

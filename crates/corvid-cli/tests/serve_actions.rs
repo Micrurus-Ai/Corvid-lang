@@ -49,13 +49,14 @@ fn serve_with_slow_model(source: &str, replies: &Value, latency_ms: &Value, seed
     std::fs::write(&src, source).unwrap();
     let (child, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
+            .arg("serve").arg("--for-tests")
             .arg(&src)
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://localhost")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", "mock-1")
             .env("CORVID_TEST_MOCK_LLM", "1")
@@ -155,6 +156,17 @@ fn a_refused_form_comes_back_holding_what_was_typed() {
         assert!(!page.contains(hidden), "a person is shown `{hidden}`: {page}");
     }
     assert!(page.contains("<a href=\"/board\">Back</a>"), "{page}");
+    // The form drawn again says the page it came from, so that corrected
+    // and accepted it returns there. It returned to its own address,
+    // `/actions/move_card`, which answers `405`.
+    assert!(page.contains("<input type=\"hidden\" name=\"corvid_back\" value=\"/board\">"), "{page}");
+    let from_the_form_drawn_again = vec![("Accept".to_string(), "text/html".to_string()), ("Referer".to_string(), "http://localhost/actions/move_card".to_string())];
+    let corrected = raw_request(app.port, "/actions/move_card", "corvid_back=%2Fboard&card=4&to=Done&position=9", &from_the_form_drawn_again);
+    assert!(corrected.starts_with("HTTP/1.1 303"), "{corrected}");
+    assert!(corrected.to_ascii_lowercase().contains("location: /board#corvid-done\r\n"), "{corrected}");
+    // Refused again, it still says the first page.
+    let again = raw_request(app.port, "/actions/move_card", "corvid_back=%2Fboard&card=four&to=Done&position=9", &from_the_form_drawn_again);
+    assert!(again.starts_with("HTTP/1.1 400") && again.contains("name=\"corvid_back\" value=\"/board\"") && again.contains("<a href=\"/board\">Back</a>"), "{again}");
 
     // A program sending the same form is answered the JSON, every field.
     let (status, reply) = post_form(&app, "/actions/move_card", "card=four&to=Done&position=900");
@@ -284,7 +296,9 @@ fn a_ruled_parameter_refuses_json_with_the_entry_a_records_field_gets() {
             "error": "invalid_input",
             "detail": "`copies`: Write a number between 1 and 9.",
             "parameter": "copies",
-            "path": "",
+            "path": "copies",
+            "rule": "between(1, 9)",
+            "message": "Write a number between 1 and 9.",
             "expected": "a number between 1 and 9",
             "found": "30",
             "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": 30, "missing": false}],
@@ -362,6 +376,11 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
         json!({
             "error": "invalid_form",
             "detail": "`copies`: Write a number between 1 and 9.",
+            "path": "copies",
+            "rule": "between(1, 9)",
+            "message": "Write a number between 1 and 9.",
+            "expected": "a number between 1 and 9",
+            "found": "30",
             "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": "30", "missing": false}],
         })
     );
@@ -557,6 +576,10 @@ fn every_offered_tool_has_an_object_schema_at_its_top_level() {
     assert_eq!(moved["$defs"]["Place"]["type"], "object", "{moved}");
     assert_eq!(moved["$defs"]["Place"]["properties"]["column"]["$ref"], "#/$defs/Column", "{moved}");
     assert!(moved["$defs"]["Column"]["oneOf"].is_array(), "{moved}");
+    // A plain choice is its option's name, the first form the schema
+    // gives, and then the object for each option, which is still read.
+    assert_eq!(moved["$defs"]["Column"]["oneOf"][0], json!({"type": "string", "enum": ["Planned", "Done"]}), "{moved}");
+    assert_eq!(moved["$defs"]["Column"]["oneOf"].as_array().map(Vec::len), Some(3), "{moved}");
     let text = moved.to_string();
     assert!(!text.contains("#/components/") && moved.get("components").is_none(), "a reference a provider does not follow: {moved}");
     // Only what the tool reaches is carried: `add_card` reaches no other type.
@@ -653,13 +676,14 @@ fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
     let start = || {
         serve_support::serve_on_its_own_port(
             Command::new(env!("CARGO_BIN_EXE_corvid"))
-                .arg("serve")
+                .arg("serve").arg("--for-tests")
                 .arg(&src)
                 .arg("--listen")
                 .arg("127.0.0.1:0")
                 .env("CORVID_SERVE_DATA_DIR", &data)
                 .env_remove("CORVID_CSRF_SECRET")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+                .env("CORVID_PUBLIC_URL", "http://localhost")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
                 .current_dir(dir.path()),
         )
@@ -681,12 +705,13 @@ fn start_up_list(source: &str) -> String {
     let src = dir.path().join("main.cor");
     std::fs::write(&src, source).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .arg("serve")
+        .arg("serve").arg("--for-tests")
         .arg(&src)
         .arg("--listen")
         .arg("127.0.0.1:0")
         .env("CORVID_CSRF_SECRET", CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://localhost")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .current_dir(dir.path())
         .stdout(std::process::Stdio::piped())
@@ -890,10 +915,11 @@ fn a_browser_form_carries_its_token_in_a_field_and_returns_to_its_page() {
 
     let done = raw_request(app.port, "/actions/archive", &format!("card=3&corvid_csrf={csrf}"), &browser("http://localhost/board/7?tab=open"));
     assert!(done.starts_with("HTTP/1.1 303"), "success returns to the page: {done}");
-    assert!(done.to_ascii_lowercase().contains("location: /board/7?tab=open"), "{done}");
+    // With the mark that lets the page say the form was sent.
+    assert!(done.to_ascii_lowercase().contains("location: /board/7?tab=open#corvid-done\r\n"), "{done}");
 
     let elsewhere = raw_request(app.port, "/actions/archive", &format!("card=3&corvid_csrf={csrf}"), &browser("https://evil.example/phish"));
-    assert!(elsewhere.to_ascii_lowercase().contains("location: /\r\n"), "another site is never a destination: {elsewhere}");
+    assert!(elsewhere.to_ascii_lowercase().contains("location: /#corvid-done\r\n"), "another site is never a destination: {elsewhere}");
 
     let no_token = raw_request(app.port, "/actions/archive", "card=3&corvid_csrf=", &browser("http://localhost/board"));
     assert!(no_token.starts_with("HTTP/1.1 403"), "an empty field fails closed: {no_token}");

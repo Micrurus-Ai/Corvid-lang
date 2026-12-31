@@ -69,13 +69,17 @@ struct CachedJwks {
 }
 
 impl ReqwestJwksFetcher {
-    pub fn new() -> Result<Self, JwtVerifyError> {
-        let client = reqwest::blocking::Client::builder()
+    /// The fetcher, trusting the certificate authorities `trust` names
+    /// besides the built-in roots: a company's own identity provider
+    /// signed by its own authority.
+    pub fn new(trust: &crate::http_trust::HttpTrust) -> Result<Self, JwtVerifyError> {
+        let client = trust
+            .blocking_client_builder()
             .timeout(Duration::from_secs(10))
             .user_agent("corvid-runtime/39K")
             .build()
             .map_err(|e| {
-                JwtVerifyError::JwksFetchFailed(format!("reqwest init: {e}"))
+                JwtVerifyError::JwksFetchFailed(format!("reqwest init: {}", crate::library_error::message(&e)))
             })?;
         Ok(Self {
             client,
@@ -92,7 +96,7 @@ impl ReqwestJwksFetcher {
 
 impl Default for ReqwestJwksFetcher {
     fn default() -> Self {
-        Self::new().expect("reqwest builder")
+        Self::new(&crate::http_trust::HttpTrust::built_in_only()).expect("reqwest builder")
     }
 }
 
@@ -111,7 +115,7 @@ impl JwksFetcher for ReqwestJwksFetcher {
             .client
             .get(jwks_url)
             .send()
-            .map_err(|e| JwtVerifyError::JwksFetchFailed(format!("{e}")))?;
+            .map_err(|e| JwtVerifyError::JwksFetchFailed(crate::library_error::message(&e)))?;
         if !resp.status().is_success() {
             return Err(JwtVerifyError::JwksFetchFailed(format!(
                 "JWKS endpoint returned HTTP {}",
@@ -120,7 +124,7 @@ impl JwksFetcher for ReqwestJwksFetcher {
         }
         let keys: JsonWebKeySet = resp
             .json()
-            .map_err(|e| JwtVerifyError::JwksFetchFailed(format!("decode: {e}")))?;
+            .map_err(|e| JwtVerifyError::JwksFetchFailed(format!("decode: {}", crate::library_error::message(&e))))?;
         let mut cache = self.cache.lock().unwrap();
         cache.insert(
             jwks_url.to_string(),

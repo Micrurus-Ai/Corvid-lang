@@ -9,8 +9,11 @@
 //! instead. Each holds the failure, with the same message, when the
 //! compiled code tests the slot right after the construction, and returns;
 //! the half-built record is released as the code unwinds. Anywhere else it
-//! calls the stopping handler.
+//! calls the stopping handler. Each takes where the value is written (a
+//! `StopPlace` record, or 0), so a program run from the command line stops
+//! with the interpreter's lines.
 
+use super::stop_place::StopPlace;
 use super::strings::borrow_corvid_string;
 use crate::abi::CorvidString;
 
@@ -29,11 +32,12 @@ fn text_refusal(before: &str, text: &str, after: &str) -> String {
 /// `len_between` bounds, shown as its count. Stops the program.
 ///
 /// # Safety
-/// `message` and `suffix` must be live Corvid strings.
+/// `message` and `suffix` must be live Corvid strings; `place` is 0 or a
+/// record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub unsafe extern "C" fn corvid_refinement_violated_int(message: CorvidString, value: i64, suffix: CorvidString) {
+pub unsafe extern "C" fn corvid_refinement_violated_int(message: CorvidString, value: i64, suffix: CorvidString, place: i64) {
     let (before, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&suffix)) };
-    super::outage::stop_program(&format!("corvid: runtime error: {}", int_refusal(before, value, after)), None)
+    super::rule_to_ask::stop_on_breach(&int_refusal(before, value, after), unsafe { StopPlace::at(place) })
 }
 
 /// A `String` outside its `len_between` bounds, or blank where its rule
@@ -42,9 +46,9 @@ pub unsafe extern "C" fn corvid_refinement_violated_int(message: CorvidString, v
 /// # Safety
 /// `message`, `value` and `suffix` must be live Corvid strings.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_refinement_violated_text(message: CorvidString, value: CorvidString, suffix: CorvidString) {
+pub unsafe extern "C" fn corvid_refinement_violated_text(message: CorvidString, value: CorvidString, suffix: CorvidString, place: i64) {
     let (before, text, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
-    super::outage::stop_program(&format!("corvid: runtime error: {}", text_refusal(before, text, after)), None)
+    super::rule_to_ask::stop_on_breach(&text_refusal(before, text, after), unsafe { StopPlace::at(place) })
 }
 
 /// An `Int` outside its `between` bounds, or a list outside its
@@ -53,13 +57,13 @@ pub unsafe extern "C" fn corvid_refinement_violated_text(message: CorvidString, 
 /// # Safety
 /// `message` and `suffix` must be live Corvid strings.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_refinement_hold_int(message: CorvidString, value: i64, suffix: CorvidString) {
+pub unsafe extern "C" fn corvid_refinement_hold_int(message: CorvidString, value: i64, suffix: CorvidString, place: i64) {
     let held = {
         let (before, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&suffix)) };
         super::outage::hold_runtime_error(&int_refusal(before, value, after))
     };
     if !held {
-        unsafe { corvid_refinement_violated_int(message, value, suffix) }
+        unsafe { corvid_refinement_violated_int(message, value, suffix, place) }
     }
 }
 
@@ -69,14 +73,14 @@ pub unsafe extern "C" fn corvid_refinement_hold_int(message: CorvidString, value
 /// # Safety
 /// `message`, `value` and `suffix` must be live Corvid strings.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_refinement_hold_text(message: CorvidString, value: CorvidString, suffix: CorvidString) {
+pub unsafe extern "C" fn corvid_refinement_hold_text(message: CorvidString, value: CorvidString, suffix: CorvidString, place: i64) {
     let held = {
         let (before, text, after) =
             unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
         super::outage::hold_runtime_error(&text_refusal(before, text, after))
     };
     if !held {
-        unsafe { corvid_refinement_violated_text(message, value, suffix) }
+        unsafe { corvid_refinement_violated_text(message, value, suffix, place) }
     }
 }
 
@@ -86,9 +90,9 @@ pub unsafe extern "C" fn corvid_refinement_hold_text(message: CorvidString, valu
 /// # Safety
 /// `message`, `value` and `suffix` must be live Corvid strings.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_refinement_violated_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString) {
+pub unsafe extern "C" fn corvid_refinement_violated_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString, place: i64) {
     let (before, text, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
-    super::outage::stop_program(&format!("corvid: runtime error: {before}{text}{after}"), None)
+    super::rule_to_ask::stop_on_breach(&format!("{before}{text}{after}"), unsafe { StopPlace::at(place) })
 }
 
 /// [`corvid_refinement_violated_decimal`], held for the host when the code
@@ -97,13 +101,13 @@ pub unsafe extern "C" fn corvid_refinement_violated_decimal(message: CorvidStrin
 /// # Safety
 /// As for [`corvid_refinement_violated_decimal`].
 #[no_mangle]
-pub unsafe extern "C" fn corvid_refinement_hold_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString) {
+pub unsafe extern "C" fn corvid_refinement_hold_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString, place: i64) {
     let held = {
         let (before, text, after) =
             unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
         super::outage::hold_runtime_error(&format_args!("{before}{text}{after}"))
     };
     if !held {
-        unsafe { corvid_refinement_violated_decimal(message, value, suffix) }
+        unsafe { corvid_refinement_violated_decimal(message, value, suffix, place) }
     }
 }

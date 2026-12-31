@@ -60,7 +60,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let list_reverse = declare("corvid_list_reverse", 1, false)?;
     let list_sort = declare("corvid_list_sort", 2, false)?;
     let list_new = declare("corvid_list_new", 2, true)?;
-    let list_bounds_error = declare("corvid_list_bounds_error", 2, false)?;
+    let list_bounds_error = declare("corvid_list_bounds_error", 3, false)?;
     let list_append = declare("corvid_list_append", 2, false)?;
     let map_new = declare("corvid_ordered_map_new_keyed", 3, true)?;
     let map_set = declare("corvid_ordered_map_set", 3, false)?;
@@ -203,6 +203,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for operation in crate::tensor_methods::TensorOperation::all() {
         tensor_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
     }
+    // std:json — a `JsonValue` or `JsonBuilder` printed as a run's result
+    // on its own, in the interpreter's words.
+    let json_value_display = declare_word_import("corvid_json_value_display", 1)?;
+    let json_builder_display = declare_word_import("corvid_json_builder_display", 1)?;
     let mut bytes_operations = HashMap::new();
     for operation in crate::bytes_methods::BytesOperation::all() {
         bytes_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
@@ -212,6 +216,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // plan, plan_len, typeinfos) -> value; corvid_job_succeeded(value,
     // plan, plan_len, typeinfos) -> 0.
     let job_select = declare_word_import("corvid_job_select", 1)?;
+    // A built program's start: corvid_entry_check_tables(tables) ends the
+    // process when its database's tables do not match the program.
+    let entry_check_tables = declare_word_import("corvid_entry_check_tables", 1)?;
+    // A library's: corvid_library_start_tables(tables) keeps them for the
+    // check its first call makes.
+    let library_start_tables = declare_word_import("corvid_library_start_tables", 1)?;
     let job_argument = declare_word_import("corvid_job_argument", 4)?;
     let job_succeeded = declare_word_import("corvid_job_succeeded", 4)?;
     // corvid_job_argument_without_form(index, type name) -> never returns.
@@ -256,6 +266,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // corvid_route_join_waiting() -> 0, or answers and ends the run.
     let route_join_waiting = declare_word_import("corvid_route_join_waiting", 0)?;
     let action_answered = declare_word_import("corvid_action_answered", 4)?;
+    // corvid_rule_check(value, plan, plan_len, typeinfos, field, refused)
+    // -> 1 when the field's rule refuses the value, with the four texts of
+    // its `Refused` written at `refused`, else 0.
+    let rule_check = declare_word_import("corvid_rule_check", 6)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
     for _ in 0..6 {
@@ -279,6 +293,19 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let runtime_call_id = module
         .declare_function("corvid_runtime_call", Linkage::Import, &runtime_call_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare runtime_call: {e}"), Span::new(0, 0)))?;
+    // corvid_db_call(name, args, count, plan, plan_len, typeinfos, payload,
+    // handle, reversible, place, place_len) -> tag: a `std:db` call, with
+    // `corvid_runtime_call`'s contract and the handle object passed apart
+    // (null for `db_open`), never as JSON.
+    let db_call_id = module
+        .declare_function("corvid_db_call", Linkage::Import, &runtime_call_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare db_call: {e}"), Span::new(0, 0)))?;
+    // corvid_json_builder_call: std:json's builder calls, with the same
+    // contract and the builder object passed apart (null for
+    // `json_object_new`), never as JSON.
+    let json_builder_call_id = module
+        .declare_function("corvid_json_builder_call", Linkage::Import, &runtime_call_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_builder_call: {e}"), Span::new(0, 0)))?;
     // corvid_table_get(table, args, arg_count, plan, plan_len, typeinfos,
     // payload) -> tag: one row read by its key, decoded by the runtime.
     let mut table_get_sig = module.make_signature();
@@ -452,6 +479,18 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let tensor_typeinfo = module
         .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Tensor typeinfo: {e}"), Span::new(0, 0)))?;
+    // std:db in a built program — the runtime's `DbHandle` object.
+    let db_handle_typeinfo = module
+        .declare_data("corvid_typeinfo_DbHandle", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare DbHandle typeinfo: {e}"), Span::new(0, 0)))?;
+    // std:json in a built program — the runtime's `JsonValue` object.
+    let json_value_typeinfo = module
+        .declare_data("corvid_typeinfo_JsonValue", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare JsonValue typeinfo: {e}"), Span::new(0, 0)))?;
+    // std:json in a built program — the runtime's `JsonBuilder` object.
+    let json_builder_typeinfo = module
+        .declare_data("corvid_typeinfo_JsonBuilder", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare JsonBuilder typeinfo: {e}"), Span::new(0, 0)))?;
     // Native streamed prompts NS-2 — the runtime's `Stream` object.
     let stream_typeinfo = module
         .declare_data("corvid_typeinfo_Stream", Linkage::Import, false, false)
@@ -473,23 +512,23 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare corvid_init: {e}"), Span::new(0, 0))
         })?;
 
-    let mut arity_sig = module.make_signature();
-    arity_sig.params.push(AbiParam::new(I64));
-    arity_sig.params.push(AbiParam::new(I64));
-    let arity_id = module
-        .declare_function(ENTRY_ARITY_MISMATCH_SYMBOL, Linkage::Import, &arity_sig)
-        .map_err(|e| {
-            CodegenError::cranelift(format!("declare arity_mismatch: {e}"), Span::new(0, 0))
-        })?;
-
-    // parse helpers: (cstr_ptr, argv_index) -> typed value
-    let mut parse_i64_sig = module.make_signature();
-    parse_i64_sig.params.push(AbiParam::new(I64));
-    parse_i64_sig.params.push(AbiParam::new(I64));
-    parse_i64_sig.returns.push(AbiParam::new(I64));
-    let parse_i64_id = module
-        .declare_function(PARSE_I64_SYMBOL, Linkage::Import, &parse_i64_sig)
-        .map_err(|e| CodegenError::cranelift(format!("declare parse_i64: {e}"), Span::new(0, 0)))?;
+    // The command line's arguments, read as the interpreter reads them:
+    // corvid_entry_argument_count(table, given) and
+    // corvid_entry_argument(table, index, raw, plan, plan_len, typeinfos).
+    let mut argument_count_sig = module.make_signature();
+    argument_count_sig.params.push(AbiParam::new(I64));
+    argument_count_sig.params.push(AbiParam::new(I64));
+    let entry_argument_count_id = module
+        .declare_function("corvid_entry_argument_count", Linkage::Import, &argument_count_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare entry_argument_count: {e}"), Span::new(0, 0)))?;
+    let mut argument_sig = module.make_signature();
+    for _ in 0..6 {
+        argument_sig.params.push(AbiParam::new(I64));
+    }
+    argument_sig.returns.push(AbiParam::new(I64));
+    let entry_argument_id = module
+        .declare_function("corvid_entry_argument", Linkage::Import, &argument_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare entry_argument: {e}"), Span::new(0, 0)))?;
 
     let mut grounded_value_confidence_sig = module.make_signature();
     grounded_value_confidence_sig.params.push(AbiParam::new(I64));
@@ -497,24 +536,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let grounded_value_confidence = module
         .declare_function("corvid_grounded_value_confidence", Linkage::Import, &grounded_value_confidence_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare grounded_value_confidence: {e}"), Span::new(0, 0)))?;
-
-    let mut parse_f64_sig = module.make_signature();
-    parse_f64_sig.params.push(AbiParam::new(I64));
-    parse_f64_sig.params.push(AbiParam::new(I64));
-    parse_f64_sig.returns.push(AbiParam::new(F64));
-    let parse_f64_id = module
-        .declare_function(PARSE_F64_SYMBOL, Linkage::Import, &parse_f64_sig)
-        .map_err(|e| CodegenError::cranelift(format!("declare parse_f64: {e}"), Span::new(0, 0)))?;
-
-    let mut parse_bool_sig = module.make_signature();
-    parse_bool_sig.params.push(AbiParam::new(I64));
-    parse_bool_sig.params.push(AbiParam::new(I64));
-    parse_bool_sig.returns.push(AbiParam::new(I8));
-    let parse_bool_id = module
-        .declare_function(PARSE_BOOL_SYMBOL, Linkage::Import, &parse_bool_sig)
-        .map_err(|e| {
-            CodegenError::cranelift(format!("declare parse_bool: {e}"), Span::new(0, 0))
-        })?;
 
     // corvid_string_from_cstr(cstr_ptr) -> descriptor
     let mut from_cstr_sig = module.make_signature();
@@ -768,8 +789,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function("corvid_float_to_int_failed", Linkage::Import, &float_to_int_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_to_int_failed: {e}"), Span::new(0, 0)))?;
     // A tree of `Float` arithmetic whose one test failed: the tree as a
-    // program, its leaves, and how many there are.
+    // program, its leaves, how many there are, and each operation's place.
     let mut float_tree_sig = module.make_signature();
+    float_tree_sig.params.push(AbiParam::new(I64));
     float_tree_sig.params.push(AbiParam::new(I64));
     float_tree_sig.params.push(AbiParam::new(I64));
     float_tree_sig.params.push(AbiParam::new(I64));
@@ -803,6 +825,18 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let secret_eq = module
         .declare_function("corvid_secret_eq", Linkage::Import, &secret_eq_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare secret_eq: {e}"), Span::new(0, 0)))?;
+    // `a == b` on two database handles: whether they hold one connection.
+    let db_handle_eq = module
+        .declare_function("corvid_db_handle_eq", Linkage::Import, &secret_eq_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare db_handle_eq: {e}"), Span::new(0, 0)))?;
+    // `a == b` on two JSON values: whether their JSON is equal.
+    let json_value_eq = module
+        .declare_function("corvid_json_value_eq", Linkage::Import, &secret_eq_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_value_eq: {e}"), Span::new(0, 0)))?;
+    // `a == b` on two JSON builders: whether they are one builder.
+    let json_builder_eq = module
+        .declare_function("corvid_json_builder_eq", Linkage::Import, &secret_eq_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_builder_eq: {e}"), Span::new(0, 0)))?;
 
     let runtime_shutdown_sig = module.make_signature();
     let runtime_shutdown_id = module
@@ -1134,6 +1168,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for _ in 0..4 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
+    // Then the image parameters, as JSON `[position, name]` pairs (empty
+    // for none), sent as image parts as on the interpreter.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -1157,6 +1194,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for _ in 0..11 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
+    // Then the image parameters, as for the whole-answer call.
+    stream_open_sig.params.push(AbiParam::new(I64));
     stream_open_sig.returns.push(AbiParam::new(I64));
     let prompt_stream_open_id = module
         .declare_function(PROMPT_STREAM_OPEN_SYMBOL, Linkage::Import, &stream_open_sig)
@@ -1202,9 +1241,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function(PROMPT_ROLLOUT_VARIANT_SYMBOL, Linkage::Import, &rollout_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_rollout_variant: {e}"), Span::new(0, 0)))?;
     // A selection by requirements: the prompt, the capability, the output
-    // format, the rendered text and the prompt's max_tokens.
+    // format, the rendered text, the prompt's max_tokens and how many
+    // images it sends.
     let mut select_sig = module.make_signature();
-    for _ in 0..5 {
+    for _ in 0..6 {
         select_sig.params.push(AbiParam::new(I64));
     }
     select_sig.returns.push(AbiParam::new(I64));
@@ -1259,6 +1299,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     };
     let outage_pending_id = outage_fn(module, "corvid_outage_pending", true)?;
     let outage_clear_id = outage_fn(module, "corvid_outage_clear", false)?;
+    let outage_taken_by_fallback_id = outage_fn(module, "corvid_outage_taken_by_fallback", false)?;
     let outage_stop_if_pending_id = outage_fn(module, "corvid_outage_stop_if_pending", false)?;
     let outage_catching_id = outage_fn(module, "corvid_outage_catching", false)?;
     // corvid_parallel_run(plan, plan_len, count, arms, envs, results).
@@ -1346,6 +1387,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         tensor_operations,
         json_decode_typed: json_decode_typed_id,
         job_select,
+        entry_check_tables,
+        library_start_tables,
         job_argument,
         job_succeeded,
         job_argument_without_form,
@@ -1366,8 +1409,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         route_hold_argument,
         route_join_waiting,
         action_answered,
+        rule_check,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
+        db_call: db_call_id,
+        json_builder_call: json_builder_call_id,
         register_tables: register_tables_id,
         table_get: table_get_id,
         table_insert: table_insert_id,
@@ -1382,6 +1428,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         tables: Default::default(),
         tables_run_here: false,
         forms: super::form_funcs::declare_form_funcs(module)?,
+        refinements: super::refinement_funcs::declare_refinement_funcs(module)?,
         json_encode_typed: json_encode_typed_id,
         json_encode_shown_to_a_model,
         json_encode_tool_argument,
@@ -1402,6 +1449,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_flag,
         runtime_may_hold,
         tensor_typeinfo,
+        db_handle_typeinfo,
+        json_value_typeinfo,
+        json_builder_typeinfo,
         stream_typeinfo,
         prompt_stream_open: prompt_stream_open_id,
         stream_next: stream_next_id,
@@ -1410,10 +1460,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,
-        entry_arity_mismatch: arity_id,
-        parse_i64: parse_i64_id,
-        parse_f64: parse_f64_id,
-        parse_bool: parse_bool_id,
+        entry_argument_count: entry_argument_count_id,
+        entry_argument: entry_argument_id,
         string_from_cstr: from_cstr_id,
         print_i64: print_i64_id,
         print_bool: print_bool_id,
@@ -1442,6 +1490,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         draw: draw_id,
         traces_declaration: None,
         secret_eq,
+        db_handle_eq,
+        json_value_eq,
+        json_builder_eq,
+        json_value_display,
+        json_builder_display,
         int_to_string,
         float_to_string,
         float_min,
@@ -1491,6 +1544,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         trace_run_completed: trace_run_completed_id,
         outage_pending: outage_pending_id,
         outage_clear: outage_clear_id,
+        outage_taken_by_fallback: outage_taken_by_fallback_id,
         outage_failure: outage_failure_id,
         outage_stop_if_pending: outage_stop_if_pending_id,
         outage_catching: outage_catching_id,
@@ -1508,9 +1562,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         float_tree_sum: Default::default(),
         line_starts: Vec::new(),
         sources: None,
-        agent_sources: HashMap::new(),
         current_agent: Default::default(),
-        module_agents: Default::default(),
+        agent_modules: HashMap::new(),
         action_policies: Default::default(),
         caller_params: Default::default(),
         action_check_caller,
@@ -1533,6 +1586,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         page_handlers: Default::default(),
         returns_page_status: Default::default(),
         rules,
+        build_mark: crate::lowering::BuildMark {
+            func: crate::lowering::declare_build_mark(module)?,
+            for_tests: None,
+            settings_func: crate::lowering::declare_settings_mark(module)?,
+            settings: crate::CarriedSettings::Unchecked,
+            server_checks: None,
+        },
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
         tools_via_registry: false,
@@ -1573,12 +1633,12 @@ fn declare_rule_funcs(module: &mut ObjectModule) -> Result<RuleFuncs, CodegenErr
             .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
     };
     Ok(RuleFuncs {
-        begin: declare(module, "corvid_rule_begin", 2)?,
+        begin: declare(module, "corvid_rule_begin", 3)?,
         end: declare(module, "corvid_rule_end", 0)?,
         round: declare(module, "corvid_rule_step", 0)?,
         call_enter: declare(module, "corvid_rule_call_enter", 0)?,
         call_leave: declare(module, "corvid_rule_call_leave", 0)?,
-        refused: declare(module, "corvid_rule_refused", 6)?,
+        refused: declare(module, "corvid_rule_refused", 7)?,
         register: declare(module, "corvid_register_rules", 2)?,
         entries: None,
         active: module

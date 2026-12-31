@@ -29,7 +29,7 @@ The check cannot tell whether a test proves its claim. That is judged when a row
 | "Cannot reproduce" stops being an answer. | rhetoric: rests on the two rows above |
 | The compiler works out the worst-case AI spend of a function from your models' prices and token limits. | `crates/corvid-driver/tests/priced_budget.rs::a_budget_at_or_above_the_priced_bound_compiles`; `crates/corvid-types/src/tests.rs::repair_attempts_multiply_worst_case_cost_for_budgets` |
 | Set a budget, and code that would exceed it does not compile. | `crates/corvid-driver/tests/priced_budget.rs::a_budget_below_the_priced_bound_does_not_compile` |
-| Where no limit is declared, the budget is enforced as the program runs. | `crates/corvid-driver/tests/priced_budget.rs::an_unknown_bound_is_left_to_the_run`; `crates/corvid-vm/src/tests/budgets.rs::spend_through_a_helper_counts_toward_the_callers_budget` |
+| Where it cannot work out the worst case, it says why, and the budget is enforced as the program runs. | `crates/corvid-driver/tests/an_unchecked_budget_says_why.rs::a_budget_with_no_bound_is_said_with_the_contract_s_reasons`; `crates/corvid-cli/tests/an_unchecked_budget_is_said_by_every_command.rs::check_run_and_build_each_say_an_unchecked_budget`; `crates/corvid-driver/tests/priced_budget.rs::an_unknown_bound_is_left_to_the_run`; `crates/corvid-vm/src/tests/budgets.rs::spend_through_a_helper_counts_toward_the_callers_budget` |
 | Corvid generates a typed TypeScript client, and typed models for Python, Swift and Kotlin, from your code, one command each. | `crates/corvid-cli/tests/generate_sdk_command.rs::one_command_writes_typed_code_for_each_language` |
 | Tests, mocks, fixtures and AI evaluations are language features. | `crates/corvid-vm/src/interp/test_runner.rs::fixtures_and_mocks_execute_inside_test_runner`; `crates/corvid-cli/tests/test_eval_baseline.rs::evals_run_from_recorded_answers_and_are_reported_before_a_baseline_exists` |
 | When something is wrong, Corvid shows the line and explains why. | `crates/corvid-cli/tests/check_validates_imports.rs::imported_errors_use_the_offending_source` |
@@ -39,13 +39,13 @@ The check cannot tell whether a test proves its claim. That is judged when a row
 | Validation: Declared once on the type | `crates/corvid-cli/tests/serve_actions.rs::an_input_the_types_refuse_is_a_400_naming_the_field`; `crates/corvid-driver/tests/refinements_hold.rs::a_stored_row_that_breaks_a_refinement_is_refused_when_read` |
 | AI output: A typed value | `crates/corvid-driver/tests/native_prompt_json.rs::structured_prompts_read_the_same_on_both_tiers` |
 | Reproducing an AI bug: `corvid replay` | `crates/corvid-cli/tests/offline_ai.rs::recorded_tool_conversation_and_source_mock_run_offline` |
-| AI cost: Checked at compile time | `crates/corvid-driver/tests/priced_budget.rs::a_budget_below_the_priced_bound_does_not_compile` |
+| AI cost: Checked at compile time, or it says why not | `crates/corvid-driver/tests/priced_budget.rs::a_budget_below_the_priced_bound_does_not_compile`; `crates/corvid-driver/tests/an_unchecked_budget_says_why.rs::a_budget_with_no_bound_is_said_with_the_contract_s_reasons` |
 
 ## What these tests do not show
 
 Written down so the limits are known, and filed on the [market-readiness list](market-readiness.md):
 
-- **Budgets.** A bound is proven only where every model call has a price and a token limit. Without them the program compiles and the budget is held at run time. The README says so.
+- **Budgets.** A bound is proven only where every model call has a price, a token limit, text with a longest length and a model known while compiling. Without them the program compiles with a warning (`W0252`) that names each missing bound, and the budget is held at run time. The README says so.
 - **Swift, Kotlin and Python.** What is generated is typed models. Only TypeScript gets a client with a method per route. The Swift and Kotlin models are compiled and round-tripped in CI, not by `cargo test`, which skips them when the toolchain is absent.
 - **Suggested fixes.** Many errors carry the line to paste; not all do, and nothing counts how many.
 - **Shared actions.** The tests show a form post, a JSON call and an assistant's call reaching the same action. They do not show a page rendered from the action with `form_for` and the assistant's call in one program.

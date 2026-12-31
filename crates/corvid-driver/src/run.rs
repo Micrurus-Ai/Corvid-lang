@@ -16,8 +16,10 @@ use super::{
 use corvid_ir::IrFile;
 use corvid_runtime::{
     load_dotenv_walking, HttpEgressPolicy, IoToolPolicy,
-    Runtime, StdinApprover, Tracer,
+    Runtime, StdinApprover,
 };
+use corvid_runtime::test_switches::{Honoured as HonouredSwitches, MadeFor as TestSwitchesFor};
+use corvid_runtime::trace_switch::Recording;
 use corvid_vm::{InterpError, Value};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -35,14 +37,14 @@ pub enum RunError {
     Compile(Vec<Diagnostic>),
     /// The IR contains no agents.
     NoAgents,
-    /// The caller didn't pick an agent and there are several to choose from.
-    /// `available` holds the program's own agents, and `has_server` says
-    /// the program declares a server, which `corvid serve` runs.
-    AmbiguousAgent { available: Vec<String>, has_server: bool },
+    /// The caller didn't pick an agent and the program has none to start
+    /// with. `said` is `IrFile::no_entry_agent_sentence`, the words native
+    /// code and a build give too.
+    AmbiguousAgent { said: String },
     /// The named agent doesn't exist in the IR.
     UnknownAgent { name: String, available: Vec<String> },
     /// The caller asked for default args but the agent expects parameters.
-    NeedsArgs { agent: String, expected: usize },
+    NeedsArgs { agent: String, params: Vec<String> },
     /// The agent picked as the program's entry point returns a
     /// `Secret`, which the runner would print. The checker refuses this
     /// for `main`; this covers a file whose only agent is the entry.
@@ -57,24 +59,17 @@ impl fmt::Display for RunError {
             Self::Io { path, error } => write!(f, "cannot read `{}`: {}", path.display(), error),
             Self::Compile(d) => write!(f, "{} compile error(s)", d.len()),
             Self::NoAgents => write!(f, "no agents declared in this file"),
-            Self::AmbiguousAgent { available, has_server } => {
-                let serve = if *has_server { "this program declares a server, and `corvid serve` runs it. " } else { "" };
-                if available.is_empty() {
-                    write!(f, "{serve}It has no agent of its own for `corvid run` to run")
-                } else {
-                    let run_one = if *has_server { "To run one agent by itself" } else { "this program has several agents and none is named `main`. To run one" };
-                    write!(f, "{serve}{run_one}, name it with `--agent`. Its agents: {}", available.join(", "))
-                }
-            }
+            Self::AmbiguousAgent { said } => write!(f, "{said}"),
             Self::UnknownAgent { name, available } => write!(
                 f,
                 "no agent named `{name}`. available: {}",
                 available.join(", ")
             ),
-            Self::NeedsArgs { agent, expected } => write!(
-                f,
-                "agent `{agent}` expects {expected} argument(s); pass scalar arguments after the file name in `corvid run`"
-            ),
+            // The words native code says too.
+            Self::NeedsArgs { agent, params } => {
+                let names: Vec<&str> = params.iter().map(String::as_str).collect();
+                write!(f, "{}", corvid_runtime::command_line_arguments::wrong_count(agent, &names, 0))
+            }
             Self::EntryReturnsSecret { agent } => write!(
                 f,
                 "agent `{agent}` is the program's entry point and returns a `Secret`, which would be printed; return what the secret proves, such as a `Bool`, or call the agent from another agent"
@@ -132,6 +127,27 @@ pub fn run_native(path: &Path) -> Result<u8, anyhow::Error> {
     run_with_target(path, RunTarget::Auto, None, &[], None)
 }
 
+/// [`run_with_target`], as `corvid run` was asked for it.
+///
+/// With `show_engine` (`corvid run --show-engine`) it says on stderr which
+/// engine runs the program: one line before the program starts. A run on
+/// the interpreter that `corvid run` chose says why with or without it.
+///
+/// `made_for` is what the run was made for (`corvid run --for-tests` or a
+/// plain run): a plain run refuses to start with `CORVID_APPROVE_AUTO`
+/// set, and a test run honours it.
+pub fn run_showing_engine(
+    path: &Path,
+    target: RunTarget,
+    tools_lib: Option<&Path>,
+    args: &[String],
+    connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
+    made_for: &TestSwitchesFor,
+) -> Result<u8, anyhow::Error> {
+    run_program(path, target, tools_lib, args, connector_mode, show_engine, made_for)
+}
+
 /// `corvid run <file> [--target=...] [--with-tools-lib <path>]`
 /// entry point. Dispatches by tier per `target`; when `tools_lib`
 /// is `Some`, tool-using programs gain access to the native tier
@@ -147,13 +163,52 @@ pub fn run_with_target(
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
 ) -> Result<u8, anyhow::Error> {
-    // Env is loaded for both tiers: the native binary may read it via
-    // libc `getenv` (the entry shim's leak-counter toggle does), and the
-    // interpreter needs API keys from it.
+    run_program(path, target, tools_lib, args, connector_mode, false, &TestSwitchesFor::developer_command("corvid run", false))
+}
+
+/// Read the `.env` a run of the program at `path` reads: the one beside it
+/// or above it, then the one in or above the working directory. A variable
+/// already set is kept.
+pub fn load_run_environment(path: &Path) {
     if let Some(parent) = path.parent() {
         let _ = load_dotenv_walking(parent);
     }
     let _ = load_dotenv_walking(&std::env::current_dir().unwrap_or_else(|_| Path::new(".").into()));
+}
+
+/// The test switches are decided once, here, after the project's `.env`
+/// files are read and before anything is compiled, built or started, so
+/// the interpreter and native code refuse alike. A run that honours one
+/// says so on standard error.
+fn run_program(
+    path: &Path,
+    target: RunTarget,
+    tools_lib: Option<&Path>,
+    args: &[String],
+    connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
+    made_for: &TestSwitchesFor,
+) -> Result<u8, anyhow::Error> {
+    // Env is loaded for both tiers: the native binary may read it via
+    // libc `getenv` (the entry shim's leak-counter toggle does), and the
+    // interpreter needs API keys from it.
+    load_run_environment(path);
+
+    let switches = match corvid_runtime::test_switches::decide(made_for) {
+        Ok(switches) => switches,
+        Err(refusal) => {
+            eprintln!("error: {refusal}");
+            return Ok(crate::refused::REFUSED_STATUS);
+        }
+    };
+    switches.say_line_once();
+    let switches = &switches;
+    // Where the run is recorded, refused here when the environment asks for
+    // something unknown: before a program is built or started.
+    if let Err(reason) = Recording::from_environment() {
+        eprintln!("error: {reason}");
+        return Ok(crate::refused::REFUSED_STATUS);
+    }
 
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -177,6 +232,21 @@ pub fn run_with_target(
         eprint!("{}", render_all_pretty(&checked.diagnostics, path, &source));
         return Ok(1);
     };
+    // A program with no agent to start with is told so before either tier
+    // is chosen, in the words a build gives it, so the interpreter and
+    // native code refuse it alike.
+    if let Some(said) = ir.no_entry_agent_sentence(Some(path), corvid_ir::StartedBy::Run) {
+        eprintln!("error: {said}");
+        return Ok(1);
+    }
+    // A program whose tables are not in its database as declared does not
+    // start, in the words `corvid serve` refuses with: asked here, before
+    // a tier is chosen, so the interpreter and native code refuse alike
+    // and nothing of the program has run.
+    if let Some(refusal) = crate::tables_at_start::refusal_before_a_run("corvid run", &ir, &source, path) {
+        eprintln!("error: {refusal}");
+        return Ok(1);
+    }
 
     // The reason in words, with the agent and line it was found at.
     let mut scan: Result<(), String> =
@@ -206,10 +276,29 @@ pub fn run_with_target(
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode.to_string());
     }
+    // A Python bundled for the built program is a deployment's choice:
+    // `corvid run` keeps the developer's own Python, where their packages
+    // are, unless `--target native` asks for the built form.
+    if scan.is_ok() && target == RunTarget::Auto {
+        if let Some(reason) = crate::build::bundled_for_the_built_program(&ir, config.as_ref()) {
+            scan = Err(reason);
+        }
+    }
 
     match target {
         RunTarget::Native => match &scan {
-            Ok(()) => run_via_native_tier(path, &source, &ir, tools_lib, args, connector_mode),
+            // The author asked for native code, so a program code
+            // generation cannot build is refused, never run another way.
+            Ok(()) => match run_via_native_tier(path, &source, &ir, tools_lib, args, connector_mode, show_engine, switches) {
+                Err(err) => match crate::run_engine::late_refusal(&err) {
+                    Some(refusal) => {
+                        eprintln!("{}", crate::run_engine::native_refused_line(&crate::run_engine::late_refusal_words(refusal, &ir, &source)));
+                        Ok(crate::refused::REFUSED_STATUS)
+                    }
+                    None => Err(err),
+                },
+                ran => ran,
+            },
             Err(reason) => {
                 eprintln!(
                     "error: `--target=native` refused: {reason}. Run without `--target` to fall back to the interpreter."
@@ -217,12 +306,17 @@ pub fn run_with_target(
                 Ok(1)
             }
         },
-        RunTarget::Interpreter => run_via_interpreter_tier(path, &ir, args, connector_mode),
+        RunTarget::Interpreter => {
+            if show_engine {
+                eprintln!("{}", crate::run_engine::INTERPRETER_ASKED_FOR);
+            }
+            run_via_interpreter_tier(path, &ir, args, connector_mode, switches)
+        }
         RunTarget::Auto => match &scan {
-            Ok(()) => try_native_then_interpret(path, &source, &ir, tools_lib, args, connector_mode),
+            Ok(()) => try_native_then_interpret(path, &source, &ir, tools_lib, args, connector_mode, show_engine, switches),
             Err(reason) => {
                 eprintln!("↻ running via interpreter: {reason}");
-                run_via_interpreter_tier(path, &ir, args, connector_mode)
+                run_via_interpreter_tier(path, &ir, args, connector_mode, switches)
             }
         },
     }
@@ -282,9 +376,15 @@ mod when_slow_tests {
 /// compiler to link with, or because the corvid-runtime
 /// staticlib isn't available on this host, fall back to the
 /// interpreter using the same `↻ running via interpreter:` UX prefix
-/// the eligibility-scan path emits. Any other native-build failure
-/// (linker errors unrelated to the staticlib, codegen rejections)
-/// keeps propagating — those are real bugs the user should see.
+/// the eligibility-scan path emits. Any other failure to link keeps
+/// propagating.
+///
+/// A program the check before the build passed and code generation then
+/// cannot compile also runs on the interpreter, with one line that names
+/// the refusal and asks for a report (`run_engine`): the program is
+/// correct, and the disagreement is the compiler's. Code generation fails
+/// before a binary exists, so nothing of the program has run and no effect
+/// of it happens twice.
 ///
 /// Used by the `RunTarget::Auto` arm only. `RunTarget::Native`
 /// continues to surface the actionable diagnostic from
@@ -298,12 +398,19 @@ fn try_native_then_interpret(
     tools_lib: Option<&Path>,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
+    switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
-    match run_via_native_tier(path, source, ir, tools_lib, args, connector_mode) {
+    match run_via_native_tier(path, source, ir, tools_lib, args, connector_mode, show_engine, switches) {
         Ok(code) => Ok(code),
+        Err(err) if crate::run_engine::late_refusal(&err).is_some() => {
+            let refusal = crate::run_engine::late_refusal(&err).expect("matched above");
+            eprintln!("{}", crate::run_engine::fell_back_line(&crate::run_engine::late_refusal_words(refusal, ir, source)));
+            run_via_interpreter_tier(path, ir, args, connector_mode, switches)
+        }
         Err(err) if is_missing_staticlib_error(&err) => {
             eprintln!("↻ running via interpreter: native staticlib unavailable");
-            run_via_interpreter_tier(path, ir, args, connector_mode)
+            run_via_interpreter_tier(path, ir, args, connector_mode, switches)
         }
         // A machine with no C compiler cannot link a native binary. The
         // program still runs: a newcomer's first `corvid run` must not
@@ -312,7 +419,7 @@ fn try_native_then_interpret(
             // One short line, because it is printed on every run; how
             // to install a compiler is `corvid doctor`'s to say.
             eprintln!("↻ running via interpreter: no C compiler for a native build (`corvid doctor` says how to add one)");
-            run_via_interpreter_tier(path, ir, args, connector_mode)
+            run_via_interpreter_tier(path, ir, args, connector_mode, switches)
         }
         Err(err) => Err(err),
     }
@@ -344,9 +451,10 @@ fn is_missing_staticlib_error(err: &anyhow::Error) -> bool {
 /// Slice 33Q17a: pick the entry agent the same way `run_ir_with_runtime`
 /// will (single-agent OR `main` OR ambiguous error), then parse each
 /// CLI string against the agent's declared scalar parameter types. We
-/// do the parse HERE (not inside the VM call) so the user sees a
-/// crisp `cannot parse "abc" as Int for parameter `n`` error rather
-/// than a generic type mismatch deep in the VM.
+/// do the parse HERE (not inside the VM call) so the user sees which
+/// argument was refused and what to write, in the words native code says
+/// too (`corvid_runtime::command_line_arguments`), rather than a generic
+/// type mismatch deep in the VM.
 fn parse_args_for_entry_agent(
     ir: &IrFile,
     args: &[String],
@@ -354,26 +462,16 @@ fn parse_args_for_entry_agent(
     if args.is_empty() {
         return Ok(Vec::new());
     }
-    let chosen = if ir.agents.len() == 1 {
-        &ir.agents[0]
-    } else if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
-        main
-    } else {
-        anyhow::bail!(
-            "cannot pick an entry agent to receive {} CLI argument(s): \
-             this file declares multiple agents and none of them is named \
-             `main`. Use a runner that calls `run_with_runtime` with an \
-             explicit agent name.",
-            args.len()
-        );
+    // The one rule for the agent a program starts with
+    // (`IrFile::entry_agent`), so the arguments are read for the agent
+    // that is run.
+    let Some(chosen) = ir.entry_agent() else {
+        anyhow::bail!("{}", ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Run).unwrap_or_default());
     };
+    // The words native code says too (`corvid_runtime::command_line_arguments`).
     if args.len() != chosen.params.len() {
-        anyhow::bail!(
-            "agent `{}` expects {} argument(s), got {} from the CLI",
-            chosen.name,
-            chosen.params.len(),
-            args.len()
-        );
+        let names: Vec<&str> = chosen.params.iter().map(|param| param.name.as_str()).collect();
+        anyhow::bail!("{}", corvid_runtime::command_line_arguments::wrong_count(&chosen.name, &names, args.len()));
     }
     // Each argument is read by the request-text rule a path segment, a
     // query field, a form field and a `corvid act` flag use, so every
@@ -385,13 +483,7 @@ fn parse_args_for_entry_agent(
         let value = match corvid_vm::public_json::decode_request_text(raw, &param.ty, &types_by_id) {
             Some(Ok(value)) => value,
             // Said in the sentence a request's value of that type is told.
-            Some(Err(why)) => anyhow::bail!(
-                "cannot parse `{raw}` as {} for parameter `{}` of agent `{}`: {}",
-                param.ty.display_name(),
-                param.name,
-                chosen.name,
-                why.message()
-            ),
+            Some(Err(why)) => anyhow::bail!("{}", corvid_runtime::command_line_arguments::refused(&chosen.name, &param.name, raw, &why)),
             None => anyhow::bail!(
                 "parameter `{}` of agent `{}` has type `{}`, which a command-line argument cannot carry; \
                  an argument is one of {}",
@@ -411,8 +503,9 @@ fn run_via_interpreter_tier(
     ir: &IrFile,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
-    let Some(rt) = interpreter_runtime(path, ir, connector_mode)? else {
+    let Some(rt) = interpreter_runtime(path, ir, connector_mode, switches)? else {
         return Ok(1);
     };
     run_entry_with_runtime(path, ir, args, rt)
@@ -494,18 +587,30 @@ pub fn apply_project_config(mut builder: corvid_runtime::RuntimeBuilder, path: &
 /// rag and MCP policy, the connector mode and env-driven models. `None`
 /// when the connector startup check refused, with the refusals printed.
 /// `corvid run` and `corvid act` both build it here.
+///
+/// `switches` is what the command decided about the test switches
+/// (`corvid_runtime::test_switches::decide`): a stand-in for the model or
+/// for tools, and, in a run asked for with `--for-tests`, yes to every
+/// approval in place of the terminal.
 pub fn interpreter_runtime(
     path: &Path,
     ir: &IrFile,
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    switches: &HonouredSwitches,
 ) -> Result<Option<Runtime>, anyhow::Error> {
     let trace_dir = trace_dir_for(path);
-    let tracer = Tracer::open(&trace_dir, corvid_runtime::fresh_run_id());
+    let recording = Recording::from_environment().map_err(crate::refused::refused)?;
+    let tracer = recording.new_run(&trace_dir);
 
+    let approver: std::sync::Arc<dyn corvid_runtime::approvals::Approver> = if switches.approves_all() {
+        std::sync::Arc::new(corvid_runtime::approvals::ProgrammaticApprover::always_yes())
+    } else {
+        std::sync::Arc::new(StdinApprover::new())
+    };
     let mut builder = Runtime::builder()
-        .approver(std::sync::Arc::new(StdinApprover::new()))
+        .approver(approver)
         .tracer(tracer)
-        .trace_source(Some(source_for_trace(path, &trace_dir)));
+        .trace_source(Some(source_for_trace(path, &recording.folder(&trace_dir))));
     #[cfg(feature = "python")]
     if !ir.tools.is_empty() {
         let tools = corvid_runtime::python_tools::install_python_tools(path)?;
@@ -524,7 +629,7 @@ pub fn interpreter_runtime(
 
     // B21: recorded answers come before every provider, so they answer
     // every model call and none reaches a provider.
-    builder = apply_model_wiring(builder, load_recorded_answers(path).map_err(anyhow::Error::msg)?);
+    builder = apply_model_wiring(builder, load_recorded_answers(path).map_err(anyhow::Error::msg)?, switches);
     let rt = builder.build();
     // A `corvid.toml` that could not be read stops the run here, naming it,
     // instead of pricing calls as if it were absent (config location CL-1).
@@ -634,14 +739,8 @@ fn run_entry_with_runtime(path: &Path, ir: &IrFile, args: &[String], rt: Runtime
     match result {
         Ok(corvid_vm::Value::Nothing) => Ok(0),
         Ok(value) => {
-            // The entry agent `run_ir_with_runtime` ran: the only agent,
-            // or `main`.
-            let entry = if ir.agents.len() == 1 {
-                ir.agents.first()
-            } else {
-                ir.agents.iter().find(|agent| agent.name == "main")
-            };
-            match entry {
+            // The entry agent `run_ir_with_runtime` ran.
+            match ir.entry_agent() {
                 Some(agent) => println!("{}", corvid_vm::printed_result(ir, agent, &value)),
                 None => println!("{value}"),
             }
@@ -674,6 +773,8 @@ fn run_via_native_tier(
     tools_lib: Option<&Path>,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
+    switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
     // A native program with connectors is checked as the interpreter's
     // is before it starts, and runs with the selected mode and the
@@ -710,25 +811,35 @@ fn run_via_native_tier(
             connector_env.push(("CORVID_HTTP_ALLOW", policy.allow_list().join(",")));
         }
     }
-    let binary = when_slow(QUIET_BUILD, || eprintln!("{FIRST_BUILD_NOTE}"), || build_or_get_cached_native(path, source, ir, tools_lib))?.path;
+    let binary = when_slow(QUIET_BUILD, || eprintln!("{FIRST_BUILD_NOTE}"), || cached_native(path, source, ir, tools_lib, switches.any()))?.path;
     // Before every run, cached or not: the binary's models are placed
     // beside it again and the project's variables are added.
     connector_env.extend(prepare_built_program(path, ir, &binary)?);
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
     // compiled binary run on its own follows the program's `traces:`
-    // instead (lineage L5); an operator's own `CORVID_TRACE_PATH` wins.
-    if std::env::var_os("CORVID_TRACE_PATH").is_none() {
-        let trace_dir = trace_dir_for(path);
+    // instead (lineage L5). What the environment asks for wins, on the
+    // interpreter and here alike, and the binary reads it itself: recording
+    // off, or the one file it names.
+    let trace_dir = trace_dir_for(path);
+    let recording = Recording::from_environment().map_err(crate::refused::refused)?;
+    if recording == Recording::AsUsual {
         std::fs::create_dir_all(&trace_dir).map_err(|e| anyhow::anyhow!("create `{}`: {e}", trace_dir.display()))?;
         // One id names the file and the run, as on the interpreter.
         let run_id = corvid_runtime::fresh_run_id();
         let trace_path = trace_dir.join(format!("{run_id}.jsonl"));
-        connector_env.push(("CORVID_TRACE_PATH", trace_path.display().to_string()));
+        connector_env.push((corvid_runtime::trace_switch::PATH_ENV, trace_path.display().to_string()));
         connector_env.push((corvid_runtime::TRACE_RUN_ID_ENV, run_id));
+    }
+    if !recording.is_off() {
         // The trace names the program it is a run of, as an interpreter
         // run's does, so `corvid replay <trace>` finds it.
-        connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &trace_dir)));
+        connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &recording.folder(&trace_dir))));
+    }
+    // Said once the binary exists and before it starts, so a run that
+    // falls back to the interpreter never says it ran as native code.
+    if show_engine {
+        eprintln!("{}", crate::run_engine::RAN_AS_NATIVE_CODE);
     }
     // Slice 33Q17a: forward CLI positional args verbatim. The
     // codegen-emitted `main` decodes argv per parameter type, so the
@@ -739,6 +850,11 @@ fn run_via_native_tier(
         .envs(connector_env)
         .status()
         .map_err(|e| anyhow::anyhow!("spawn native binary `{}`: {e}", binary.display()))?;
+    // A program the operating system stopped had no chance to say why, so
+    // it is said for it: a run never fails without a word.
+    if let Some(stopped) = corvid_runtime::process_end::stopped(&status) {
+        eprintln!("error: {stopped}");
+    }
     Ok(status.code().unwrap_or(1) as u8)
 }
 
@@ -765,6 +881,35 @@ pub fn build_or_get_cached_native(
     ir: &IrFile,
     tools_lib: Option<&Path>,
 ) -> anyhow::Result<CachedNativeBinary> {
+    cached_native(path, source, ir, tools_lib, false)
+}
+
+/// [`build_or_get_cached_native`], built for tests: for a tool or a test
+/// that starts the binary with a test switch set, such as the shadow
+/// daemon, which approves its own replays, or a test with the mock model.
+/// The binary does not say which switches are on; its caller knows. A
+/// plain binary refuses to start with one set.
+pub fn build_or_get_cached_native_for_tests(
+    path: &Path,
+    source: &str,
+    ir: &IrFile,
+    tools_lib: Option<&Path>,
+) -> anyhow::Result<CachedNativeBinary> {
+    cached_native(path, source, ir, tools_lib, true)
+}
+
+/// [`build_or_get_cached_native`] for `corvid run`, which builds its
+/// binary for tests only when the run honours a test switch
+/// (`for_tests`). A binary built for tests carries the mark, so its cache
+/// key says so: a plain run never starts a test build from the cache, nor
+/// a test run a plain one.
+fn cached_native(
+    path: &Path,
+    source: &str,
+    ir: &IrFile,
+    tools_lib: Option<&Path>,
+    for_tests: bool,
+) -> anyhow::Result<CachedNativeBinary> {
     let cache_dir = native_cache::cache_dir_for(path);
     // Both the path and contents of a tools library distinguish cached executables.
     let tools_lib_str = tools_lib
@@ -782,6 +927,7 @@ pub fn build_or_get_cached_native(
         Some(digest) => format!("{key}-{digest}"),
         None => key,
     };
+    let key = if for_tests { format!("{key}-for-tests") } else { key };
     let cached = native_cache::cached_binary_path(&cache_dir, &key);
     if cached.exists() {
         return Ok(CachedNativeBinary {
@@ -804,13 +950,19 @@ pub fn build_or_get_cached_native(
     // `__corvid_tool_<name>` symbols resolve against the user's
     // compiled `#[tool]` implementations.
     let extra_libs_owned: Vec<&Path> = tools_lib.iter().copied().collect();
-    let produced = corvid_codegen_cl::build_native_to_disk(
+    let produced = corvid_codegen_cl::build_native_to_disk_with(
         ir,
         &module_name,
         &target_bin,
         &extra_libs_owned,
+        // `corvid run` said the line itself before it chose a tier.
+        // It is built and run at once, from its project, so it is not held to
+        // a file beside it (`CarriedSettings::Unchecked`).
+        corvid_codegen_cl::BuiltFor { tests: for_tests, started_by_one_that_says_the_line: true, ..Default::default() },
     )
-    .map_err(|e| anyhow::anyhow!("native codegen failed for `{stem}`: {e}"))?;
+    // The error is kept under the words, so a caller can tell a program
+    // code generation refuses from a link that failed (`run_engine`).
+    .map_err(|e| anyhow::Error::new(e).context(format!("native codegen failed for `{stem}`")))?;
     let from_cache = match std::fs::rename(&produced, &cached) {
         Ok(()) => false,
         Err(_) if cached.is_file() => true,
@@ -1557,22 +1709,29 @@ mod http_policy_loader_tests {
 /// run` always had this; `corvid serve` shipped WITHOUT it, so
 /// served apps could not call models at all — every entry point
 /// must wire models identically.
-pub fn apply_env_llm_wiring(builder: corvid_runtime::RuntimeBuilder) -> corvid_runtime::RuntimeBuilder {
-    apply_model_wiring(builder, None)
+pub fn apply_env_llm_wiring(builder: corvid_runtime::RuntimeBuilder, switches: &HonouredSwitches) -> corvid_runtime::RuntimeBuilder {
+    apply_model_wiring(builder, None, switches)
 }
 
 /// The one way a runtime answers model calls: `corvid run`, `corvid act`,
 /// `corvid test`, `corvid eval`, `corvid serve` and jobs all build theirs
 /// here. In order, since the first adapter that handles a model wins:
-/// - the test stand-in, when `CORVID_TEST_MOCK_LLM=1` asks for it by name;
+/// - the test stand-in, when the command honours `CORVID_TEST_MOCK_LLM`;
 /// - B21's recorded answers, when `answers` is given, so no call reaches a
 ///   provider;
 /// - the providers whose keys are set, an OpenAI-compatible endpoint, and
 ///   a local Ollama.
+///
+/// `switches` is the command's one decision about the test switches
+/// (`corvid_runtime::test_switches::decide`). Nothing here reads a test
+/// switch from the environment, so a command that did not decide passes
+/// [`HonouredSwitches::none`] and honours none. The tool stand-ins the
+/// decision honours are registered here too.
 pub fn apply_model_wiring(
     builder: corvid_runtime::RuntimeBuilder,
     answers: Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>,
+    switches: &HonouredSwitches,
 ) -> corvid_runtime::RuntimeBuilder {
     // The one wiring native code takes too (first run offline F3b).
-    corvid_runtime::llm::providers::with_model_wiring(builder.env_mock_tools_from_env(), answers)
+    corvid_runtime::llm::providers::with_model_wiring(builder.tool_stand_ins(switches), answers, switches)
 }

@@ -20,7 +20,8 @@ use std::sync::Arc;
 use corvid_trace_schema::TraceEvent;
 use futures::future::BoxFuture;
 
-use super::speech_calls::{replayed, AudioInput, TranscriptSegment, TranscriptStream};
+use super::paid_calls::PaidCall;
+use super::speech_calls::{recorded_transcript, replayed, AudioInput, TranscriptSegment, TranscriptStream};
 use super::Runtime;
 use crate::errors::RuntimeError;
 use crate::replay::ReplayedModelCall;
@@ -53,7 +54,7 @@ impl Runtime {
         let transcriber = match provider {
             "openai" => crate::llm::providers::provider_named("openai")
                 .and_then(|provider| provider.key_from_env())
-                .map(|key| Arc::new(OpenAiTranscriber::new(key, model_id)) as Arc<dyn Transcriber>),
+                .map(|key| Arc::new(OpenAiTranscriber::new(key, model_id).trusting(&self.http_trust)) as Arc<dyn Transcriber>),
             _ => None,
         };
         models.insert(name.to_string(), Arc::new(TranscriptionModel { provider: provider.to_string(), model_id: model_id.to_string(), transcriber }));
@@ -99,7 +100,21 @@ impl Runtime {
             Ok::<_, RuntimeError>(transcriber.transcribe(&audio).await)
         };
         let answer = match self.replay_source()? {
-            None => live().await?,
+            // In a durable job, a transcript an earlier attempt was given
+            // is served from the job's journal, and the provider is not
+            // asked. Only a transcript is recorded: a failure is asked
+            // about again.
+            None => {
+                let recorded_as = |answer: &Result<Vec<TranscriptSegment>, String>| answer.is_ok().then(|| vec![record(answer)]);
+                let read = |recorded: Vec<serde_json::Value>| -> Result<Result<Vec<TranscriptSegment>, String>, RuntimeError> {
+                    let (segments, error) = recorded_transcript(&label, recorded)?;
+                    Ok(match error {
+                        None => Ok(segments),
+                        Some(message) => Err(message),
+                    })
+                };
+                self.paid_once(PaidCall::Transcription, &label, &identity, &inputs, recorded_as, read, live).await?
+            }
             Some(replay) => match replay.replay_model_stream(&label, &identity, &inputs)? {
                 ReplayedModelCall::Served(recorded) => return replayed(&label, recorded),
                 ReplayedModelCall::CompareLive { step, recorded } => {
@@ -116,6 +131,7 @@ impl Runtime {
                 model: label.clone(),
                 outputs: vec![record(&answer)],
                 latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                unusable: None,
             });
         }
         let items: Vec<Result<TranscriptSegment, RuntimeError>> = match answer {
@@ -173,7 +189,7 @@ impl OpenAiTranscriber {
             api_key: api_key.into(),
             model: model.into(),
             base_url: crate::rag::OPENAI_EMBEDDING_BASE.to_string(),
-            client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(600)).build().unwrap_or_default(),
+            client: provider_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
 
@@ -181,6 +197,19 @@ impl OpenAiTranscriber {
         self.base_url = base_url.into();
         self
     }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = provider_client(trust);
+        self
+    }
+}
+
+/// The client a transcription provider is called with: a long recording
+/// takes a while.
+fn provider_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust.client_builder().timeout(std::time::Duration::from_secs(600)).build().expect("reqwest client builds with default config")
 }
 
 impl Transcriber for OpenAiTranscriber {
@@ -206,9 +235,9 @@ impl Transcriber for OpenAiTranscriber {
                 .multipart(form)
                 .send()
                 .await
-                .map_err(|error| format!("the request to the provider failed: {}", crate::http_redact::redacted(error)))?;
+                .map_err(|error| crate::http_trust::refused_or(error, "POST", |error| format!("the request to the provider failed: {error}")))?;
             let status = response.status();
-            let body = response.text().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::http_redact::redacted(error)))?;
+            let body = response.text().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::library_error::message(&error)))?;
             if !status.is_success() {
                 return Err(format!("the provider answered HTTP {status}: {body}"));
             }

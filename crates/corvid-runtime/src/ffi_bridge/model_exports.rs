@@ -120,7 +120,7 @@ pub fn open_models(
 /// program, naming the model and the file, when one cannot be.
 pub(super) fn open_registered_models() {
     if let Err(reason) = open_registered_models_beside(&binary_directory()) {
-        eprintln!("corvid: {reason}");
+        say!("corvid: {reason}");
         super::process_end::end_process(1);
     }
 }
@@ -142,8 +142,11 @@ pub(super) fn open_library_models() -> Result<(), String> {
 fn open_registered_models_beside(beside: &Path) -> Result<(), String> {
     let Some(imports) = REGISTERED.get() else { return Ok(()) };
     // The `corvid.toml` the build placed beside the program says which
-    // backend each model runs on, as it said when the program was checked.
-    let config = corvid_types::CorvidConfig::load_from_path(&beside.join("corvid.toml")).map_err(|error| error.to_string())?;
+    // backend each model runs on, as it said when the program was checked,
+    // unless the operator names another with `CORVID_CONFIG`, as every
+    // other setting is read.
+    let settings = crate::llm::answer_source::named_config().unwrap_or_else(|| beside.join("corvid.toml"));
+    let config = corvid_types::CorvidConfig::load_from_path(&settings).map_err(|error| error.to_string())?;
     let opened = open_models(imports, beside, config.as_ref())?;
     let _ = OPENED.set(opened);
     Ok(())
@@ -197,7 +200,7 @@ unsafe fn opened(alias: crate::abi::CorvidString, declared_in: crate::abi::Corvi
     let alias = unsafe { alias.as_str() }.to_string();
     let declared_in = unsafe { declared_in.as_str() }.to_string();
     OPENED.get().and_then(|opened| opened.get(&(declared_in, alias.clone()))).cloned().unwrap_or_else(|| {
-        eprintln!("corvid: internal compiler error: the model `{alias}` was called but never opened");
+        say!("corvid: internal compiler error: the model `{alias}` was called but never opened");
         std::process::abort()
     })
 }
@@ -214,7 +217,7 @@ unsafe fn run_tokenizer(
 ) -> Option<crate::TokenizerOutput> {
     let (model, name) = unsafe { opened(alias, declared_in) };
     let LoadedModel::Tokenizer(file) = model else {
-        eprintln!("corvid: internal compiler error: `{name}` was used as a tokenizer but is not one");
+        say!("corvid: internal compiler error: `{name}` was used as a tokenizer but is not one");
         std::process::abort()
     };
     let state = super::state::bridge();
@@ -300,7 +303,7 @@ unsafe fn run_model(
 ) -> Option<Vec<(String, TensorValue)>> {
     let (model, name) = unsafe { opened(alias, declared_in) };
     let LoadedModel::Tensors(file) = model else {
-        eprintln!("corvid: internal compiler error: `{name}` was called as a model but is not one");
+        say!("corvid: internal compiler error: `{name}` was called as a model but is not one");
         std::process::abort()
     };
     let inputs: Vec<TensorValue> = (0..count.max(0) as usize)

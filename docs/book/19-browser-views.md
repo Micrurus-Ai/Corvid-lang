@@ -19,6 +19,7 @@ calc shelf() -> List<Book>:
     return [Book("Dune", "Frank Herbert"), Book("Emma", "Jane Austen")]
 
 server library:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -381,6 +382,10 @@ calc reading_plan(topic: String) -> View:
 
 Pass a caption, column names, and a list of rows to `ui.table`. The caption and column names are escaped text. Each column name becomes a header with `scope="col"`. Supply one view per cell in column order. Use `ui.inline_text` for a plain value or a view such as `ui.link` for a navigable cell.
 
+The table is drawn inside a region of its own, named by the caption, that scrolls sideways when the table is wider than the window. The page itself never scrolls sideways, so a table with many columns can be read on a phone. The region is in the keyboard's order, and the arrow keys scroll it. You write nothing for this.
+
+A `button_for` button in a row is named for its row. With "Ask to give away" in every row, a screen reader says "Ask to give away Lamp", "Ask to give away Television": the button's own words and then the row's header cell, or its first cell when it has no header. What is drawn stays "Ask to give away".
+
 When the first cell names the row, use `ui.table_with_row_headers` with the same arguments. In the trail guide, “Bridge” becomes a `th` with `scope="row"`, identifying the stop that the distance describes.
 
 For a distance cell, `ui.abbreviation("3 km", "3 kilometres")` displays “3 km” and puts the expanded wording in the native `abbr` element’s `title` attribute. Both arguments accept ordinary text.
@@ -459,6 +464,7 @@ import "std:ui" as ui
 traces: none
 
 server notes:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -472,9 +478,11 @@ From the project directory, run `corvid serve src/main.cor --listen 127.0.0.1:80
 
 ### How a served page looks
 
-A page served by `corvid serve` has a look without any CSS in your program. The server adds one stylesheet, Corvid's own, to every HTML page that brings no styling of its own. It styles the plain elements `std:ui` emits: the page's width and type, headings, lists, tables, forms and their labels, buttons, and status messages. A `ui.section` is a part of the page under its heading, and a `ui.section` inside another is a card. Buttons are quiet text until the pointer or the keyboard is on them; the button of a form with fields is the one solid button. `ui.badge("Selected")` puts a small label on the card it is in. It follows the person's light or dark setting. There are no class names to learn.
+A page served by `corvid serve` has a look without any CSS in your program. The server adds one stylesheet, Corvid's own, to every HTML page that brings no styling of its own. It styles the plain elements `std:ui` emits: the page's width and type, headings, lists, tables, forms and their labels, buttons, and status messages. A `ui.section` is a part of the page under its heading, and a `ui.section` inside another is a card. A button is drawn as a button, a filled shape with its words in ink; the button of a form with fields is the one solid button. A table wider than the window scrolls inside its own region. A word too long for its line, such as a file's path, an address or a token, is wrapped where it is drawn, so text never makes a page wider than its window; in a table the word stays whole and the table scrolls. `ui.badge("Selected")` puts a small label on the card it is in. It follows the person's light or dark setting. There are no class names to learn.
 
-The pages Corvid makes around your application use the same stylesheet: the local sign-in page, the page that says you need to sign in, an action's error page, and the approvals page.
+The pages Corvid makes around your application use the same stylesheet: the local sign-in page, the page that says you need to sign in, an action's error page, and the approvals page. Each says its viewport, as a page from `ui.page` does, so a phone draws it at its own width.
+
+Every page with this look has one live region, first in its `main` and empty until the page has something to say. After a form made by `form_for` or `button_for` is sent and accepted, the page it returns to says so there ("Add to inventory: done.", the button's words), a screen reader reads it out, and focus goes back to the control the form was sent from, or to the notice when that form is no longer on the page. The page script does this; with no script the page loads again as it always did. The address the browser returns to carries `#corvid-done` for a moment, which the script removes.
 
 To keep the look and make it yours, change a value of it. `ui.accent` gives links, the solid button, the selected card and the focus ring your colour; `ui.corners` sets how round cards, fields and buttons are; `ui.typeface` names the page's typeface. Each draws nothing and can sit anywhere on the page:
 
@@ -484,6 +492,7 @@ import "std:ui" as ui
 traces: none
 
 server shop:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -510,6 +519,7 @@ import "std:ui" as ui
 traces: none
 
 server bibliotheque:
+    timeout: 30s
     page language: "fr"
 
     route GET "/" -> html:
@@ -538,6 +548,7 @@ A route can return only part of a page: a heading, a sentence, a form.
 traces: none
 
 server greetings:
+    timeout: 30s
     page language: "fr"
 
     route GET "/" -> html:
@@ -583,6 +594,9 @@ import "std:ui" as ui
 traces: none
 
 server counter:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html:
         count = ui.int_state("Count", 0, [ui.action("Add one", "increment")])
         echo = ui.text_state("Message", "", "echo")
@@ -686,6 +700,9 @@ import "std:ui" as ui
 traces: none
 
 server shop:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html:
         header = ui.state_output("items", "Cart items")
         quantity = ui.shared_int_state("items", "Quantity", 0, [ui.action("Add one", "increment")])
@@ -720,6 +737,9 @@ calc search_page(request: Search) -> String:
 traces: none
 
 server notes:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html:
         return search_page(Search("", 5))
 
@@ -741,11 +761,13 @@ The save route does not answer with the page itself. A browser showing the answe
 
 `address_for("GET /search", body)` is that address: the route's path with its query written from the route's own query record, here `/search?term=owls&limit=5`. The compiler checks it as it checks a form's target: the route must be declared, must be a `GET`, and what follows it must be what the route takes. Rename the route or a field of `Search` and this line is an error, never a dead link. A route that reads no query takes none: `address_for("GET /")`. A path with parts to fill in takes them after the route, in the order the path names them, then the query if it reads one: `address_for("GET /notes/{id}", note.id)` is `/notes/n42`, and a part is encoded so that it stays one part. Use it wherever a page needs an address of your own program, such as `ui.link("Owls", address_for("GET /search", Search("owls", 5)))`. It runs under `corvid serve` and `corvid run`, and in a built program, as `form_for` does.
 
-`form_for(target, initial, submit_label)` returns HTML for a fixed-path route declared in the same module. Use a literal such as `"GET /search"` or `"POST /save"`. Corvid checks the route and the initial record at compile time. It derives field names, labels and controls from the record in declaration order. A label is the field's name as a person reads it: `due_date` is shown as "Due date". A rule on a field reaches its control where the browser's check is exactly the server's: `where len_between(1, 80)` makes a text field `required` with its least length, `where not_blank` makes it `required` and, on a one-line field, refuses text that is only white space, a rule of your own that refuses empty text makes it `required`, and `where between(1, 13)` gives an `Int` its `min` and `max`. A range on a `Decimal` is checked by the server only: its control is text, which a browser's `min` and `max` do not apply to. `where at_most_places(2)` on a `Decimal` gives its control a `pattern` that takes no more than two digits after the point, so the browser stops `1.005` before it is sent. The server checks every value again, and a text field's greatest length is checked only there, because a browser counts some characters differently. When the browser refuses a value before it is sent, it says the sentence the server would answer for the same text, not its own words: with `seats: Int where between(1, 99)`, typing `100` shows "Write a number between 1 and 99." where a browser would say "Value must be less than or equal to 99", a blank number shows "Write a whole number.", and a rule with `else "..."` shows your words. The page's forms script sets that message, the one the browser shows beside the field and a screen reader reads; without the script the browser still refuses the value, in its own words. A form sent back after a refusal says the same sentences. A text field that allows more than 100 characters is drawn as a box that grows with what is written in it, so a long sentence stays in view; Enter sends and Shift+Enter starts a new line. Supported field types are String, Int, Float, Bool, Decimal, Instant and a choice of plain options, and an `Option` of any of them. An optional field is the same control without `required`, and a choice of options gets an empty option that can be chosen; left empty, the field is `None`. A rule on an optional field, `note: Option<String> where len_between(1, 80)`, is drawn as on its type, with its `minlength`, `min`, `max` or `pattern`, which a browser checks only when the field holds something, so the person may leave it empty or fill it in by the rule. A `Decimal` is a text control that keeps what was typed (`12.50` stays `12.50`), and an `Instant` is written with its offset, such as `2026-01-31T09:30:00Z`, so the form never guesses a time zone; a date and time picker is planned. Text that is not a number or a time is refused with the field named. A field the server reads but a form cannot show yet, such as a `Duration`, is a compile error naming it. GET uses a `query` record. POST uses a `form` record and the browser's standard URL-encoded request body. The route reads the submitted record as `body`.
+`form_for(target, initial, submit_label)` returns HTML for a fixed-path route declared in the same module. Use a literal such as `"GET /search"` or `"POST /save"`. Corvid checks the route and the initial record at compile time. It derives field names, labels and controls from the record in declaration order. A label is the field's name as a person reads it: `due_date` is shown as "Due date". A rule on a field reaches its control where the browser's check is exactly the server's: `where len_between(1, 80)` makes a text field `required` with its least length and gives it a `pattern` that holds both lengths, counted in characters as the server counts them, `where not_blank` makes it `required` and, on a one-line field, refuses text that is only white space, a rule of your own that refuses empty text makes it `required`, and `where between(1, 13)` gives an `Int` its `min` and `max`. A range on a `Decimal` is checked by the server only: its control is text, which a browser's `min` and `max` do not apply to. `where at_most_places(2)` on a `Decimal` gives its control a `pattern` that takes no more than two digits after the point, so the browser stops `1.005` before it is sent. The server checks every value again. A text field carries no `maxlength`, which counts an emoji as two characters and cuts a paste short without saying so; its `pattern` refuses the whole text in the rule's sentence instead, and a box of several lines, which HTML gives no `pattern`, is checked by the page's forms script. When the browser refuses a value before it is sent, it says the sentence the server would answer for the same text, not its own words: with `seats: Int where between(1, 99)`, typing `100` shows "Write a number between 1 and 99." where a browser would say "Value must be less than or equal to 99", a blank number shows "Write a whole number.", and a rule with `else "..."` shows your words. The page's forms script sets that message, the one the browser shows beside the field and a screen reader reads; without the script the browser still refuses the value, in its own words. A form sent back after a refusal says the same sentences. A text field that allows more than 100 characters is drawn as a box that grows with what is written in it, so a long sentence stays in view; Enter sends and Shift+Enter starts a new line. Supported field types are String, Int, Float, Bool, Decimal, Instant and a choice of plain options, and an `Option` of any of them. An optional field is the same control without `required`, and a choice of options gets an empty option that can be chosen; left empty, the field is `None`. A rule on an optional field, `note: Option<String> where len_between(1, 80)`, is drawn as on its type, with its `minlength`, `min`, `max` or `pattern`, which a browser checks only when the field holds something, so the person may leave it empty or fill it in by the rule. A `Decimal` is a text control that keeps what was typed (`12.50` stays `12.50`), and an `Instant` is written with its offset, such as `2026-01-31T09:30:00Z`, so the form never guesses a time zone; a date and time picker is planned. Text that is not a number or a time is refused with the field named. A field the server reads but a form cannot show yet, such as a `Duration`, is a compile error naming it. GET uses a `query` record. POST uses a `form` record and the browser's standard URL-encoded request body. The route reads the submitted record as `body`.
 
 The save example uses a public route. A route that requires a signed-in person also checks the session's CSRF token on every request that changes something. A program sends it in the `x-csrf-token` header. A plain HTML form cannot set a header, so a form made by `form_for` for any method but `GET` carries a hidden `corvid_csrf` field: the page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script the field stays empty and a signed-in route refuses the post. A `GET` form carries no token, because its fields go in the address. `corvid_csrf` is reserved, and so is `corvid_form`, the name a form says which `form_for` call drew it under: a route's form record may not have a field of either name. A form written by hand in your own HTML still has to send the token itself.
 
-When a route refuses a form's values (a value its types or rules refuse, a missing field), a browser gets the form back with status `400`, on `corvid serve` and in a built server alike. The page counts what to fix in its heading ("New ticket: two things to fix"), lists every refused field with a link to it, and draws the form again holding what was typed, with a sentence under each refused field and focus on the first. The sentence says what to write and stands alone under the field ("Write a number between 1 and 6.", "Fill this in.", or the words after a rule's `else`, built-in or your own: with `seats: Int where between(1, 6) else "Book 1 to 6 seats"` it is "Book 1 to 6 seats"), because the field's label is drawn just above it; the list at the top puts the label in front ("Seats: Write a number between 1 and 6."). It is the same sentence whichever rule refused the value. Refused for anything else, such as a missing token, a browser gets a page that names what was refused, with the same status and a link back. A caller that does not ask for `text/html`, such as `curl` or a program, gets the same words as JSON: ``{"error": "invalid_form", "detail": "`text`: Fill this in.", "refused": [...]}``, where the `refused` list names each refused value with its `path`, its `label` and the same sentence as `message`, as [the reference](../reference/field-rules.md#where-a-rule-is-checked) describes. To see the page from the command line, send `-H 'Accept: text/html'`.
+A posted form may carry the fields its record or action declares, and the ones Corvid adds. Any other is refused by its name, as JSON's is: a form that sends `ttle` for `title` is told "Ttle: This is not a field of what is expected here." and not accepted without it. In a form written by hand, a button with a `name` sends a field: leave the name out, or declare the field, as the [reading list](../../examples/reading_list/src/handoff.cor)'s `command` button does. A `GET` route ignores a parameter it does not declare, since a shared link gathers them (`utm_source`).
+
+When a route refuses a form's values (a value its types or rules refuse, a missing field), a browser gets the form back with status `400`, on `corvid serve` and in a built server alike. The page counts what to fix in its heading ("New ticket: two things to fix"), lists every refused field with a link to it, and draws the form again holding what was typed, with a sentence under each refused field and focus on the first. The sentence says what to write and stands alone under the field ("Write a number between 1 and 6.", "Fill this in.", or the words after a rule's `else`, built-in or your own: with `seats: Int where between(1, 6) else "Book 1 to 6 seats"` it is "Book 1 to 6 seats"), because the field's label is drawn just above it; the list at the top puts the label in front ("Seats: Write a number between 1 and 6."). It is the same sentence whichever rule refused the value. When the person changes what a refused field holds, that field's mark, its sentence and its line in the list go, and the heading counts what is left: the refusal was about the text that was sent. Refused for anything else, such as a missing token, a browser gets a page that names what was refused, with the same status and a link back. A caller that does not ask for `text/html`, such as `curl` or a program, gets the same words as JSON: ``{"error": "invalid_form", "detail": "`text`: Fill this in.", "refused": [...]}``, where the `refused` list names each refused value with its `path`, its `label` and the same sentence as `message`, as [the reference](../reference/field-rules.md#where-a-rule-is-checked) describes. To see the page from the command line, send `-H 'Accept: text/html'`.
 
 ### Refuse a request with its own status
 
@@ -758,6 +780,9 @@ type Booking:
     seats: Int
 
 server tickets:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html:
         return form_for("POST /book", "Book seats")
 
@@ -786,7 +811,7 @@ calc board_page(card: Card) -> String:
 
 To open a form with nothing filled in, leave the values out: `form_for(move_card, "Move")` or `form_for("POST /save", "Save")`. Text starts empty; a number, a `Bool` and a choice of variants must be filled in before the browser sends the form, and a choice opens on no variant, so nothing is picked on the person's behalf. Use it for a form that creates something, and the form with values for editing what exists. The server checks what arrives against the record's types and `where` refinements either way. The record, and a choice among its fields, may be declared in another module and imported, as `import "./kinds" use Card`.
 
-`form_for(move_card, ...)` needs an action whose input is one record, and posts to `/actions/move_card`. `button_for(action, value, label)` is a single button that posts `value` as the action's input, in hidden fields: either the action's one input record, or its one input of a form type, such as `archive_card(card: Int)`. Both forms carry a hidden `corvid_csrf` field. The page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script, the field stays empty and a signed-in action refuses the post. `corvid_csrf` and `corvid_form` are reserved, so no action input may use either name. A form submitted without the page script gets a page back: `303` to the page it came from when the action succeeds, or a page naming the refused field or the error, with a link back.
+`form_for(move_card, ...)` needs an action whose input is one record, and posts to `/actions/move_card`. `button_for(action, value, label)` is a single button that posts `value` as the action's input, in hidden fields: either the action's one input record, or its one input of a form type, such as `archive_card(card: Int)`. Both forms carry a hidden `corvid_csrf` field. The page script fills it from the `corvid_csrf` cookie on submit, and the server checks it like the header. Without the script, the field stays empty and a signed-in action refuses the post. `corvid_csrf`, `corvid_form` and `corvid_back` are reserved, so no action input may use any of them. A form drawn again after a refusal carries the page it first came from in `corvid_back`, so that once it is corrected and accepted the person is returned to that page. A form submitted without the page script gets a page back: `303` to the page it came from when the action succeeds, or a page naming the refused field or the error, with a link back.
 
 Every action says who may call it, after its return type. There is no default, and leaving it out is an error that lists the four forms:
 
@@ -907,6 +932,9 @@ prompt answer(topic: String) -> Stream<String>:
 traces: none
 
 server help:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html:
         return ui.page("Help", [ui.stream_text("Answer", "/answer")])
 
@@ -947,6 +975,9 @@ prompt answer(topic: String) -> Stream<String>:
 traces: none
 
 server notes:
+    timeout: 30s
+    page language: "en"
+
     route GET "/" -> html:
         return ui.page("Notes", [ui.link("Open workspace", "/notes/workspace")])
 
@@ -1438,7 +1469,7 @@ const receipt = await client.upload<ImportReceipt>("/orders/import", file, (load
 console.log(receipt.filename, receipt.bytes);
 ```
 
-The loop yields one order update per `chunk` and ends on `completed`. Catch a rejected iteration to show an error alongside any updates already received. To handle terminal events individually, iterate the generated `api.route("GET /orders/activity")` and switch on `event.kind`. Call `controller.abort()` when the user cancels. Create a fresh controller for a retry. The upload promise resolves when the server sends its receipt. A search can use the same cancellation mechanism through `client.request<OrderPage>("GET", path, undefined, controller.signal)`. With React, pass the signal from `useCorvidPaginated((cursor, signal) => ...)` to the page request. Its `reset()` discards accumulated items and starts a fresh first page. An older response arriving afterward cannot append items or replace the new error state.
+The loop yields one order update per `chunk` and ends on `completed`. Catch a rejected iteration to show an error alongside any updates already received. To handle terminal events individually, iterate the generated `api.route("GET /orders/activity")` and switch on `event.kind`. Call `controller.abort()` when the user cancels. Create a fresh controller for a retry. The upload promise resolves when the server sends its receipt. If the route answers a `Result`, pass the status of its returned error last, `client.upload<...>(path, file, onProgress, signal, 422)`, to receive the `Err` as a value; without it, the `Err` is thrown as a `CorvidError`. `client.request` takes the same last value. The status is `422`, or `409` for a `Conflict`. When cases of the error name statuses of their own with `@status`, pass every one as a list, `[404, 422]`. A search can use the same cancellation mechanism through `client.request<OrderPage>("GET", path, undefined, controller.signal)`. With React, pass the signal from `useCorvidPaginated((cursor, signal) => ...)` to the page request. Its `reset()` discards accumulated items and starts a fresh first page. An older response arriving afterward cannot append items or replace the new error state.
 
 ## Display a live board in Corvid
 

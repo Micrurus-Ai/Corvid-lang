@@ -62,6 +62,10 @@ pub struct RunnerRoute {
     /// as checked, by the rule `corvid serve` answers from, with each
     /// case's own status.
     pub returned_error: Option<corvid_runtime::action_status::ReturnedErrorStatus>,
+    /// How long a request to it may run (`timeout:`): its own, or its
+    /// server's, or for an action the one every server declares, by the
+    /// rule the checker and `corvid serve` read (`corvid_ast::RequestLimit`).
+    pub limit: corvid_ast::RequestLimit,
 }
 
 /// A `live` declaration, as the runner evaluates it: the delivered table's
@@ -238,29 +242,70 @@ impl RunnerRoute {
     }
 }
 
+/// Why a built server refuses a route or an action, and whether
+/// `corvid serve` runs it, so the build's refusal points to `corvid serve`
+/// only where it does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerRefusal {
+    /// The route or action, by its name, and what about it is refused.
+    pub reason: String,
+    /// Whether `corvid serve` runs it as written.
+    pub runs_under_corvid_serve: bool,
+}
+
+impl ServerRefusal {
+    /// A refusal of what `corvid serve` runs.
+    pub fn served_by_corvid_serve(reason: String) -> Self {
+        ServerRefusal { reason, runs_under_corvid_serve: true }
+    }
+}
+
 /// The program's routes, in declaration order, then its actions, or why
 /// each one native code cannot serve yet cannot, by its name: what `corvid
 /// build --target=server` refuses rather than serve differently from
 /// `corvid serve`.
-pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
+pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<ServerRefusal>> {
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
+    // Whether a type has a native JSON form is judged on the program native
+    // code lowers, with the language's own types already its records and
+    // sum types, so the table and lowering answer from one program. What
+    // the table says and serves (names, forms, how an error answers) is
+    // read from the program as the author wrote it.
+    let mut judged = ir.clone();
+    let _ = crate::native_program::rewrite_types(&mut judged);
     let mut routes = Vec::new();
     let mut refused = Vec::new();
     for server in &ir.servers {
         for route in &server.routes {
             let label = format!("{} {}", method_name(route.method), route.path);
-            match runner_route(ir, route, &plain) {
-                // A page is written in its server's language.
-                Ok(runner) => routes.push(RunnerRoute { page_language: server.page_language.clone(), ..runner }),
-                Err(reason) => refused.push(format!("route `{label}`: {reason}")),
+            match runner_route(ir, route, &judged, &plain) {
+                // A page is written in its server's language, and a
+                // request runs under its own limit or its server's.
+                Ok(runner) => routes.push(RunnerRoute {
+                    page_language: server.page_language.clone(),
+                    limit: corvid_ast::RequestLimit::for_route(server.timeout.as_ref(), route.timeout.as_ref()),
+                    ..runner
+                }),
+                Err(reason) => refused.push(ServerRefusal::served_by_corvid_serve(format!("route `{label}`: {reason}"))),
             }
         }
     }
     for action in &ir.actions {
-        match runner_action(ir, action, &plain) {
-            Ok(runner) => routes.push(runner),
-            Err(reason) => refused.push(format!("action `{}`: {reason}", action.name)),
+        if let Some(reason) = file_taken_by_action(ir, action) {
+            refused.push(ServerRefusal { reason: format!("action `{}`: {reason}", action.name), runs_under_corvid_serve: false });
+            continue;
+        }
+        match runner_action(ir, action, &judged, &plain) {
+            // Every server answers the action, so it runs under the limit
+            // they declare unless it declares its own; the checker refuses
+            // servers that disagree under an action that does not.
+            Ok(runner) => routes.push(RunnerRoute {
+                limit: corvid_ast::RequestLimit::for_action(ir.servers.iter().map(|server| server.timeout.as_ref()), action.timeout.as_ref())
+                    .unwrap_or(corvid_ast::RequestLimit::Undeclared),
+                ..runner
+            }),
+            Err(reason) => refused.push(ServerRefusal::served_by_corvid_serve(format!("action `{}`: {reason}", action.name))),
         }
     }
     if refused.is_empty() {
@@ -272,20 +317,26 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
 
 /// The action as the entry the runner serves at `POST /actions/<name>`, or
 /// what about it a built server does not do yet.
-fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
+fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, judged: &IrFile, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
     use corvid_types::action_input::{is_caller, whole_input_type, ACTIONS_PATH};
     let agent = ir
         .agents
         .iter()
         .find(|agent| agent.id == action.agent)
         .ok_or_else(|| "internal compiler error: the action has no lowered body".to_string())?;
+    let judged_agent = judged
+        .agents
+        .iter()
+        .find(|agent| agent.id == action.agent)
+        .ok_or_else(|| "internal compiler error: the action has no lowered body".to_string())?;
+    let encodable = |ty: &Type| crate::lowering::native_edge_answer_type(ty, &judged.types);
     if agent.params.iter().any(|param| is_caller(&param.ty)) && !action.policy.requires_auth() {
         return Err("it reads its caller but requires no sign-in".into());
     }
     // A stream is answered item by item, as a route's is.
-    let stream = match &agent.return_ty {
-        Type::Stream(item) => {
-            if !crate::native_json_encodable_type(item, &ir.types) {
+    let stream = match (&agent.return_ty, &judged_agent.return_ty) {
+        (Type::Stream(item), Type::Stream(judged_item)) => {
+            if !encodable(judged_item) {
                 return Err(format!("its stream's items, `{}`, have no native JSON form", corvid_ir::type_name_among(&ir.types, item)));
             }
             if action.approval.is_some() {
@@ -295,11 +346,11 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         }
         _ => false,
     };
-    if !stream && !crate::native_json_encodable_type(&agent.return_ty, &ir.types) {
+    if !stream && !encodable(&judged_agent.return_ty) {
         return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &agent.return_ty)));
     }
     let inputs: Vec<_> = agent.params.iter().filter(|param| !is_caller(&param.ty)).collect();
-    if let Some(param) = inputs.iter().find(|param| !crate::native_json_encodable_type(&param.ty, &ir.types)) {
+    if let Some(param) = agent.params.iter().zip(&judged_agent.params).filter(|(param, _)| !is_caller(&param.ty)).find(|(_, judged)| !encodable(&judged.ty)).map(|(param, _)| param) {
         return Err(format!("its input `{}`, `{}`, has no native JSON form", param.name, corvid_ir::type_name_among(&ir.types, &param.ty)));
     }
     let whole = whole_input_type(inputs.iter().map(|param| &param.ty));
@@ -343,15 +394,51 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         verified: None,
         media: None,
         page_language: None,
-        returned_error: returned_error(ir, &agent.return_ty),
+        returned_error: returned_error(ir, agent),
+        limit: corvid_ast::RequestLimit::Undeclared,
     })
 }
 
-/// What a returned `Err` of a handler declared to return `declared` is
-/// answered with, each case's own status included.
-fn returned_error(ir: &IrFile, declared: &Type) -> Option<corvid_runtime::action_status::ReturnedErrorStatus> {
+/// What a returned `Err` of `handler` is answered with, each case's own
+/// status included, and the input a returned refusal is said of.
+fn returned_error(ir: &IrFile, handler: &corvid_ir::IrAgent) -> Option<corvid_runtime::action_status::ReturnedErrorStatus> {
     use corvid_runtime::action_status::{cases_in, of_returned_error};
-    of_returned_error(declared, &cases_in(&ir.types))
+    of_returned_error(&handler.return_ty, &cases_in(&ir.types)).map(|answered| answered.of_request_to(ir, &handler.name))
+}
+
+/// Why no server takes `action` yet, when one of its inputs takes a file.
+/// Each server reads an action's input as JSON or as a sent form's fields,
+/// so neither has a file to give it; a route with `body Upload<Format>`
+/// takes one on both.
+fn file_taken_by_action(ir: &IrFile, action: &corvid_ir::IrAction) -> Option<String> {
+    let agent = ir.agents.iter().find(|agent| agent.id == action.agent)?;
+    agent.params.iter().filter(|param| !corvid_types::action_input::is_caller(&param.ty)).find_map(|param| {
+        file_taken_by(ir, &param.ty).map(|place| {
+            format!(
+                "its input `{}` takes a file{place}, and an action does not take a file on either server yet; a route that takes `body Upload<Format>` does",
+                param.name
+            )
+        })
+    })
+}
+
+/// Where an action's input of type `ty` takes a file (`Upload<Format>`):
+/// `Some("")` when the input is the file itself, `Some(" in `field`")`
+/// when a record it reaches holds one, `None` when it takes none.
+fn file_taken_by(ir: &IrFile, ty: &Type) -> Option<String> {
+    let is_file = |ty: &Type| ty.mentions(&|inner| matches!(inner, Type::Upload(_)));
+    if is_file(ty) {
+        return Some(String::new());
+    }
+    let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    corvid_public_json::reachable_types(ty, &types_by_id).into_iter().find_map(|record| {
+        record
+            .fields
+            .iter()
+            .chain(record.variants.iter().flat_map(|variant| variant.fields.iter()))
+            .find(|field| is_file(&field.ty))
+            .map(|field| format!(" in `{}`", field.name))
+    })
 }
 
 /// An action's form for the route table (see [`RunnerAction::form`]).
@@ -378,7 +465,12 @@ fn form_plan(ir: &IrFile, root: &Type) -> Result<String, String> {
         .map_err(|reason| format!("internal compiler error: the form has no plan: {reason}"))
 }
 
-fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
+/// `judged` is the program as native code lowers it. Lowering reads a
+/// route's request and writes its answer through the handler agent (its
+/// `body` parameter and what it returns, `lowering::route_main`), so that
+/// agent's types are the ones judged; the words name the route's, as the
+/// author wrote them.
+fn runner_route(ir: &IrFile, route: &IrRoute, judged: &IrFile, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
     let page = match route.response_kind {
         RouteResponseKind::Json | RouteResponseKind::Live => false,
         RouteResponseKind::Html => true,
@@ -400,10 +492,14 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
     };
     let handler_arguments = handler.params.len();
-    let returned_error = matches!(route.response_kind, RouteResponseKind::Json).then(|| returned_error(ir, &handler.return_ty)).flatten();
-    let stream = match &route.response_ty {
-        Type::Stream(item) => {
-            if !crate::native_json_encodable_type(item, &ir.types) {
+    let Some(judged_handler) = judged.agents.iter().find(|agent| agent.id == handler.id) else {
+        return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
+    };
+    let encodable = |ty: &Type| crate::lowering::native_edge_answer_type(ty, &judged.types);
+    let returned_error = matches!(route.response_kind, RouteResponseKind::Json).then(|| returned_error(ir, handler)).flatten();
+    let stream = match (&route.response_ty, &judged_handler.return_ty) {
+        (Type::Stream(item), Type::Stream(judged_item)) => {
+            if !encodable(judged_item) {
                 return Err(format!("its stream's items, `{}`, have no native JSON form", corvid_ir::type_name_among(&ir.types, item)));
             }
             true
@@ -413,7 +509,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     if stream && route.approval_policy.is_some() {
         return Err("a route behind `@approval` that answers a stream runs under `corvid serve` only for now".into());
     }
-    if !page && !stream && !crate::native_json_encodable_type(&route.response_ty, &ir.types) {
+    if !page && !stream && !encodable(&judged_handler.return_ty) {
         return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &route.response_ty)));
     }
     let path_fields = route
@@ -436,13 +532,13 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         Some(Type::Bytes) => Some(RunnerBody::Bytes),
         Some(body_ty) if route.form_encoded => Some(RunnerBody::Form(record_fields(ir, body_ty, plain, "form", "a form")?, form_plan(ir, body_ty)?)),
         Some(body_ty) => {
-            if !crate::native_json_encodable_type(body_ty, &ir.types) {
+            if !judged_handler.params.iter().find(|param| param.name == "body").is_some_and(|body| encodable(&body.ty)) {
                 return Err(format!("its body, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, body_ty)));
             }
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media, page_language: None, returned_error })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media, page_language: None, returned_error, limit: corvid_ast::RequestLimit::Undeclared })
 }
 
 /// The policy an upload route's runner reads its file under, or what about
@@ -539,6 +635,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 },
                 "media": route.media,
                 "page_language": route.page_language,
+                "limit": route.limit,
                 "verified": route.verified.as_ref().map(|clause| serde_json::json!({ "scheme": clause.scheme, "secret": clause.secret, "window_secs": clause.window_secs })),
                 "returned_error": route.returned_error,
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),

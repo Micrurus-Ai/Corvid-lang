@@ -52,7 +52,7 @@ pub(super) fn serve_when_asked(table: &RouteTable) {
     if std::env::var(RUN_CHECK_ENV).ok().as_deref() != Some("serve") {
         return;
     }
-    super::state::not_a_run();
+    super::state::not_a_run_from_now();
     use std::io::{BufRead, Write};
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();

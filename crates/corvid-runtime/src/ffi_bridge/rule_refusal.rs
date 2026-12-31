@@ -21,7 +21,8 @@ use crate::abi::CorvidString;
 /// # Safety
 /// `value` must be a live value of the plan's root type; `plan`,
 /// `plan_len` and `typeinfos` as for `corvid_json_decode_typed`; `before`
-/// and `after` live Corvid strings.
+/// and `after` live Corvid strings; `place` 0 or a record code
+/// generation wrote (`StopPlace::at`).
 #[no_mangle]
 pub unsafe extern "C" fn corvid_rule_refused(
     value: i64,
@@ -30,12 +31,13 @@ pub unsafe extern "C" fn corvid_rule_refused(
     typeinfos: *const *const c_void,
     before: CorvidString,
     after: CorvidString,
+    place: i64,
 ) {
     let shown = unsafe { super::typed_json::native_value_to_shown_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|error| super::native_scalar::runtime_trap(&format!("internal compiler error: a refused value does not read: {error}")))
         .to_string();
     let sentence = unsafe { format!("{}{shown}{}", borrow_corvid_string(&before), borrow_corvid_string(&after)) };
     if !super::outage::hold_runtime_error(&sentence) {
-        super::outage::stop_program(&format!("corvid: runtime error: {sentence}"), None);
+        super::rule_to_ask::stop_on_breach(&sentence, unsafe { super::stop_place::StopPlace::at(place) });
     }
 }

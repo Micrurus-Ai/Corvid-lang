@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use corvid_driver::{build_or_get_cached_native, compile_to_ir};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -196,7 +196,7 @@ fn start_native_server(
         .map_err(|diags| anyhow::anyhow!("compile diagnostics: {}", diags.len()))?;
     let compile_to_ir_ms = compile_start.elapsed().as_secs_f64() * 1000.0;
     let cache_start = Instant::now();
-    let cached = build_or_get_cached_native(&source_path, &compile_source, &ir, Some(&tools_lib))?;
+    let cached = build_or_get_cached_native_for_tests(&source_path, &compile_source, &ir, Some(&tools_lib))?;
     let cache_resolve_ms = cache_start.elapsed().as_secs_f64() * 1000.0;
     let binary = cached.path;
 

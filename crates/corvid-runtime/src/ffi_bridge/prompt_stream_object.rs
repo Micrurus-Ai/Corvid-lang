@@ -158,7 +158,8 @@ pub unsafe extern "C" fn corvid_stream_drop_payload(payload: *mut c_void) {
 /// trace slots tagged by `arg_types`; `messages_ptr` holds
 /// `message_count` Corvid strings, one per role in `message_roles`;
 /// `plan`, `plan_len` and `typeinfos` as for `corvid_json_decode_typed`,
-/// for the stream's item type, and alive as long as the program.
+/// for the stream's item type, and alive as long as the program;
+/// `image_params` a live Corvid string.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn corvid_prompt_stream_open(
@@ -202,6 +203,8 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
+    // The prompt's image parameters, as for `corvid_prompt_call_typed`.
+    image_params: CorvidString,
 ) -> *mut c_void {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
@@ -229,8 +232,17 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
     let reply_type = unsafe { read_corvid_string(reply_type) };
+    // The images go on the conversation's last user message, read and
+    // checked as the whole-answer call reads them.
+    let images = match unsafe { super::prompt_conversation::images_of(&prompt_name, &image_params, &llm_args) } {
+        Ok(images) => images,
+        Err(message) => {
+            super::outage::fail(message, None);
+            return std::ptr::null_mut();
+        }
+    };
     let conversation = unsafe {
-        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
+        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered, images)
     };
     let windows = unsafe { super::prompt_conversation::context_windows_of(&prompt_name, &context_windows) };
     let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);

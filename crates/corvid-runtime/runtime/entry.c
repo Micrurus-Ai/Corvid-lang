@@ -4,19 +4,14 @@
  * via Cranelift, signature-aware per program. That generated main
  * uses the helpers in this file to:
  *
- *   - decode argv[i+1] into typed Corvid values (parse_i64 / _f64 /
- *     _bool / string_from_cstr — the last lives in strings.c since
- *     it allocates a String descriptor)
  *   - print the entry agent's return value (print_i64 / _f64 / _string)
- *   - report arity mismatches with a clear message
  *   - register the leak-detector printer via atexit (corvid_init →
  *     atexit(corvid_on_exit))
  *
- * Parse / arity errors print a clear message and `exit(1)`.
- * The runtime overflow handler stays for arithmetic and bounds
- * violations; entry-time parse errors get their own messages because
- * they're the user's first interaction with the binary and the
- * generic "integer overflow" wording would mislead.
+ * The program's arguments are read by the Rust runtime
+ * (`corvid_entry_argument_count` and `corvid_entry_argument` in
+ * `ffi_bridge/entry_argument_exports.rs`), by the rule and in the words
+ * the interpreter uses.
  */
 
 #include <errno.h>
@@ -25,6 +20,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 extern long long corvid_alloc_count;
 extern long long corvid_release_count;
@@ -139,6 +139,17 @@ extern int corvid_stack_maps_dump_requested;
  * inspect what codegen emitted.
  */
 void corvid_init(void) {
+#ifdef _WIN32
+    /* A program's output is the bytes it wrote, the same on every
+     * platform and on both engines. On Windows the C library opens
+     * standard output and standard error in text mode, which writes
+     * every "\n" as "\r\n", those inside the program's own text too;
+     * the interpreter, and the Rust half of this runtime, write "\n".
+     * Binary mode writes what was given. Nothing has been written yet:
+     * this is the first call of the generated main. */
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
     atexit(corvid_on_exit);
     /* Dump-on-start if requested. The flag is a simple
      * int (not a getenv call here) so stack_maps.o doesn't need
@@ -173,75 +184,6 @@ void corvid_init(void) {
             corvid_gc_verify_mode = 0;
         }
     }
-}
-
-/* ---- arity check -------------------------------------------------- */
-
-void corvid_arity_mismatch(long long expected, long long got) {
-    fprintf(stderr,
-            "corvid: program expects %lld argument(s), got %lld\n",
-            expected, got);
-    exit(2);
-}
-
-/* ---- parse helpers ------------------------------------------------ */
-
-long long corvid_parse_i64(const char* s, long long argv_index) {
-    if (s == NULL) {
-        fprintf(stderr,
-                "corvid: argv[%lld] is missing — expected Int\n",
-                argv_index);
-        exit(1);
-    }
-    char* end = NULL;
-    errno = 0;
-    long long n = strtoll(s, &end, 10);
-    if (errno != 0 || end == s || *end != '\0') {
-        fprintf(stderr,
-                "corvid: cannot parse argv[%lld] = \"%s\" as Int\n",
-                argv_index, s);
-        exit(1);
-    }
-    return n;
-}
-
-double corvid_parse_f64(const char* s, long long argv_index) {
-    if (s == NULL) {
-        fprintf(stderr,
-                "corvid: argv[%lld] is missing — expected Float\n",
-                argv_index);
-        exit(1);
-    }
-    char* end = NULL;
-    errno = 0;
-    double v = strtod(s, &end);
-    if (errno != 0 || end == s || *end != '\0') {
-        fprintf(stderr,
-                "corvid: cannot parse argv[%lld] = \"%s\" as Float\n",
-                argv_index, s);
-        exit(1);
-    }
-    return v;
-}
-
-/* Returns 0 (false) or 1 (true). Accepts case-insensitive
- * "true"/"false" and "1"/"0". Anything else is an error.
- */
-char corvid_parse_bool(const char* s, long long argv_index) {
-    if (s != NULL) {
-        if (strcmp(s, "true") == 0 || strcmp(s, "True") == 0
-            || strcmp(s, "TRUE") == 0 || strcmp(s, "1") == 0) {
-            return 1;
-        }
-        if (strcmp(s, "false") == 0 || strcmp(s, "False") == 0
-            || strcmp(s, "FALSE") == 0 || strcmp(s, "0") == 0) {
-            return 0;
-        }
-    }
-    fprintf(stderr,
-            "corvid: cannot parse argv[%lld] = \"%s\" as Bool (expected true / false / 1 / 0)\n",
-            argv_index, s ? s : "(null)");
-    exit(1);
 }
 
 /* ---- print helpers ----------------------------------------------- */

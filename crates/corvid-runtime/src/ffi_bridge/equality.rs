@@ -39,6 +39,40 @@ pub unsafe extern "C" fn corvid_map_keys_equal(kind: i64, a: u64, b: u64) -> i64
     i64::from(a == b || unsafe { slots_equal(a, b) })
 }
 
+/// A native map key's hash, agreeing with how the map compares its keys
+/// ([`corvid_map_keys_equal`], and `corvid_string_eq` for a `String`): two
+/// keys it calls equal hash alike, so the map's index finds a key with one
+/// probe and confirms it by that comparison.
+///
+/// The hash is seeded once per process at random, so keys sent by a caller
+/// cannot be chosen to collide and make every lookup slow. A map's order
+/// is its entries', never its index's, so the seed changes no answer.
+/// `Bytes`, `Secret` and `Tensor` keys hash by their kind alone, as
+/// [`structural_hash`] hashes them, since they compare in constant time or
+/// by their whole contents.
+///
+/// # Safety
+/// `key` must be a live native value of the key kind.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_map_key_hash(kind: i64, key: u64) -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    static SEED: std::sync::OnceLock<std::collections::hash_map::RandomState> = std::sync::OnceLock::new();
+    let mut state = SEED.get_or_init(std::collections::hash_map::RandomState::new).build_hasher();
+    if kind == Layout::Int as i64 || kind == Layout::Bool as i64 {
+        state.write_u64(key);
+    } else if kind == Layout::String as i64 {
+        // SAFETY: a `String` key is a live string descriptor, which
+        // `CorvidString` wraps without owning (it has no `Drop`).
+        let text: crate::abi::CorvidString = unsafe { std::mem::transmute(key) };
+        state.write(unsafe { text.as_str() }.as_bytes());
+    } else {
+        state.write_u32(kind as u32);
+        // SAFETY: as the caller promises, `key` is a live value of `kind`.
+        unsafe { text_scalar_hash(kind as u32, key, &mut state) };
+    }
+    state.finish()
+}
+
 fn text_scalar_equality(kind: u32) -> Option<unsafe fn(u64, u64) -> bool> {
     Some(match kind {
         k if k == Layout::Decimal as u32 => super::decimal::slots_equal,
@@ -51,6 +85,9 @@ fn text_scalar_equality(kind: u32) -> Option<unsafe fn(u64, u64) -> bool> {
         k if k == Layout::Bytes as u32 => super::bytes::slots_equal,
         k if k == Layout::Secret as u32 => super::secret_object::slots_equal,
         k if k == Layout::Tensor as u32 => super::tensor_object::slots_equal,
+        k if k == Layout::DbHandle as u32 => super::db_handle_object::slots_equal,
+        k if k == Layout::JsonValue as u32 => super::json_value_object::slots_equal,
+        k if k == Layout::JsonBuilder as u32 => super::json_builder_object::slots_equal,
         _ => return None,
     })
 }

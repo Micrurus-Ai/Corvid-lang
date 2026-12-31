@@ -191,6 +191,45 @@ fn a_built_server_reads_and_writes_rows_as_corvid_serve_does() {
     assert_eq!(built, served, "the built server answers as corvid serve does");
 }
 
+/// A durable job's writes leave a record in their table's own database
+/// (`corvid_runtime::tables::JOB_RECORD_TABLE`), a table Corvid keeps and
+/// no program declares. A database that holds it, with a record in it, is
+/// one both servers start on and answer from as before, and planning a
+/// migration against the source writes nothing for it.
+#[test]
+fn a_job_s_record_table_in_the_database_is_corvid_s_own() {
+    let with_records = |dir: &Path| {
+        let connection = rusqlite::Connection::open(dir.join("desk.sqlite")).unwrap();
+        connection.execute_batch(&corvid_runtime::tables::create_job_record_table_sql()).unwrap();
+        connection
+            .execute(
+                &format!("INSERT INTO \"{}\" (\"job\", \"label\", \"outcome\") VALUES ('job-1', '0/table:Ticket.add', '{{}}')", corvid_runtime::tables::JOB_RECORD_TABLE),
+                [],
+            )
+            .unwrap();
+    };
+    let served_dir = project(DESK);
+    migrate(served_dir.path());
+    with_records(served_dir.path());
+    let built_dir = project(DESK);
+    migrate(built_dir.path());
+    with_records(built_dir.path());
+    build(built_dir.path());
+
+    let (_served, served_addr) = start_served(served_dir.path());
+    let (_built, built_addr) = start_built(built_dir.path());
+    let served = a_morning_at_the_desk(&served_addr);
+    assert_eq!(served[1], (200, serde_json::json!("ticket 1: Printer jams")), "corvid serve answers as before: {served:?}");
+    assert_eq!(a_morning_at_the_desk(&built_addr), served, "the built server answers as corvid serve does");
+
+    // A new plan has nothing to write: the record table is not the source's.
+    let migrations = |dir: &Path| std::fs::read_dir(dir.join("migrations")).map(|entries| entries.count()).unwrap_or(0);
+    let before = migrations(built_dir.path());
+    let (planned, said) = corvid(built_dir.path(), &["migrate", "plan", "main.cor"]);
+    assert!(planned, "{said}");
+    assert_eq!(migrations(built_dir.path()), before, "no migration is planned for Corvid's own table: {said}");
+}
+
 /// The three refusals `corvid serve` starts with (`serve_missing_tables.rs`),
 /// from a built server, with its own name: no migration applied; a table
 /// declared after the database was migrated; a column added in the source
@@ -413,5 +452,20 @@ fn both_servers_refuse_a_postgres_database_changed_by_hand_in_the_same_words() {
         let (_built, addr) = start_built(dir.path());
         assert_eq!(send(&addr, "GET", "/notes/a", ""), (200, serde_json::json!("no note a")));
     }
+
+    // The database is as its migrations made it, and the program changed:
+    // a query was added that needs an index. The refusal once said that
+    // the database had been changed, and named the compiler's own handler.
+    std::fs::write(
+        dir.path().join("main.cor"),
+        format!("{POSTGRES_DESK}
+    route GET \"/about/{{text}}\" -> json Int:
+        return Note.where(note -> note.text == path.text).count()
+"),
+    )
+    .unwrap();
+    let served = refused_served_start(dir.path());
+    let said = sentence(&served, "corvid serve");
+    assert!(said.contains("table `Note` has no index on (text), which the queries in `GET /about/{text}` need; if the program changed since its last migration, run `corvid migrate plan`"), "{served}");
     admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
 }

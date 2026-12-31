@@ -54,7 +54,7 @@ impl Runtime {
         let speaker = match provider {
             "openai" => crate::llm::providers::provider_named("openai")
                 .and_then(|provider| provider.key_from_env())
-                .map(|key| Arc::new(OpenAiSpeaker::new(key, model_id)) as Arc<dyn Speaker>),
+                .map(|key| Arc::new(OpenAiSpeaker::new(key, model_id).trusting(&self.http_trust)) as Arc<dyn Speaker>),
             _ => None,
         };
         models.insert(
@@ -89,6 +89,7 @@ impl Runtime {
         let call = MediaCall {
             label,
             kind: "speech",
+            paid: super::paid_calls::PaidCall::Speech,
             identity: model.identity(),
             inputs: vec![serde_json::json!({ "text": text })],
             backend: format!("{}:{}", model.provider, model.model_id),
@@ -135,7 +136,7 @@ impl OpenAiSpeaker {
             api_key: api_key.into(),
             model: model.into(),
             base_url: crate::rag::OPENAI_EMBEDDING_BASE.to_string(),
-            client: reqwest::Client::builder().timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default(),
+            client: provider_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
 
@@ -143,6 +144,18 @@ impl OpenAiSpeaker {
         self.base_url = base_url.into();
         self
     }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = provider_client(trust);
+        self
+    }
+}
+
+/// The client a speech provider is called with.
+fn provider_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust.client_builder().timeout(std::time::Duration::from_secs(300)).build().expect("reqwest client builds with default config")
 }
 
 impl Speaker for OpenAiSpeaker {
@@ -156,9 +169,9 @@ impl Speaker for OpenAiSpeaker {
                 .json(&serde_json::json!({ "model": self.model, "voice": voice, "input": text, "response_format": format.name }))
                 .send()
                 .await
-                .map_err(|error| format!("the request to the provider failed: {}", crate::http_redact::redacted(error)))?;
+                .map_err(|error| crate::http_trust::refused_or(error, "POST", |error| format!("the request to the provider failed: {error}")))?;
             let status = response.status();
-            let body = response.bytes().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::http_redact::redacted(error)))?;
+            let body = response.bytes().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::library_error::message(&error)))?;
             if !status.is_success() {
                 return Err(format!("the provider answered HTTP {status}: {}", String::from_utf8_lossy(&body)));
             }

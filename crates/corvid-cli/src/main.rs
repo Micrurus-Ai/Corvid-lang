@@ -33,6 +33,11 @@
 // act_cmd.rs). Refused here, where it is a warning nobody reads.
 #![deny(unreachable_patterns)]
 
+// `say!`: the one way a server's log line is written, with every secret in
+// it replaced (`corvid_runtime::log_line`).
+#[macro_use(say)]
+extern crate corvid_runtime;
+
 mod answers_cmd;
 mod abi_cmd;
 mod app_cmd;
@@ -45,7 +50,6 @@ mod auth_cmd;
 mod bench_cmd;
 mod beta_cmd;
 mod bind_cmd;
-mod web_assets;
 mod build_cmd;
 mod bundle_cmd;
 mod capsule_cmd;
@@ -70,7 +74,6 @@ mod lineage_cmd;
 mod lineage_input;
 mod migrate_cmd;
 mod migrate_plan_cmd;
-mod missing_tables;
 mod migrate_postgres;
 mod migrate_rekey_cmd;
 mod migrate_sqlite;
@@ -94,6 +97,8 @@ mod act_run;
 mod action_calls;
 mod host_tools;
 mod jobs_actions;
+#[cfg(windows)]
+mod job_object;
 mod native_jobs;
 mod request_text;
 mod serve_auth;
@@ -146,7 +151,7 @@ fn main_impl() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::from(2)
+            ExitCode::from(corvid_driver::refused::exit_status(&e))
         }
     }
 }

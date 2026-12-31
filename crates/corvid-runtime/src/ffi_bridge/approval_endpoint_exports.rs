@@ -212,7 +212,7 @@ impl<'a> Deciding<'a> {
     /// Start this runner again for the held request, and read what it said:
     /// its exit, its standard output and its grant lines. What it spent is
     /// kept for [`DecisionServer::charge_run`].
-    fn run_held(&self, run: &HeldRun) -> Result<(std::process::ExitStatus, String, Vec<String>), String> {
+    fn run_held(&self, run: &HeldRun) -> Result<HeldRan, String> {
         use std::io::Write;
         use std::process::{Command, Stdio};
         let exe = std::env::current_exe().map_err(|error| format!("the runner could not find itself: {error}"))?;
@@ -229,25 +229,67 @@ impl<'a> Deciding<'a> {
         if let Some(mut stdin) = child.stdin.take() {
             let _ = writeln!(stdin, "{line}");
         }
-        let output = child.wait_with_output().map_err(|error| format!("the held request's run was lost: {error}"))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        // Both pipes are read as the run writes them, while its time is
+        // watched here.
+        let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                if let Some(mut pipe) = pipe {
+                    let _ = pipe.read_to_end(&mut seen);
+                }
+                seen
+            })
+        };
+        let stdout_reader = read(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>));
+        let stderr_reader = read(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn std::io::Read + Send>));
+        // The run stops itself at its route's limit. One that has not
+        // stopped a moment after it is stopped here: this runner started
+        // it, and the server that started this runner holds it only to the
+        // widest limit any route declares, which may be none.
+        let limit = self.table.held_entry_of(&run.handler).map_or(corvid_ast::RequestLimit::Undeclared, |entry| entry.limit);
+        let bound = crate::request_limit::duration(limit).map(|limit| limit + crate::request_limit::RUNNER_STOP_GRACE);
+        let started = std::time::Instant::now();
+        let (status, stopped_late) = loop {
+            match child.try_wait().map_err(|error| format!("the held request's run was lost: {error}"))? {
+                Some(status) => break (status, None),
+                None if bound.is_some_and(|bound| started.elapsed() >= bound) => {
+                    let _ = child.kill();
+                    let status = child.wait().map_err(|error| format!("the held request's run was lost: {error}"))?;
+                    say!("corvid: the approved run of `{}` did not stop itself at its request's limit, so it was stopped", run.handler);
+                    break (status, limit.seconds());
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        };
+        let stdout = String::from_utf8_lossy(&stdout_reader.join().unwrap_or_default()).into_owned();
+        let stderr = stderr_reader.join().unwrap_or_default();
         // What the run logged is this runner's log too; the lines that speak
         // to a server are its own and stay out of it.
         let mut grants = Vec::new();
-        for line in String::from_utf8_lossy(&output.stderr).lines() {
+        for line in String::from_utf8_lossy(&stderr).lines() {
             if let Some(seen) = line.strip_prefix(GRANT_LINE) {
                 grants.push(seen.to_string());
             } else if let Some(spent) = line.strip_prefix(SPENT_LINE) {
                 match serde_json::from_str(spent) {
                     Ok(spent) => *self.spent.lock().unwrap() = Some(spent),
-                    Err(error) => eprintln!("corvid: what the approved run spent does not read ({error}): {spent}"),
+                    Err(error) => say!("corvid: what the approved run spent does not read ({error}): {spent}"),
                 }
             } else if ![RUN_LINE, ANSWER_LINE, RETURNED_ERROR_LINE, ACTIVITY_LINE].iter().any(|said| line.starts_with(said)) {
-                eprintln!("{line}");
+                say!("{line}");
             }
         }
-        Ok((output.status, stdout, grants))
+        Ok(HeldRan { status, stdout, grants, stopped_late })
     }
+}
+
+/// What a held request's run did: how it ended, what it wrote, the grants
+/// it saw, and the limit it was stopped at here, when it did not stop
+/// itself.
+struct HeldRan {
+    status: std::process::ExitStatus,
+    stdout: String,
+    grants: Vec<String>,
+    stopped_late: Option<u64>,
 }
 
 /// A decision begun by this run, with the decider that began it, which is
@@ -363,12 +405,13 @@ impl DecisionServer for Deciding<'_> {
             handler: held.agent.clone(),
             arguments,
             granted: approver.calls().to_vec(),
+            decided_by: approver.roles().clone(),
             next_id: approver.next_id().to_string(),
             check: false,
             kept,
             record_key: held.record_key.clone(),
         };
-        let (status, stdout, grants) = match self.run_held(&run) {
+        let HeldRan { status, stdout, grants, stopped_late } = match self.run_held(&run) {
             Ok(ran) => ran,
             Err(cause) => {
                 self.log_internal("approved execution", "held_run_failed", &cause);
@@ -382,6 +425,11 @@ impl DecisionServer for Deciding<'_> {
             if let Some(outcome) = stdout.lines().find_map(|line| serde_json::from_str::<HeldOutcome>(line).ok()) {
                 return Ran::Answered { encoded: Ok(outcome.answered), returned_error: outcome.returned_error, page_status: outcome.page_status };
             }
+        }
+        // A run stopped here at its limit is answered with the sentence it
+        // would have stopped itself with.
+        if let Some(seconds) = stopped_late {
+            return Ran::Failed { detail: crate::request_limit::late_sentence(seconds) };
         }
         // The run reached a call its record does not hold, before its last
         // approved step, and was stopped there; the decision says so, as
@@ -404,11 +452,11 @@ impl DecisionServer for Deciding<'_> {
         decisions::decided(status, detail, result, page)
     }
 
-    fn reviewed(&self, id: &str, reviewer: &str, approved: bool) {
+    fn reviewed(&self, id: &str, reviewer: &str, decision: crate::approval_activity::Reviewed) {
         if let Err(error) = super::action_endpoint_exports::activity_store()
-            .and_then(|store| crate::approval_activity::reviewed(&store, id, reviewer, approved, now_ms()).map_err(|error| error.to_string()))
+            .and_then(|store| crate::approval_activity::reviewed(&store, id, reviewer, decision, now_ms()).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
@@ -416,7 +464,7 @@ impl DecisionServer for Deciding<'_> {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::waits_for_next_step(&store, id, next_id).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
@@ -424,7 +472,7 @@ impl DecisionServer for Deciding<'_> {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::ran_after_approval(&store, id, ran, now_ms()).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
@@ -433,12 +481,12 @@ impl DecisionServer for Deciding<'_> {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::charge_run(&store, id, &spent).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
     fn log_internal(&self, route: &str, code: &str, cause: &str) {
-        eprintln!("corvid: {route} failed ({code}): {cause}");
+        say!("corvid: {route} failed ({code}): {cause}");
     }
 }
 
@@ -455,8 +503,8 @@ impl Deciding<'_> {
             return Err(changed(format!("`{agent}` now takes {takes} arguments, not {}", held.arguments.len())));
         }
         let arguments = held.arguments.iter().map(crate::kept_uploads::as_run_argument).collect();
-        let run = HeldRun { handler: agent.clone(), arguments, granted: Vec::new(), next_id: String::new(), check: true, kept: Vec::new(), record_key: None };
-        let (_, stdout, _) = self.run_held(&run).map_err(CannotRestore::Store)?;
+        let run = HeldRun { handler: agent.clone(), arguments, granted: Vec::new(), decided_by: Default::default(), next_id: String::new(), check: true, kept: Vec::new(), record_key: None };
+        let HeldRan { stdout, .. } = self.run_held(&run).map_err(CannotRestore::Store)?;
         match stdout.lines().find_map(|line| serde_json::from_str::<HeldCheck>(line).ok()) {
             Some(HeldCheck { changed: None }) => Ok(()),
             Some(HeldCheck { changed: Some(why) }) => Err(changed(format!("`{agent}`'s arguments no longer read the held values: {why}"))),

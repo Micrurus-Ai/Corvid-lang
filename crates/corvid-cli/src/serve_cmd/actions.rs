@@ -76,9 +76,11 @@ async fn run_action(
             state.ir.actions.iter().find(|declared| declared.name == endpoint.name).map_or(&[], |declared| &declared.policy.permissions);
         let ways = super::browser_form::ways_to_sign_in(&state);
         let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways };
+        // The page the form came from: for a form drawn again after a
+        // refusal, the page it was first on.
+        let back = super::browser_form::posted_back(&headers, base, &endpoint.path, &body);
         // A refused value: the form comes back with what was typed.
         let answer = if answer.status() == StatusCode::BAD_REQUEST {
-            let back = super::browser_form::back_path(&headers, base);
             match super::refused_form::answer(&state.ir, &endpoint, &body, answer, &back, &state.page_scripts).await {
                 Ok(page) => return page,
                 Err(answer) => answer,
@@ -86,7 +88,7 @@ async fn run_action(
         } else {
             answer
         };
-        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name, &facts).await;
+        return super::browser_form::page_answer(answer, back, &endpoint.name, &facts).await;
     }
     answer
 }
@@ -242,9 +244,15 @@ where
         Ok(corvid_runtime::answered_calls::Admitted::First(call)) => call,
         // A kept answer is given again, not refused, whatever it says.
         Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return with_run_header(state, &opened, replayed(kept)),
-        // A store that failed answers 500, which is not a refusal and is
-        // recorded as none.
-        Err(refusal) => return refused_call(state, &opened, refused(refusal)).await,
+        // A store that failed answers 500, and one busy for the whole wait
+        // 503 with the call not run: neither is a refusal, and neither is
+        // recorded as one.
+        Err(refusal) => {
+            if let Some(cause) = refusal.cause() {
+                super::public_failure::log_internal_failure(&format!("POST /actions/{}", endpoint.name), corvid_runtime::answered_calls::STORE_FAILED.0, cause);
+            }
+            return refused_call(state, &opened, refused(refusal)).await;
+        }
     };
     let answer = run(opened).await;
     let (parts, response_body) = answer.into_parts();
@@ -263,7 +271,7 @@ where
         body: bytes.to_vec(),
     };
     if let Err(problem) = calls.answer(&call.actor, &call.action, &call.key, &kept) {
-        eprintln!("corvid serve: an answer could not be kept for retries: {problem}");
+        say!("corvid serve: an answer could not be kept for retries: {problem}");
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))
 }
@@ -328,11 +336,19 @@ async fn execute_in_run(
     trace: serde_json::Value,
     opened: corvid_driver::Runtime,
 ) -> Response {
-    // The caller reads the reply as it comes, a stream item by item.
-    match run_with(state, endpoint, enforced, inputs, trace, None, None, opened).await {
-        Ran::Ended { response, .. } => response,
-        Ran::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
-    }
+    // The input is read, so the call's clock starts.
+    let opened = super::time_limit::limited(&opened, super::time_limit::of_handler(&state.ir, &endpoint.agent));
+    let endpoint = state.action_catalog.iter().find(|declared| declared.name == endpoint.name).cloned().expect("every call is to a declared action");
+    let label = action_label(&endpoint);
+    let (serving, enforced, runtime) = (state.clone(), enforced.cloned(), opened.clone());
+    let answering = async move {
+        // The caller reads the reply as it comes, a stream item by item.
+        match run_with(&serving, &endpoint, enforced.as_ref(), inputs, trace, None, None, runtime).await {
+            Ran::Ended { response, .. } => response,
+            Ran::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
+        }
+    };
+    super::time_limit::answer_in_time(state, &label, &opened, answering).await
 }
 
 /// [`execute`], in the call's run `opened`, with the run's fan-out
@@ -481,9 +497,15 @@ async fn run_with(
     // Recorded in the call's run, where a built server records it.
     opened.emit_host_event("action", event);
     let route = action_label(endpoint);
+    // A plain call belongs to its caller's connection: if the caller leaves
+    // before it is answered, this run is dropped at its next step and the
+    // record says so. A run with a receipt, and a durable job's, are bound
+    // to the person, not to a connection.
+    let plain_call = progress.is_none() && job.is_none();
+    let until_answered = super::activity_log::UntilAnswered::watch(state, activity.as_deref().filter(|_| plain_call), &route);
     // Kept until the call is answered: the same request sent meanwhile
     // waits, then joins the approval this run reaches.
-    let (joined, _running) = match start_or_join(state, enforced, endpoint.approval.as_ref(), &route, &args).await {
+    let (joined, _running) = match start_or_join(state, &opened, enforced, endpoint.approval.as_ref(), &route, &args).await {
         Ok(running) => (None, running),
         Err(stopped) => (Some(stopped), None),
     };
@@ -575,16 +597,23 @@ async fn run_with(
                 let keeps = heard.clone();
                 Box::new(move |item: &serde_json::Value| keeps.lock().unwrap().kept.keep(item)) as super::route_stream::OnStreamItem
             });
-            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, on_item, Some(on_end), cancel_asked.clone());
+            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, on_item, Some(on_end), cancel_asked.clone(), runtime.request_stop().cloned());
             (response, RunEnd::WithStream(heard))
         }
         // The action ran and refused: `finish` answers with the status its
         // declared error type gives, as it answers a route's.
-        outcome => (finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, false, reply, route), RunEnd::Returned(ended)),
+        // An action's input is its request's body, however it was sent.
+        outcome => (
+            finish(outcome, corvid_public_json::refused_input::Sent::ActionParameter, None, RouteResponseKind::Json, &state.page_scripts, None, false, reply, route, None),
+            RunEnd::Returned(ended),
+        ),
     };
-    if returned_error {
+    // A returned refusal is drawn as a refused input is, not as an error
+    // the action returned.
+    if returned_error && response.extensions().get::<super::reply::AnsweredAsRefusedInput>().is_none() {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
+    until_answered.answered();
     Ran::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }
 
@@ -612,7 +641,7 @@ fn decode_input(
             } else {
                 corvid_public_json::sent_json::SentJson::read(body).map_err(|e| bad_request("invalid_json", &e.to_string()))?
             };
-            sent.reading(|json| crate::action_calls::json_input_or_refusal(endpoint, json, types_by_id, rules))
+            crate::action_calls::sent_json_input_or_refusal(endpoint, &sent, types_by_id, rules)
                 .map_err(|refused| super::plain_answers::json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text()))
         }
         "application/x-www-form-urlencoded" => {

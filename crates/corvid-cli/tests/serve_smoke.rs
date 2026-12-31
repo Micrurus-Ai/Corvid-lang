@@ -25,20 +25,34 @@ fn corvid_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_corvid"))
 }
 
+/// How long a request may take to be answered. The first request to use a
+/// project's Python can wait for Python, on a machine that is also running
+/// other tests.
+const ANSWER_WAIT: Duration = Duration::from_secs(60);
+
+/// The whole answer on `stream`. A request that gets none says why (the
+/// wait ran out, or the connection was closed or reset), after how long and
+/// with how much of the answer read.
+fn whole_answer(mut stream: TcpStream) -> String {
+    stream.set_read_timeout(Some(ANSWER_WAIT)).expect("the read timeout is set");
+    let asked = std::time::Instant::now();
+    let mut raw = Vec::new();
+    if let Err(error) = stream.read_to_end(&mut raw) {
+        panic!("no whole answer after {:?}: {error} ({:?}); read so far: {:?}", asked.elapsed(), error.kind(), String::from_utf8_lossy(&raw));
+    }
+    String::from_utf8(raw).expect("the answer is UTF-8")
+}
+
 /// Minimal HTTP/1.1 GET over a raw socket. Returns `(status, body)`.
 /// Uses `Connection: close` so the whole response arrives before EOF.
 fn http_get(port: u16, path: &str) -> Option<(u16, String)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .ok()?;
     write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
     )
     .ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
+    let raw = whole_answer(stream);
     let status: u16 = raw
         .lines()
         .next()?
@@ -56,7 +70,6 @@ fn http_get_with_headers(
     headers: &[(String, String)],
 ) -> Option<(u16, String)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut request =
         format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
     for (name, value) in headers {
@@ -64,8 +77,7 @@ fn http_get_with_headers(
     }
     request.push_str("\r\n");
     stream.write_all(request.as_bytes()).ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
+    let raw = whole_answer(stream);
     let status: u16 = raw.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
     let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
     Some((status, body))
@@ -75,16 +87,12 @@ fn http_get_with_headers(
 /// body)` — for exercising session-authenticated routes.
 fn http_get_with_cookie(port: u16, path: &str, cookie: &str) -> Option<(u16, String)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .ok()?;
     write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: localhost\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n"
     )
     .ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
+    let raw = whole_answer(stream);
     let status: u16 = raw
         .lines()
         .next()?
@@ -99,9 +107,6 @@ fn http_get_with_cookie(port: u16, path: &str, cookie: &str) -> Option<(u16, Str
 /// Minimal HTTP/1.1 POST over a raw socket. Returns `(status, body)`.
 fn http_post(port: u16, path: &str, json_body: &str) -> Option<(u16, String)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .ok()?;
     let body_bytes = json_body.as_bytes();
     write!(
         stream,
@@ -110,8 +115,7 @@ fn http_post(port: u16, path: &str, json_body: &str) -> Option<(u16, String)> {
     )
     .ok()?;
     stream.write_all(body_bytes).ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
+    let raw = whole_answer(stream);
     let status: u16 = raw
         .lines()
         .next()?
@@ -132,7 +136,6 @@ fn http_post_with_headers(
     headers: &[(String, String)],
 ) -> Option<(u16, String)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let body_bytes = json_body.as_bytes();
     let mut req = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -144,8 +147,7 @@ fn http_post_with_headers(
     req.push_str("\r\n");
     stream.write_all(req.as_bytes()).ok()?;
     stream.write_all(body_bytes).ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
+    let raw = whole_answer(stream);
     let status: u16 = raw.lines().next()?.split_whitespace().nth(1)?.parse().ok()?;
     let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
     Some((status, body))
@@ -186,6 +188,7 @@ fn reviewer_serve_env(data_dir: &std::path::Path) -> Vec<(String, String)> {
         ("CORVID_CSRF_SECRET".into(), TEST_CSRF_SECRET.into()),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID".into(), "test-client-id".into()),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET".into(), "test-client-secret".into()),
+        ("CORVID_PUBLIC_URL".into(), "http://localhost".into()),
     ]
 }
 
@@ -363,6 +366,7 @@ fn reference_apps_serve_their_schema_route() {
                 .arg("--listen")
                 .arg("127.0.0.1:0")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "reference-client-id")
+                .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
                 .env(
                     "CORVID_OAUTH_GOOGLE_CLIENT_SECRET",
                     "reference-client-secret",
@@ -1644,6 +1648,7 @@ server secure_api:
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .current_dir(repo_root())
             .stderr(std::process::Stdio::piped()),
@@ -1743,6 +1748,7 @@ fn a_route_stream_sends_typed_items_and_a_sanitized_failure() {
             .args(["--mode", "real", "--listen"])
             .arg("127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_HTTP_ALLOW", "api.example.com")
             .current_dir(repo_root())
@@ -2220,6 +2226,7 @@ server ping_api:
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .current_dir(repo_root())
             .stderr(std::process::Stdio::piped()),
@@ -2441,6 +2448,7 @@ server admin_api:
             .arg("127.0.0.1:0")
             .env("CORVID_SERVE_DATA_DIR", &data_dir)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .current_dir(repo_root())
             .stderr(std::process::Stdio::piped()),
@@ -3677,7 +3685,8 @@ server forms:
         if status == 200 {
             // The route's text is a part of a page, sent as a whole page.
             let page = response.text().await.unwrap();
-            assert!(page.ends_with("<body><main>milk & tea</main></body></html>"), "{page}");
+            let notice = corvid_runtime::page_look::NOTICE_REGION;
+            assert!(page.ends_with(&format!("<body><main>{notice}milk & tea</main></body></html>")), "{page}");
         }
     }
 }

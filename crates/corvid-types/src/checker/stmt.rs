@@ -149,7 +149,9 @@ impl<'a> Checker<'a> {
                                 TypeErrorKind::OperandWithoutSource { expected: self.type_name(&expected) },
                                 operand,
                             ),
-                            None if self.only_effects_differ(&expected, &got) => TypeError::new(
+                            // Two types with one name are told apart, as an
+                            // argument's are.
+                            None if self.only_effects_differ(&expected, &got) || self.same_name_apart(&expected, &got).is_some() => TypeError::new(
                                 self.mismatch(&expected, &got, "the value returned".into()),
                                 *span,
                             ),

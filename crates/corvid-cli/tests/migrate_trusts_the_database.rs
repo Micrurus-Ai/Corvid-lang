@@ -55,7 +55,7 @@ fn a_deleted_database_is_migrated_again_from_the_start() {
     let (ok, said, noted) = migrate(dir.path(), &["status"]);
     assert!(ok, "{said}");
     assert_eq!(first_line(&said), "1 migration still to apply to desk.sqlite: 001_create_ticket.sql; run `corvid migrate up`");
-    assert!(noted.contains("lists 1 migration as applied, but the database holds no tables") && noted.contains("state.json"), "{noted}");
+    assert!(noted.starts_with("note: this database is empty, so it starts from the first migration; ") && noted.contains("state.json` lists 1 migration as applied to an earlier database, and is not used"), "{noted}");
 
     // And `up` applies it again: the table is back.
     let (ok, said, _) = migrate(dir.path(), &["up"]);

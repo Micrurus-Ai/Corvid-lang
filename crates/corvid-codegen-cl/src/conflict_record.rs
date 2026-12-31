@@ -24,20 +24,23 @@ use corvid_types::{Type, CONFLICT_RECORD_IDS, CONFLICT_TYPE_ID};
 /// Rewrite every `Conflict<Row>` in `ir` as its sum type, and declare one
 /// per distinct row type. Which cases a conflict can be is not part of
 /// its layout, so two conflicts over one row share a sum type.
-pub(crate) fn represent_conflicts_as_sum_types(ir: &mut IrFile) {
+pub(crate) fn represent_conflicts_as_sum_types(ir: &mut IrFile, written: &mut crate::written_types::WrittenTypes) {
     let mut rows: Vec<Type> = Vec::new();
+    let mut as_written: Vec<Type> = Vec::new();
     corvid_ir::for_each_compiled_type_mut(ir, &mut |slot| {
         slot.replace_within(&mut |ty| {
-            let Type::Conflict(row, _) = ty else { return false };
+            let Type::Conflict(row, _) = &*ty else { return false };
             let index = rows.iter().position(|seen| seen == row.as_ref()).unwrap_or_else(|| {
                 rows.push(row.as_ref().clone());
+                as_written.push(ty.clone());
                 rows.len() - 1
             });
             *ty = Type::Struct(sum_type_id(index));
             true
         });
     });
-    for (index, row) in rows.into_iter().enumerate() {
+    for (index, (row, as_written)) in rows.into_iter().zip(as_written).enumerate() {
+        written.record(sum_type_id(index), as_written);
         ir.types.push(conflict_sum_type(sum_type_id(index), &row));
     }
 }

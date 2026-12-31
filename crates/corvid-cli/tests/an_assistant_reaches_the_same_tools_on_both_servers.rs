@@ -75,6 +75,7 @@ fn settings<'a>(command: &'a mut Command, data: &Path) -> &'a mut Command {
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
 }
 
@@ -197,6 +198,12 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     call("ana's assistant counts", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": "todo" } })), &ana);
     call("a refused input", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": 5 } })), &ana);
     call("no arguments", &rpc("tools/call", json!({ "name": "count_cards" })), &ana);
+    // A call that says two things: in its arguments, which are the
+    // action's input, and in the call itself.
+    call("an argument given twice", r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"count_cards","arguments":{"column":"todo","column":"done"}}}"#, &ana);
+    call("an argument given twice to a tool ana may not call", r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hide_card","arguments":{"card":7,"card":8}}}"#, &ana);
+    call("two tools named", r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"count_cards","name":"pin_card","arguments":{"card":7}}}"#, &ana);
+    call("two ids", r#"{"jsonrpc":"2.0","id":1,"id":2,"method":"ping"}"#, &ana);
     call("an approval inside", &rpc("tools/call", json!({ "name": "wipe_column", "arguments": { "column": 2 } })), &ana);
     call("the grant's assistant pins", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 8 } })), &assistant);
     call("a call without CSRF", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 7 } })), &without_csrf(&ana));
@@ -293,6 +300,16 @@ fn both_servers_answer_an_assistant_alike() {
     assert_eq!(structured("ana's assistant counts"), json!({ "status": "done", "result": 3 }));
     assert_eq!(structured("the grant's assistant pins"), json!({ "status": "done", "result": "ana pinned it" }));
     assert_eq!(answer("a refused input").1["result"]["isError"], json!(true), "{:#?}", served.answers);
+    // The arguments are refused as `POST /actions/<name>` refuses the same
+    // input, once the caller is known to be offered the action; the call
+    // itself is refused before anything in it is believed.
+    let twice = answer("an argument given twice").1["result"].clone();
+    assert_eq!(twice["isError"], json!(true), "{twice}");
+    assert_eq!(twice["content"][0]["text"], "`column`: Give one value here.", "{twice}");
+    assert_eq!(twice["structuredContent"]["refused"][0]["path"], "column", "{twice}");
+    assert_eq!(answer("an argument given twice to a tool ana may not call"), answer("not offered"));
+    assert_eq!(answer("two tools named").1, json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32600, "message": "`params.name`: Give one value here." } }));
+    assert_eq!(answer("two ids").1, json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32600, "message": "`id`: Give one value here." } }));
     assert_eq!(structured("an approval inside")["status"], "approval_required", "{:#?}", served.answers);
     assert_eq!(answer("a call without CSRF").0, 403, "{:#?}", served.answers);
 

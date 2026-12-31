@@ -111,7 +111,7 @@ pub(super) async fn failures_as_pages(
     if route_form_waits {
         let posted = parts.extensions.get::<PostedRouteForm>().expect("checked above");
         let name = corvid_runtime::refused_form::route_form_name(&state.ir.forms, &target, &posted.record, std::str::from_utf8(&posted.posted).unwrap_or(""), &types());
-        let back = browser_answers::back_path(single("referer"), single("host"), base);
+        let back = posted_back(&asked, base, &path, &posted.posted);
         return match browser_answers::route_form(status.as_u16(), &json, &name, back) {
             Some(answer) => keeping_headers(response(answer), &parts.headers),
             None => Response::from_parts(parts, axum::body::Body::from(body)),
@@ -120,7 +120,7 @@ pub(super) async fn failures_as_pages(
     // A browser's form a route refused comes back holding what was typed,
     // drawn by the one answer a built server draws too.
     if let (Some(refused), true) = (parts.extensions.get::<PostedRouteForm>(), is_form(&asked) && status == StatusCode::BAD_REQUEST) {
-        let back = browser_answers::back_path(single("referer"), single("host"), base);
+        let back = posted_back(&asked, base, &path, &refused.posted);
         let drawn = std::str::from_utf8(&refused.posted)
             .ok()
             // The program's forms say what the button of this one said.
@@ -135,7 +135,7 @@ pub(super) async fn failures_as_pages(
     let next = browser_answers::return_after_sign_in(&request, base);
     // Nobody is signed in: the answer is where to sign in, not a dead end.
     if status == StatusCode::UNAUTHORIZED {
-        if let Some(answer) = state.auth_context.as_ref().and_then(|ctx| browser_answers::sign_in(&sign_in_ways(ctx), loading_a_page, next.as_deref())) {
+        if let Some(answer) = state.auth_context.as_ref().and_then(|ctx| browser_answers::sign_in(&ctx.sign_in_ways(), loading_a_page, next.as_deref())) {
             return response(answer);
         }
     }
@@ -149,8 +149,11 @@ pub(super) async fn failures_as_pages(
 /// (a cookie, a trace id, where to read an approval), as a built server
 /// keeps them.
 fn keeping_headers(mut page: Response, headers: &HeaderMap) -> Response {
+    // Where the page itself sends the browser wins over where the answer
+    // it replaces pointed.
+    let sends_elsewhere = page.headers().contains_key(header::LOCATION);
     for (name, value) in headers {
-        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
+        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH && !(sends_elsewhere && name == header::LOCATION) {
             page.headers_mut().append(name.clone(), value.clone());
         }
     }
@@ -160,20 +163,7 @@ fn keeping_headers(mut page: Response, headers: &HeaderMap) -> Response {
 /// The ways to sign in to the served program, or none when it signs
 /// nobody in.
 pub(super) fn ways_to_sign_in(state: &super::ServeState) -> Vec<String> {
-    state.auth_context.as_ref().map(|ctx| sign_in_ways(ctx)).unwrap_or_default()
-}
-
-/// The app's sign-in links: the `/auth/<provider>/login` route of each
-/// provider that has its credentials, by name in order. Under
-/// `--dev-sign-in` the providers without credentials are one link, to
-/// the development sign-in page itself: sending a person by way of
-/// `/auth/google/login` looked as if they were being sent to Google.
-fn sign_in_ways(ctx: &crate::serve_auth::context::AuthContext) -> Vec<String> {
-    let mut ways = browser_answers::sign_in_ways(ctx.providers.keys());
-    if ctx.dev_sign_in.as_ref().is_some_and(|dev| !dev.providers.is_empty()) {
-        ways.push(crate::serve_auth::dev_sign_in::DEV_SIGN_IN_PATH.to_string());
-    }
-    ways
+    state.auth_context.as_ref().map(|ctx| ctx.sign_in_ways()).unwrap_or_default()
 }
 
 fn is_form(headers: &HeaderMap) -> bool {
@@ -213,33 +203,40 @@ pub(super) fn returned_error_detail(json: &serde_json::Value) -> String {
 
 /// The page a browser form gets for the action's `answer`.
 /// `facts` is what the program declares about the action and who asks.
+/// `back` is the page the form came from ([`posted_back`]).
 pub(super) async fn page_answer(
     answer: Response,
-    request: &HeaderMap,
-    public_base: Option<&str>,
+    back: String,
     action: &str,
     facts: &browser_answers::ActionFacts<'_>,
 ) -> Response {
     let status = answer.status().as_u16();
-    let back = back_path(request, public_base);
     let returned_error = answer.extensions().get::<ReturnedError>().is_some();
     // The body is read only when a page will show it.
     let shows_a_page = !(200..300).contains(&status) || status == 202 || returned_error;
+    let (parts, body) = answer.into_parts();
     let json = if shows_a_page {
-        let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap_or_default();
+        let body = axum::body::to_bytes(body, 1 << 20).await.unwrap_or_default();
         serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null)
     } else {
         serde_json::Value::Null
     };
-    response(browser_answers::action_form(status, || json, returned_error, action, back, facts))
+    // What the action's answer carried besides its body stays on the page:
+    // where to read an approval it waits for, the run it names.
+    keeping_headers(response(browser_answers::action_form(status, || json, returned_error, action, back, facts)), &parts.headers)
 }
 
-/// The path of the page the form came from, when `Referer` has this
-/// server's own origin (the rule the live endpoint checks `Origin` with);
-/// `/` otherwise. Only a path is ever returned, never a host.
-pub(super) fn back_path(request: &HeaderMap, public_base: Option<&str>) -> String {
+/// The path of the page a posted form came from
+/// (`browser_answers::back_of`): the page `Referer` names when it has this
+/// server's own origin (the rule the live endpoint checks `Origin` with),
+/// or, for a form drawn again after a refusal, the page it says it first
+/// came from; `/` otherwise. `path` is the address the form was posted to
+/// and `posted` the form as it was sent. Only a path is ever returned,
+/// never a host.
+pub(super) fn posted_back(request: &HeaderMap, public_base: Option<&str>, path: &str, posted: &[u8]) -> String {
     let single = |name: &str| super::own_origin::single_header(request, name);
-    browser_answers::back_path(single("referer"), single("host"), public_base)
+    let asked = browser_answers::Asked { referer: single("referer"), host: single("host"), path: Some(path), posted: std::str::from_utf8(posted).ok(), ..Default::default() };
+    browser_answers::back_of(&asked, public_base)
 }
 
 #[cfg(test)]
@@ -273,11 +270,13 @@ mod tests {
         let body = serde_json::json!({ "tag": "err", "err": "Try <again>" });
         let ordinary = axum::Json(body.clone()).into_response();
         let none = browser_answers::ActionFacts::default();
-        assert_eq!(page_answer(ordinary, &request, None, "submit", &none).await.status(), StatusCode::SEE_OTHER);
+        let back = || posted_back(&request, None, "/actions/submit", b"");
+        assert_eq!(back(), "/app");
+        assert_eq!(page_answer(ordinary, back(), "submit", &none).await.status(), StatusCode::SEE_OTHER);
 
         let mut error = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
         error.extensions_mut().insert(ReturnedError);
-        let page = page_answer(error, &request, None, "submit", &none).await;
+        let page = page_answer(error, back(), "submit", &none).await;
         assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY, "the page carries the status the action answered");
         let html = axum::body::to_bytes(page.into_body(), 4096).await.unwrap();
         let html = std::str::from_utf8(&html).unwrap();

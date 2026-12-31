@@ -13,9 +13,8 @@ use corvid_runtime::sign_in::dev;
 
 use super::context::AuthContext;
 
-pub use corvid_runtime::sign_in::dev::{refusal, DEV_SIGN_IN_PATH};
+pub use corvid_runtime::sign_in::dev::refusal;
 
-pub(super) use corvid_runtime::sign_in::dev::is_this_computer;
 
 fn text(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
     headers.get(name).and_then(|value| value.to_str().ok())
@@ -47,7 +46,7 @@ pub(super) async fn sign_in(
         &fields,
     );
     if let Some(said) = signed_in.said {
-        eprintln!("corvid serve: {said}");
+        say!("corvid serve: {said}");
     }
     super::routes::response(signed_in.answer)
 }

@@ -15,6 +15,8 @@ pub fn build_library_to_disk(
     extra_tool_libs: &[&Path],
     embedded_descriptor: Option<&[u8]>,
     embedded_attestation: Option<&[u8]>,
+    start: Option<crate::StartTables<'_>>,
+    built_for: crate::BuiltFor,
 ) -> Result<PathBuf, CodegenError> {
     if !ir
         .agents
@@ -77,17 +79,18 @@ pub fn build_library_to_disk(
     let object_path = obj_dir
         .path()
         .join(format!("{module_name}.{}", object_extension()));
-    crate::compile_to_object(
+    crate::compile_object(
         ir,
         module_name,
         &object_path,
-        None,
+        crate::ObjectEntry::Library(start),
         embedded_descriptor,
         embedded_attestation,
         // Library target: dispatch tool calls through the runtime
         // registry so the cdylib/staticlib links without the host's
         // tools (the host registers them at load).
         true,
+        built_for,
     )?;
 
     match build_target {
@@ -146,6 +149,9 @@ fn exported_symbols(ir: &IrFile, has_attestation: bool) -> Vec<String> {
             "corvid_pre_flight",
             "corvid_call_agent",
             "corvid_free_result",
+            // Why a direct call failed, which the header tells a host to
+            // ask after any status but OK.
+            "corvid_last_failure",
             "corvid_grounded_sources",
             "corvid_grounded_confidence",
             "corvid_grounded_release",
@@ -174,6 +180,12 @@ fn exported_symbols(ir: &IrFile, has_attestation: bool) -> Vec<String> {
             // CString::from_raw); host malloc only matches on
             // linux-gnu.
             "corvid_alloc_result",
+            // What the library declares (its models, `traces:` block,
+            // tables, Python calls and what it was built for), which its
+            // runtime looks up in the library it runs in before it starts.
+            // MSVC exports only what is named, so without this a Windows
+            // library started with none of them.
+            crate::lowering::LIBRARY_DECLARE_SYMBOL,
         ]
         .into_iter()
         .map(str::to_string),
@@ -350,5 +362,64 @@ fn link_static_archive(object_path: &Path, output_path: &Path) -> Result<(), Cod
             )));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exported_symbols;
+    use corvid_ir::IrFile;
+
+    fn checked(source: &str) -> IrFile {
+        let tokens = corvid_syntax::lex(source).expect("lex");
+        let (file, errors) = corvid_syntax::parse_file(&tokens);
+        assert!(errors.is_empty(), "{errors:?}");
+        let resolved = corvid_resolve::resolve(&file);
+        let checked = corvid_types::typecheck(&file, &resolved);
+        assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+        corvid_ir::lower(&file, &resolved, &checked)
+    }
+
+    /// The names the text calls as functions: `corvid_` or the agent's own
+    /// name, followed by `(`.
+    fn functions_declared(header: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        for (at, _) in header.match_indices('(') {
+            let name: String = header[..at].chars().rev().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<Vec<_>>().into_iter().rev().collect();
+            if name.starts_with("corvid_") && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// A host is given the header and the library: a function the header
+    /// declares and the library does not export cannot be called. Linux
+    /// and macOS export every function of a library, so the fault shows
+    /// only on Windows, where a library exports what its link names:
+    /// `corvid_last_failure` was declared and not named, and a host that
+    /// asked for it there was told the procedure could not be found.
+    #[test]
+    fn a_library_exports_every_function_its_header_declares() {
+        let ir = checked("pub extern \"c\"\nagent classify(text: String) -> String:\n    return text\n");
+        let header = corvid_c_header::emit_header(&ir, &corvid_c_header::HeaderOptions { library_name: "classify".into() });
+        let declared = functions_declared(&header);
+        assert!(declared.contains(&"corvid_call_agent".to_string()) && declared.contains(&"corvid_last_failure".to_string()), "{declared:?}");
+        let exported = exported_symbols(&ir, false);
+        let missing: Vec<&String> = declared.iter().filter(|name| !exported.contains(name)).collect();
+        assert!(missing.is_empty(), "declared in the header and not exported: {missing:?}");
+    }
+
+    /// The runtime looks up `corvid_library_declare` as a library starts,
+    /// before any agent is called, so a Windows library that does not
+    /// export it starts without its declarations.
+    #[test]
+    fn a_library_exports_what_its_runtime_looks_up_before_it_starts() {
+        let exports = exported_symbols(&checked("agent answer() -> Int:\n    return 1\n"), false);
+        assert!(
+            exports.iter().any(|symbol| symbol == crate::lowering::LIBRARY_DECLARE_SYMBOL),
+            "a library must export `{}`, or a Windows library starts without its declarations: {exports:?}",
+            crate::lowering::LIBRARY_DECLARE_SYMBOL,
+        );
     }
 }

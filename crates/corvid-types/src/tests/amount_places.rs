@@ -282,3 +282,31 @@ fn the_messages_say_what_is_wrong_and_the_line_that_fixes_it() {
         Some("round it where it is shown, such as `i.loose.round_half_even(2)`, or put `at_most_places(2)` on the field or parameter it comes from")
     );
 }
+
+/// `x.abs()` has the digits after the point `x` has: a refund shown
+/// without its sign needs no rounding the amount itself did not need. It
+/// was not followed, so a literal with one place drew the warning.
+#[test]
+fn the_absolute_value_of_an_amount_has_the_places_the_amount_has() {
+    fits("agent main() -> String:\n    owed: Decimal = -12.5\n    return owed.abs().format_currency(\"USD\", \"en-US\")\n");
+    fits("agent main(i: Invoice) -> String:\n    return i.amount.abs().format_currency(\"USD\", \"en-US\")\n");
+    fits("agent main(i: Invoice) -> String:\n    return (i.amount - i.amount).abs().format_currency(\"USD\", \"en-US\")\n");
+    // What is not known to fit is still not known to fit without its sign.
+    assert_eq!(not_known("agent main(i: Invoice) -> String:\n    return i.loose.abs().format_currency(\"USD\", \"en-US\")\n").len(), 1);
+    assert_eq!(
+        never_fits("agent main() -> String:\n    owed: Decimal = -1.005\n    return owed.abs().format_currency(\"USD\", \"en-US\")\n"),
+        (3, "USD".to_string(), 2)
+    );
+}
+
+/// An amount with a rule that allows more places than the currency shows
+/// is told what the rule allows: "nothing bounds" was not true of it.
+#[test]
+fn an_amount_bounded_above_its_currency_is_told_its_bound() {
+    let checked = check(&format!("{RULED}
+agent main(i: Invoice) -> String:
+    return i.amount.format_currency(\"JPY\", \"ja-JP\")
+"));
+    let warned: Vec<String> = checked.warnings.iter().filter(|w| w.kind.code() == "W0501").map(|w| w.message()).collect();
+    assert_eq!(warned, ["`i.amount` can have up to 2 digits after the point, and `format_currency` stops the program when an amount has more than JPY shows (no digits)"]);
+}

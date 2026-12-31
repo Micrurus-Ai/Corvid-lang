@@ -27,16 +27,23 @@ from urllib.request import Request, urlopen
 
 
 @contextmanager
-def serve(cli, directory, env, port=None, source="src/main.cor", mode=None):
+def serve(cli, directory, env, port=None, source="src/main.cor", mode=None, for_tests=False, log=None):
     if port is None:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
     address = f"127.0.0.1:{port}"
-    options = ["--mode", mode] if mode else []
-    process = subprocess.Popen([cli, "serve", source, "--listen", address, *options],
-                               cwd=directory, env=env)
     url = "http://" + address
+    options = ["--mode", mode] if mode else []
+    # A server that answers from a stand-in model is started for a test.
+    if for_tests:
+        options.append("--for-tests")
+    # A server with provider sign-in is told the address people reach it
+    # at, and will not take one from a request; here that is where it
+    # listens, unless the caller named another.
+    env = {**env, "CORVID_PUBLIC_URL": env.get("CORVID_PUBLIC_URL") or url}
+    process = subprocess.Popen([cli, "serve", source, "--listen", address, *options],
+                               cwd=directory, env=env, stderr=log)
     try:
         for _ in range(150):
             if process.poll() is not None:
@@ -51,7 +58,13 @@ def serve(cli, directory, env, port=None, source="src/main.cor", mode=None):
         yield url
     finally:
         process.terminate()
-        process.wait(timeout=10)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            # A server that will not stop must not outlive the check.
+            process.kill()
+            process.wait()
+            raise
 
 
 def read(url, data=None):

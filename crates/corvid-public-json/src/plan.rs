@@ -203,6 +203,13 @@ fn write_type(ty: &Type) -> Result<J, String> {
         // Only the native runtime call's plans name it; see
         // `ValueBuilder::secret`.
         Type::Secret => json!("Secret"),
+        // Only `std:db`'s native calls name it, for `db_open`'s answer,
+        // which the runtime builds around the connection it opened. No
+        // JSON decodes into one, so no answer can forge a handle.
+        Type::DbHandle => json!("DbHandle"),
+        // Only a built program's printed and recorded result names it; no
+        // JSON decodes into one (`ValueReader::json_builder`).
+        Type::JsonBuilder => json!("JsonBuilder"),
         // Native local models NL-1 — the element and the shape as
         // written, so a decoded tensor is checked against its type as the
         // interpreter checks it: a fixed size is a number, a named one
@@ -251,6 +258,8 @@ fn read_type(json: &J) -> Result<Type, String> {
             "Locale" => Type::Locale,
             "Bytes" => Type::Bytes,
             "Secret" => Type::Secret,
+            "DbHandle" => Type::DbHandle,
+            "JsonBuilder" => Type::JsonBuilder,
             other => return Err(format!("decode plan names an unknown type `{other}`")),
         });
     }

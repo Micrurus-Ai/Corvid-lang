@@ -16,7 +16,9 @@
 //! [`DefaultJobRuntimeExecutor::with_trace_dir`] and defaults to
 //! `target/trace/jobs`. Non-`@replayable` jobs emit no per-job trace
 //! file (they still emit to the runtime's shared tracer if one is
-//! attached). `QueueJob.replay_key` is operator-provided metadata at
+//! attached). What the environment asks for comes first, as on every
+//! command (`corvid_runtime::trace_switch`): recording off records no job,
+//! and a file it names records every one. `QueueJob.replay_key` is operator-provided metadata at
 //! enqueue time and is NOT mutated by the executor — the trace path is
 //! always derivable from `job_id`.
 //!
@@ -27,7 +29,7 @@
 use corvid_ir::{IrFile, IrType};
 use corvid_resolve::DefId;
 use corvid_runtime::queue::QueueJob;
-use corvid_runtime::tracing::Tracer;
+use corvid_runtime::trace_switch::Recording;
 use corvid_runtime::worker_pool::{JobExecutor, JobOutcome};
 use corvid_runtime::{Runtime, RuntimeError};
 use std::collections::HashMap;
@@ -38,7 +40,7 @@ use tokio::runtime::Handle;
 use crate::public_json::{decode_public_json, encode_public_json};
 use corvid_public_json::UnknownFields;
 use corvid_runtime::job_arguments;
-use crate::interp::run_agent;
+use crate::interp::run_this_agent;
 
 /// Executes one leased `QueueJob` against a Runtime. Implementors translate
 /// a job (task name + payload) into a [`JobOutcome`] the pool consumes to
@@ -139,8 +141,11 @@ impl DefaultJobRuntimeExecutor {
 
 impl JobRuntimeExecutor for DefaultJobRuntimeExecutor {
     fn execute(&self, runtime: &Runtime, job: &QueueJob) -> Result<JobOutcome, RuntimeError> {
-        let Some(agent) = self.ir.agents.iter().find(|a| a.name == job.task) else {
-            return Ok(JobOutcome::Skip);
+        // The agent the task names by its job name, which carries an
+        // imported agent's module: the rule a built job runner follows.
+        let agent = match self.ir.agent_for_job(&job.task) {
+            Ok(agent) => agent,
+            Err(target) => return Ok(job_arguments::no_one_agent(&job.task, target)),
         };
         if self.ir.actions.iter().any(|action| action.agent == agent.id) {
             return Ok(job_arguments::action_body_refused(&agent.name));
@@ -164,7 +169,7 @@ impl JobRuntimeExecutor for DefaultJobRuntimeExecutor {
                 Err(error) => return Ok(job_arguments::argument_refused(&agent.name, &param.name, &error.message())),
             }
         }
-        self.run_job_agent(runtime, job, &agent.name, args)
+        self.run_found_job_agent(runtime, job, agent, args)
     }
 }
 
@@ -180,10 +185,20 @@ impl DefaultJobRuntimeExecutor {
         agent_name: &str,
         args: Vec<crate::value::Value>,
     ) -> Result<JobOutcome, RuntimeError> {
-        let Some(agent) = self.ir.agents.iter().find(|a| a.name == agent_name) else {
-            return Ok(JobOutcome::Skip);
+        let agent = match self.ir.agent_for_job(agent_name) {
+            Ok(agent) => agent,
+            Err(target) => return Ok(job_arguments::no_one_agent(agent_name, target)),
         };
+        self.run_found_job_agent(runtime, job, agent, args)
+    }
 
+    fn run_found_job_agent(
+        &self,
+        runtime: &Runtime,
+        job: &QueueJob,
+        agent: &corvid_ir::IrAgent,
+        args: Vec<crate::value::Value>,
+    ) -> Result<JobOutcome, RuntimeError> {
         // For `@replayable` agents (slice C-2), open a per-job JSONL
         // tracer at `<trace_dir>/<job_id>.jsonl` and swap it into the
         // runtime. The interpreter's `RunStarted` / `ToolCall` /
@@ -191,15 +206,15 @@ impl DefaultJobRuntimeExecutor {
         // land in the per-job file instead of (or alongside) the
         // runtime's shared tracer. Non-`@replayable` agents skip this
         // step and use the supplied runtime verbatim.
-        let job_runtime = if agent.is_replayable {
-            // Best-effort directory creation. Tracer::open / its writer
-            // already swallow IO failures (per the tracing module's
-            // "broken tracer must never crash an agent" rule), so even
-            // if create_dir_all fails the agent run still completes —
-            // it just doesn't get a trace file.
-            let _ = std::fs::create_dir_all(&self.trace_dir);
-            let tracer = Tracer::open(&self.trace_dir, &job.id);
-            runtime.with_tracer_naming_source(tracer, self.trace_source.clone())
+        //
+        // What the environment asks for wins, as a compiled job runner
+        // reads it: with recording off no job is recorded, and a file it
+        // names holds every job, replayable or not. The tracer makes its
+        // own directory, and swallows a failure to (the tracing module's
+        // "broken tracer must never crash an agent" rule).
+        let recording = Recording::from_environment().map_err(RuntimeError::Other)?;
+        let job_runtime = if agent.is_replayable || recording != Recording::AsUsual {
+            runtime.with_tracer_naming_source(recording.tracer(&self.trace_dir, &job.id), self.trace_source.clone())
         } else {
             runtime.clone()
         };
@@ -220,10 +235,18 @@ impl DefaultJobRuntimeExecutor {
         // deadlock the reactor.
         let handle = Handle::current();
         let ir = self.ir.clone();
-        let agent_name = agent.name.clone();
+        // The run is raced against its worker losing the job's lease
+        // (`corvid_runtime::held_lease`): the job is then another worker's,
+        // so this run stops at its next step and nothing is recorded.
         let interp_result = handle.block_on(async move {
-            run_agent(ir.as_ref(), &agent_name, args, &job_runtime).await
+            tokio::select! {
+                result = run_this_agent(ir.as_ref(), agent, args, &job_runtime) => Some(result),
+                _ = job_runtime.job_lease_lost() => None,
+            }
         });
+        let Some(interp_result) = interp_result else {
+            return Err(RuntimeError::Other(format!("the worker no longer holds job `{}`, so its run stopped", job.id)));
+        };
 
         match interp_result {
             Ok(value) => {
@@ -251,12 +274,14 @@ impl DefaultJobRuntimeExecutor {
 /// Adapt a [`JobRuntimeExecutor`] into the sync closure shape the
 /// `WorkerPool` consumes. The `Runtime` is captured in an `Arc` so the
 /// pool's `spawn_blocking` invocations can share one immutable Runtime
-/// handle across worker threads.
+/// handle across worker threads. Each job's run is bound to the lease its
+/// worker holds (`Runtime::with_job_lease`), so the executor stops the run
+/// when the lease is lost.
 pub fn into_pool_executor(
     executor: Arc<dyn JobRuntimeExecutor>,
     runtime: Arc<Runtime>,
 ) -> JobExecutor {
-    Arc::new(move |job: &QueueJob| executor.execute(runtime.as_ref(), job))
+    Arc::new(move |job: &QueueJob, lease: &corvid_runtime::held_lease::LeaseSignal| executor.execute(&runtime.with_job_lease(lease.clone()), job))
 }
 
 #[cfg(test)]

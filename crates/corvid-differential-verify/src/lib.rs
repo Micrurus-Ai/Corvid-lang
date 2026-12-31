@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::{anyhow, bail, Context, Result};
 use corvid_ast::{BackpressurePolicy, Decl, DimensionValue, PromptDecl, ToolDecl, TypeRef};
-use corvid_codegen_cl::build_native_to_disk;
+use corvid_codegen_cl::{build_native_to_disk_with, BuiltFor};
 use corvid_driver::{
     compile_program_at_path, load_corvid_config_for, run_ir_with_runtime, MockAdapter, ProgrammaticApprover, Runtime, Tracer,
 };
@@ -132,7 +132,14 @@ struct Frontend {
     tools: HashMap<String, ToolDecl>,
 }
 
+/// The two runs are compared by the traces they write, so a verification
+/// started with recording off is refused before it runs anything.
+fn refuse_without_traces() -> Result<()> {
+    corvid_runtime::trace_switch::refuse_when_off("`corvid verify`").map_err(corvid_driver::refused::refused)
+}
+
 pub fn verify_program(path: &Path) -> Result<DivergenceReport> {
+    refuse_without_traces()?;
     let frontend = Frontend::load(path)?;
     let checker = checker_report(&frontend)?;
     let interpreter = interpreter_report(&frontend)?;
@@ -160,6 +167,7 @@ pub struct CorpusVerification {
 }
 
 pub fn scan_corpus(dir: &Path) -> Result<CorpusVerification> {
+    refuse_without_traces()?;
     let mut files = collect_programs(dir)?;
     files.sort();
     let mut result = CorpusVerification::default();
@@ -287,7 +295,9 @@ fn native_report(frontend: &Frontend) -> Result<TierReport> {
     let bin_path = run_root.join("verify_program");
     let trace_path = run_root.join("native-trace.jsonl");
     let binary =
-        build_native_to_disk(&frontend.ir, "corvid_verify", &bin_path, &[]).map_err(|err| {
+        // Built for tests: it runs with the mock model and approves every
+        // call, which only a binary built for tests reads.
+        build_native_to_disk_with(&frontend.ir, "corvid_verify", &bin_path, &[], BuiltFor::for_tests()).map_err(|err| {
             anyhow!(
                 "native build failed for `{}`: {err}",
                 frontend.path.display()

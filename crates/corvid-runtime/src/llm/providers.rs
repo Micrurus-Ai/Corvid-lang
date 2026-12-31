@@ -42,7 +42,8 @@ impl ModelProvider {
     /// The key from the environment: the first of `key_vars` that is set
     /// and not blank.
     pub fn key_from_env(&self) -> Option<String> {
-        self.key_from(&|var| std::env::var(var).ok())
+        // A provider's key is a secret whatever its variable is called.
+        self.key_from(&|var| std::env::var(var).ok()).inspect(|key| crate::known_secrets::note(key))
     }
 
     /// The key as `env` reads it: the first of `key_vars` set and not blank.
@@ -105,15 +106,18 @@ pub fn provider_for_model(model: &str) -> Option<&'static ModelProvider> {
 /// one of its models fails with `ModelKeyMissing`, naming the key, instead
 /// of sending a request the provider would refuse.
 /// The models a runtime answers with, the one wiring the interpreter and
-/// native code both take: the test stand-in when `CORVID_TEST_MOCK_LLM=1`,
-/// the project's recorded answers when it chose them (first run offline
-/// B21; they are the model, so none has to be named), `CORVID_MODEL` as
-/// the default model, then every provider.
+/// native code both take: the test stand-in when the run honours
+/// `CORVID_TEST_MOCK_LLM` (`switches`, decided by
+/// [`crate::test_switches::decide`]; this function reads no test switch
+/// itself), the project's recorded answers when it chose them (first run
+/// offline B21; they are the model, so none has to be named),
+/// `CORVID_MODEL` as the default model, then every provider.
 pub fn with_model_wiring(
     mut builder: RuntimeBuilder,
     answers: Option<Arc<crate::llm::recorded::RecordedAnswers>>,
+    switches: &crate::test_switches::Honoured,
 ) -> RuntimeBuilder {
-    if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
+    if switches.model_stand_in() {
         builder = builder.llm(Arc::new(crate::llm::mock::EnvVarMockAdapter::from_env()));
     }
     if let Some(answers) = answers {

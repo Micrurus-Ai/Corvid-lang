@@ -55,13 +55,14 @@ impl Drop for Server {
 fn serve(dir: &Path, run_ms: u64) -> Server {
     let (child, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
+            .arg("serve").arg("--for-tests")
             .arg(dir.join("main.cor"))
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", "mock-1")
             .env("CORVID_TEST_MOCK_LLM", "1")
@@ -139,13 +140,14 @@ fn a_request_that_failed_is_given_back_and_the_other_server_can_approve_it() {
     // A server whose model has no answer for the prompt: its run fails.
     let (failing, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
+            .arg("serve").arg("--for-tests")
             .arg(dir.path().join("main.cor"))
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_SERVE_DATA_DIR", dir.path().join("state"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_ANSWERS", "recorded")
             .current_dir(dir.path()),

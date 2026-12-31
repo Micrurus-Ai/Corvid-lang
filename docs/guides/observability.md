@@ -1,7 +1,10 @@
 # Observability
 
-> **What runs today, and what does not yet.** `corvid run` and a compiled
-> binary record every run as a trace, `target/trace/<run_id>.jsonl`. That
+> **What runs today, and what does not yet.** `corvid run` records each run
+> as a trace, `target/trace/<run_id>.jsonl`; a compiled binary and a server
+> record where the program's `traces:` block says.
+> [What is recorded, and how to turn it off](#what-is-recorded-and-how-to-turn-it-off)
+> lists every command. A
 > trace is the record replay reads, and the tools on this page read it
 > too: `corvid observe`, `corvid trace lineage` and `corvid eval promote`
 > derive a run's lineage from its trace. The run is the root, and each
@@ -41,9 +44,8 @@
 > the only one read. A compiled binary
 > follows the same declaration: a `traces:` block records each run under
 > its location, and `traces: none` or no declaration records nothing.
-> `corvid run` keeps recording under the project's `target/trace`.
-> `CORVID_TRACE_DISABLE=1` turns recording off, and `CORVID_TRACE_PATH`
-> names the file one run writes.
+> The declaration is about the program you serve or build. The commands you
+> run on your own machine record as the next section says, whatever it is.
 >
 > Not built yet:
 > - `corvid run` exports nothing to OpenTelemetry; a served program and a
@@ -92,6 +94,36 @@ The observability surface is the OTel-conformant lineage model, the
 `corvid observe` CLI, and the `corvid eval`, `corvid eval-drift` and
 `corvid eval-from-feedback` workflow. The source-level
 `obs.log.info({...})` and `obs.span("name", {...})` surface comes later.
+
+## What is recorded, and how to turn it off
+
+A trace holds what a run was given and what it answered: arguments, a request's values, the text sent to a model, and the model's answer. This is where each command writes one when you ask for nothing else.
+
+| Command | Where it records |
+| --- | --- |
+| `corvid run`, on either engine | `target/trace` in the project, with `traces: none` too |
+| `corvid act` | `target/trace` in the project, with `traces: none` too |
+| `corvid test` and `corvid eval` | `target/trace` in the project, with `traces: none` too |
+| `corvid jobs run` and `corvid schedule run` | each job of a `@replayable` agent, in `target/trace/jobs` under the folder the worker was started in, with `traces: none` too. With `[jobs] run = "native"`, any other job is recorded in the `traces:` block's `location:`; on the interpreter it is not recorded |
+| `corvid serve` and a built server | each request, in the `traces:` block's `location:`; nothing with `traces: none` |
+| a program built with `corvid build` and started on its own | in the `traces:` block's `location:`; nothing with `traces: none`, or with no `traces:` |
+| `corvid repl` and `corvid replay` | nowhere |
+
+A value over 64 KiB is written beside its trace, in `<run_id>.values`, so it goes where the trace goes. A native program that only computes, and asks no model, tool or table, writes no trace.
+
+Two variables change this. Every command that records reads them, and reads them the same way.
+
+**`CORVID_TRACE_DISABLE=1` records nothing.** It wins over everything else: over `CORVID_TRACE_PATH`, and over a program's own `traces:` block, on `corvid serve` and on a built server alike. The block's folder is not made, nothing is sent to its `export:` collector, and an answer has no `Corvid-Run` header. A server goes on deleting traces past `keep:` from a folder that is already there, so what it recorded before is kept no longer than the program says. A program that is no longer run deletes nothing.
+
+It takes `1`, or `0` to record as usual. Anything else, such as `true`, stops the command and says which values it takes, so a run you meant to keep off the disk is never recorded because of a spelling.
+
+**`CORVID_TRACE_PATH=run.jsonl` names the one file to record in.** It wins over `target/trace` and over the `traces:` block, `traces: none` included. A run is added after what the file already holds. A server adds every request, and a job worker every job, whether its agent is `@replayable` or not; each line carries its `run_id`. The file is yours: `keep:` never deletes it, and nothing in it is sent to a collector. Traces past `keep:` in the block's own folder still go. To replay a run, give it a file of its own.
+
+Set them in the environment of the command. `corvid run`, `corvid test` and `corvid eval` also read them from the project's `.env`; `corvid act`, `corvid serve`, the job workers and built programs do not read that file.
+
+Some commands work from the trace of a run they make themselves. With recording off they refuse before they run anything, and say so: `corvid run --record`, `corvid test --from-traces --promote`, `corvid verify`, and the shadow daemon, `corvid-shadow start`. A command that reads a trace you already have, such as `corvid replay`, works as before.
+
+The variables are about traces. They do not empty the places a program keeps its own data: its tables, a job's arguments in the job queue, a server's approvals and sessions, and the answers you kept with `--record`. A built server also prints each request's address in its log.
 
 ## What ships today
 
@@ -196,6 +228,12 @@ Adversarial test:
 `crates/corvid-runtime/src/lineage_redact.rs::redaction_removes_obvious_secrets_from_serialized_lineage`
 seeds `"Bearer sk-live-123 for 123-45-6789"` into a span and
 asserts the SSN does not appear in the redacted JSON.
+
+A run's trace file has its own rule, applied to every event before it is
+written: every secret the program read, the password inside any address,
+and the value of an environment variable named like a secret are replaced
+with `<redacted>`. [What a trace, a record and an error replace](../reference/stdlib/secrets.md#what-a-trace-a-record-and-an-error-replace)
+lists each case and what the runtime cannot know.
 
 A source-level `obs.log.info({...})` API, letting agent code emit its
 own structured logs with the redaction policy applied, comes later.

@@ -44,6 +44,9 @@ tempfile = { workspace = true }
 time = { version = "0.3", features = ["parsing", "formatting"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "signal", "net"] }
 axum = { version = "0.7", features = ["ws"] }
+# The compression a built server uses, with the same algorithms, so both
+# servers compress an answer alike (`serve_cmd/answer_headers.rs`).
+tower-http = { version = "0.6", features = ["compression-full"] }
 multer = "3"
 futures = "0.3"
 rayon = { workspace = true }
@@ -60,6 +63,17 @@ rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 # B09 P4b: `corvid migrate` applies and plans migrations on Postgres.
 postgres = "0.19"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
+
+[target.'cfg(unix)'.dependencies]
+# A job runner whose worker lost its lease is stopped with every process
+# it started: its process group is killed (`native_jobs`).
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# A job runner whose worker lost its lease is stopped with every process
+# it started: it runs in a job object, and the job is stopped
+# (`job_object`).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

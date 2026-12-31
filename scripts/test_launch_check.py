@@ -14,6 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import launch_check  # noqa: E402
 
+# The tests of the gate that runs the book's programs are run with these:
+# CI runs this file, and ran no step for theirs.
+from test_book_runs import BookRuns  # noqa: E402, F401
+
 FENCE = "`" * 3
 
 TEST_SOURCE = """
@@ -55,6 +59,38 @@ class WrongResults(unittest.TestCase):
         gate = launch_check.gate_wrong_results(repository({}, "### Renamed\n\n- [ ] **1. Open.**\n"))
         self.assertFalse(gate.passed)
         self.assertIn("nothing was checked", gate.detail)
+
+
+class KnownLimits(unittest.TestCase):
+    LIMIT = '### Wrong results\n\n### Known limits at launch\n\n- [ ] **7. Money abroad.** Stated in `docs/reference/decimal.md`: "not written as CLDR says yet"\n- [x] **8. Done.**\n'
+
+    def test_a_limit_said_on_its_page_passes(self):
+        gate = launch_check.gate_known_limits(repository({"docs/reference/decimal.md": "Some pairs are not written as CLDR says yet.\n"}, self.LIMIT))
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertIn("1 limits", gate.detail)
+
+    def test_a_page_that_stopped_saying_it_fails(self):
+        gate = launch_check.gate_known_limits(repository({"docs/reference/decimal.md": "Money is written as each locale writes it.\n"}, self.LIMIT))
+        self.assertFalse(gate.passed)
+        self.assertIn("does not say", gate.detail)
+
+    def test_a_page_that_is_not_there_fails(self):
+        gate = launch_check.gate_known_limits(repository({}, self.LIMIT))
+        self.assertFalse(gate.passed)
+        self.assertIn("does not exist", gate.detail)
+
+    def test_a_limit_that_names_no_page_fails(self):
+        gate = launch_check.gate_known_limits(repository({}, "### Known limits at launch\n\n- [ ] **7. Money abroad.**\n"))
+        self.assertFalse(gate.passed)
+        self.assertIn("Stated in", gate.detail)
+
+    def test_a_known_limit_is_not_counted_as_an_open_wrong_result(self):
+        self.assertEqual(launch_check.open_wrong_results(self.LIMIT), [])
+
+    def test_a_list_with_no_known_limit_passes_and_says_so(self):
+        gate = launch_check.gate_known_limits(repository({}, CLEAN_LIST))
+        self.assertTrue(gate.passed)
+        self.assertIn("names no known limit", gate.detail)
 
 
 class PagesInTheTest(unittest.TestCase):
@@ -223,6 +259,58 @@ class WhatWorksToday(unittest.TestCase):
             self.assertIn("nothing was checked", gate.detail)
 
 
+UNDO_ROW = f"| Undoing a change (`POST /__activity/<id>/undo`) | Works | `corvid serve`, `corvid build --target=server` | `{A_TEST}::replay_runs_again` |\n"
+CLI_PAGE = "docs/reference/cli.md"
+
+
+def built_server_pages(pages: dict[str, str], works: str = WORKS + UNDO_ROW) -> Path:
+    return repository({launch_check.WORKS_TODAY: works, A_TEST: TESTS, **pages}, CLEAN_LIST)
+
+
+class BuiltServerPages(unittest.TestCase):
+    def test_pages_that_say_what_the_page_of_what_works_says_pass(self):
+        said = "### Built servers\n\nA change is undone at `POST /__activity/<id>/undo`, as under `corvid serve`. Start it with `./target/server/shop_server`.\n"
+        gate = launch_check.gate_built_server_pages(built_server_pages({CLI_PAGE: said}))
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertIn("1 things", gate.detail)
+
+    def test_a_page_that_says_a_built_server_lacks_what_works_on_one_fails_and_is_shown(self):
+        # The CLI reference said this while the page of what works, and a
+        # test, said a built server serves undo (2026-12-27).
+        said = "### Built servers\n\n- a run receipt is given as `corvid serve` gives it. `POST /__activity/<id>/undo` is not served. A grant is refused;\n"
+        gate = launch_check.gate_built_server_pages(built_server_pages({CLI_PAGE: said}))
+        self.assertFalse(gate.passed)
+        self.assertIn(f"{CLI_PAGE}:3: says `POST /__activity/<id>/undo` is not there", gate.detail)
+        self.assertIn("`POST /__activity/<id>/undo` is not served.", gate.detail)
+
+    def test_the_same_sentence_about_something_else_is_not_about_a_built_server(self):
+        said = "## Wasm\n\n`POST /__activity/<id>/undo` is not served by the browser bundle.\n"
+        gate = launch_check.gate_built_server_pages(built_server_pages({CLI_PAGE: said}))
+        self.assertTrue(gate.passed, gate.detail)
+
+    def test_a_rule_a_feature_has_is_not_a_missing_feature(self):
+        said = "A built server refuses to start unless it is told what to keep, and only its person may ask at `POST /__activity/<id>/undo`.\n"
+        gate = launch_check.gate_built_server_pages(built_server_pages({"docs/guides/auth.md": said}))
+        self.assertTrue(gate.passed, gate.detail)
+
+    def test_a_server_file_the_build_does_not_write_fails(self):
+        # The Python guide named the built server `target/server/main`.
+        said = "Run `./target/server/main`, or read `target/server/Cargo.toml` and `target/server/src/main.rs`.\n"
+        gate = launch_check.gate_built_server_pages(built_server_pages({"docs/guides/ffi-python.md": said}))
+        self.assertFalse(gate.passed)
+        self.assertIn("docs/guides/ffi-python.md:1: `target/server/main` is not a file the build writes", gate.detail)
+        self.assertEqual(1, gate.detail.count("is not a file the build writes"))
+
+    def test_a_page_of_what_works_that_names_nothing_on_a_built_server_says_nothing_was_checked(self):
+        gate = launch_check.gate_built_server_pages(built_server_pages({}, works=WORKS))
+        self.assertFalse(gate.passed)
+        self.assertIn("nothing was checked", gate.detail)
+
+    def test_the_committed_pages_agree(self):
+        gate = launch_check.gate_built_server_pages(Path(__file__).resolve().parent.parent)
+        self.assertTrue(gate.passed, gate.detail)
+
+
 BOARD_SOURCE = """# The board.
 table Card:
     key id: Int numbered
@@ -368,11 +456,11 @@ class OnAPullRequest(unittest.TestCase):
     def test_a_page_added_outside_the_test_fails_the_pull_request_gates(self):
         root = with_the_board(front_page())
         (root / launch_check.WORKS_TODAY).parent.mkdir(parents=True, exist_ok=True)
-        (root / launch_check.WORKS_TODAY).write_text(WORKS, encoding="utf-8")
+        (root / launch_check.WORKS_TODAY).write_text(WORKS + UNDO_ROW, encoding="utf-8")
         self.assertTrue(all(gate.passed for gate in launch_check.run_on_a_pull_request(root)))
         (root / "docs/reference/new-page.md").write_text(PROGRAM, encoding="utf-8")
         gates = launch_check.run_on_a_pull_request(root)
-        self.assertEqual([gate.passed for gate in gates], [False, True, True, True])
+        self.assertEqual([gate.passed for gate in gates], [False, True, True, True, True, True])
         self.assertIn("docs/reference/new-page.md (1)", gates[0].detail)
 
 

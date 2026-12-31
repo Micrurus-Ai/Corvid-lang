@@ -108,7 +108,7 @@ pub(crate) fn history_of_an_empty_database(state_file: &Path) -> MigrationState 
     let listed = load_migration_state(state_file).map(|state| state.migrations.len()).unwrap_or(0);
     if listed > 0 {
         eprintln!(
-            "note: `{}` lists {listed} migration{} as applied, but the database holds no tables, so nothing has been applied to it; the file is not used",
+            "note: this database is empty, so it starts from the first migration; `{}` lists {listed} migration{} as applied to an earlier database, and is not used",
             state_file.display(),
             if listed == 1 { "" } else { "s" }
         );

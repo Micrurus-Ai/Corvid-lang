@@ -1,9 +1,17 @@
 import { callOnLivePage } from "./live-actions.js";
 import { csrfToken, withCsrf } from "./csrf.js";
 import { sayTheRulesWords } from "./form-checks.js";
+import { keepWhatIsSent, sayWhatWasSent } from "./sent-notice.js";
+import { clearRefusalsAsTheyAreCorrected } from "./refusals-clear.js";
+import { clearShownRefusalsAsTheyAreCorrected, markRefusedFields } from "./refusals-shown.js";
 
 // A form's own check says the server's sentence before anything is sent.
 sayTheRulesWords();
+// A refused field that is corrected loses its mark and its sentence.
+clearRefusalsAsTheyAreCorrected();
+clearShownRefusalsAsTheyAreCorrected();
+// A form that was sent and accepted says so on the page it comes back to.
+sayWhatWasSent();
 
 // Remember the actual submit button, which can override a form's destination.
 // Insert the token into this submission's payload, never into reusable HTML.
@@ -85,6 +93,9 @@ async function showLiveReceipt(form, reply) {
         const value = await response.json();
         status.textContent = response.corvidFormError ?? (response.status === 202 ? "Waiting for approval: " + value.approval_id :
             response.ok ? "Action completed." : refusedSaid(value) || value?.detail || "Action refused.");
+        // Each refused field is marked and described by its sentence, and
+        // a field refused before and not now loses its mark.
+        markRefusedFields(form, response.ok ? [] : value?.refused);
     } catch (error) {
         status.textContent = error?.name === "ActionOutcomeUnknown" ? error.message : "Could not read the action reply.";
     }
@@ -96,6 +107,18 @@ async function showLiveReceipt(form, reply) {
 function refusedSaid(value) {
     const refused = Array.isArray(value?.refused) ? value.refused : [];
     return refused.map(entry => (entry.label ? entry.label + ": " : "") + entry.message).join(" ");
+}
+
+// The list of refused values in a refusal answered as JSON, or none when
+// the answer is not one.
+async function refusedValues(response) {
+    if (response.headers.get("Content-Type")?.split(";")[0] !== "application/json") return [];
+    try {
+        const value = await response.clone().json();
+        return Array.isArray(value?.refused) ? value.refused : [];
+    } catch {
+        return [];
+    }
 }
 
 async function submit(form, button, destination, region, status, output, agentInvoked) {
@@ -127,10 +150,16 @@ async function submit(form, button, destination, region, status, output, agentIn
             new DOMParser().parseFromString(await response.clone().text(), "text/html")
                 .querySelector("[data-corvid-returned-error]") !== null;
         if (!response.ok && !returnedError) {
-            status.textContent = response.status === 403 ? "Permission denied. Check your access." :
-                response.status === 401 ? "Sign in to continue." : "Request failed. Try again.";
+            // A refused input says what to write, field by field, and
+            // each refused field is marked; any other failure says what
+            // it always said.
+            const refused = response.status === 400 ? await refusedValues(response) : [];
+            if (!agentInvoked) markRefusedFields(form, refused);
+            status.textContent = refusedSaid({refused}) || (response.status === 403 ? "Permission denied. Check your access." :
+                response.status === 401 ? "Sign in to continue." : "Request failed. Try again.");
             return status.textContent;
         }
+        if (!agentInvoked) markRefusedFields(form, []);
         if (action && !agentInvoked && response.status === 202 &&
             response.headers.get("Content-Type")?.split(";")[0] === "application/json") {
             const receipt = await response.clone().json();
@@ -202,6 +231,9 @@ async function resumeProgress() {
     }
 }
 resumeProgress();
+// After every `submit` listener above: a form a script sends itself is not
+// one whose page loads again.
+keepWhatIsSent();
 window.addEventListener("pageshow", event => { if (event.persisted) resumeProgress(); });
 window.addEventListener("hashchange", event => {
     if ([event.oldURL, event.newURL].some(url => new URL(url).hash.startsWith("#corvid-run="))) location.reload();

@@ -6,7 +6,6 @@
 //! not have. It now points at the author's `component` and gives the line
 //! to add, and no error points past the author's text.
 
-use std::path::Path;
 use std::process::{Command, Output};
 
 /// Nine lines, no server and no `traces:`; the component starts on line 3.

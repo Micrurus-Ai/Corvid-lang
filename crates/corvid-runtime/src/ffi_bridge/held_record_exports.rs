@@ -82,6 +82,6 @@ fn drop_unless_held() {
     }
     let dir = super::approval_wait_exports::data_dir();
     if let Err(problem) = HeldRequestStore::open(&dir).and_then(|store| store.drop_record(key)) {
-        eprintln!("corvid: could not drop a request's record: {problem}");
+        say!("corvid: could not drop a request's record: {problem}");
     }
 }

@@ -49,7 +49,7 @@ impl ReplaySource {
             .map_err(RuntimeError::ReplayDivergence)?;
         let step = display_step(cursor.next_event_step(&self.events));
         let recorded_result = cursor.next_event(&self.events);
-        let TraceEvent::ModelResult { model: m, outputs, .. } = &recorded_result else {
+        let TraceEvent::ModelResult { model: m, outputs, unusable, .. } = &recorded_result else {
             return Err(RuntimeError::ReplayDivergence(ReplayDivergence {
                 step: step.saturating_sub(1),
                 expected: recorded_result,
@@ -65,14 +65,25 @@ impl ReplaySource {
                 got_description: described,
             }));
         }
-        match &self.mode {
-            ReplayMode::Substitute => Ok(ReplayedModelCall::Served(outputs.clone())),
-            ReplayMode::Differential { .. } => Ok(ReplayedModelCall::CompareLive { step, recorded: outputs.clone() }),
-            ReplayMode::Mutation(mutation) if mutation_step == Some(mutation.step_1based) => {
+        // A result is its outputs or why there were none, never both: a
+        // trace that says both is refused, not read one way or the other.
+        if unusable.is_some() && !outputs.is_empty() {
+            return Err(RuntimeError::LocalModelFailed {
+                model: model.to_string(),
+                message: "the trace records both outputs and an unusable reply for this call".to_string(),
+            });
+        }
+        match (&self.mode, unusable) {
+            (ReplayMode::Mutation(mutation), _) if mutation_step == Some(mutation.step_1based) => {
                 super::mutation_validate::mutated_model_outputs(mutation, &recorded_call, &recorded_result)
                     .map(ReplayedModelCall::Served)
             }
-            ReplayMode::Mutation(_) => Ok(ReplayedModelCall::Served(outputs.clone())),
+            // Differential replay runs the model again, which may answer
+            // usably now; the recording had no outputs to compare with.
+            (ReplayMode::Differential { .. }, _) => Ok(ReplayedModelCall::CompareLive { step, recorded: outputs.clone() }),
+            // The recorded reply was unusable: the call gets it again.
+            (_, Some(reply)) => Err(RuntimeError::LocalModelUnusable { model: reply.model.clone(), message: reply.message.clone() }),
+            (ReplayMode::Substitute | ReplayMode::Mutation(_), None) => Ok(ReplayedModelCall::Served(outputs.clone())),
         }
     }
 

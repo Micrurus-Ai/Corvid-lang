@@ -102,8 +102,23 @@ pub(super) struct BuiltCfg {
     pub loop_bodies: BTreeMap<IrPath, LoopBodyCoords>,
 }
 
+/// Which locals' reads the CFG records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadScope {
+    /// Only reference-counted locals: all ownership needs.
+    Refcounted,
+    /// Every local, for the check that nothing reads a local no path
+    /// wrote (`unwritten_reads`).
+    Every,
+}
+
 pub(super) fn build_cfg(agent: &IrAgent) -> BuiltCfg {
-    let mut builder = CfgBuilder::new();
+    build_cfg_in(agent, ReadScope::Refcounted)
+}
+
+/// The CFG of `agent`, recording the reads of the locals `scope` covers.
+pub(super) fn build_cfg_in(agent: &IrAgent, scope: ReadScope) -> BuiltCfg {
+    let mut builder = CfgBuilder::new(scope);
     // Native lowering binds parameters before the body, so a `Let` to a
     // parameter's local rebinds it.
     builder.bound.extend(agent.params.iter().map(|p| p.local_id));
@@ -156,6 +171,8 @@ struct CfgBuilder {
     /// to a local in this set is a rebinding, which releases the
     /// local's previous value.
     bound: BTreeSet<LocalId>,
+    /// Which locals' reads are recorded.
+    scope: ReadScope,
 }
 
 #[derive(Debug, Clone)]
@@ -183,8 +200,9 @@ pub(super) struct LoopBodyCoords {
 }
 
 impl CfgBuilder {
-    fn new() -> Self {
+    fn new(scope: ReadScope) -> Self {
         Self {
+            scope,
             loop_targets: Vec::new(),
             loop_exits: Vec::new(),
             blocks: Vec::new(),
@@ -242,25 +260,25 @@ impl CfgBuilder {
             my_path.push(IrNavStep::Stmt(ir_idx));
             match stmt {
                 IrStmt::Assign { local_id, value, .. } if crate::native_record_assignment(stmt) => {
-                    let mut reads = collect_reads(value, true);
+                    let mut reads = collect_reads_in(value, true, self.scope);
                     reads.push(LocalRead { local_id: *local_id, kind: ReadKind::Borrowed });
                     self.push_stmt(cur, CfgStmt::Expr { reads }, my_path);
                 }
                 IrStmt::Assign { path, value, .. } => {
                     let mut reads = Vec::new();
                     if let Some((id, keys, value, _)) = crate::native_indexed_assignment(stmt) {
-                        for key in keys { walk_expr(key, true, &mut reads); }
-                        walk_expr(value, true, &mut reads);
+                        for key in keys { walk_expr(key, true, self.scope, &mut reads); }
+                        walk_expr(value, true, self.scope, &mut reads);
                         reads.push(LocalRead { local_id: id, kind: ReadKind::Borrowed });
                         self.push_stmt(cur, CfgStmt::Expr { reads }, my_path);
                         continue;
                     }
                     for seg in path {
                         if let corvid_ir::IrPathSeg::Index(idx) = seg {
-                            reads.extend(collect_reads(idx, false));
+                            reads.extend(collect_reads_in(idx, false, self.scope));
                         }
                     }
-                    reads.extend(collect_reads(value, false));
+                    reads.extend(collect_reads_in(value, false, self.scope));
                     self.push_stmt(cur, CfgStmt::Expr { reads }, my_path);
                 }
                 IrStmt::Let {
@@ -269,11 +287,13 @@ impl CfgBuilder {
                     ty,
                     ..
                 } => {
-                    let mut reads = collect_reads(value, true);
+                    let mut reads = collect_reads_in(value, true, self.scope);
                     // Rebinding a refcounted local releases its previous
                     // value after the new one is computed, so the
                     // statement consumes the old value as its last read.
-                    if !self.bound.insert(*local_id) && is_refcounted(ty) {
+                    // That read is ownership's, not the program's: the
+                    // check for unwritten reads leaves it out.
+                    if !self.bound.insert(*local_id) && is_refcounted(ty) && self.scope == ReadScope::Refcounted {
                         reads.push(LocalRead { local_id: *local_id, kind: ReadKind::Owned });
                     }
                     self.push_stmt(
@@ -287,16 +307,16 @@ impl CfgBuilder {
                     );
                 }
                 IrStmt::Expr { expr, .. } => {
-                    let reads = collect_reads(expr, true);
+                    let reads = collect_reads_in(expr, true, self.scope);
                     self.push_stmt(cur, CfgStmt::Expr { reads }, my_path);
                 }
                 IrStmt::Yield { value, .. } => {
-                    let reads = collect_reads(value, true);
+                    let reads = collect_reads_in(value, true, self.scope);
                     self.push_stmt(cur, CfgStmt::Expr { reads }, my_path);
                 }
                 IrStmt::Return { value, .. } => {
                     let reads = match value {
-                        Some(e) => collect_reads(e, true),
+                        Some(e) => collect_reads_in(e, true, self.scope),
                         None => Vec::new(),
                     };
                     self.push_stmt(cur, CfgStmt::Return { reads }, my_path);
@@ -313,7 +333,7 @@ impl CfgBuilder {
                     let bound_at_if = self.bound.clone();
                     let cond_block = cur;
                     let branch_pos = self.blocks[cond_block].stmts.len();
-                    let cond_reads = collect_reads(cond, false);
+                    let cond_reads = collect_reads_in(cond, false, self.scope);
                     self.push_stmt(cur, CfgStmt::Branch { reads: cond_reads }, my_path.clone());
                     let then_id = self.alloc_block();
                     self.add_succ(cur, then_id);
@@ -354,7 +374,7 @@ impl CfgBuilder {
                     cur = join;
                 }
                 IrStmt::Destructure { value, .. } => {
-                    let reads = collect_reads(value, true);
+                    let reads = collect_reads_in(value, true, self.scope);
                     self.push_stmt(cur, CfgStmt::Expr { reads }, my_path);
                 }
                 // The arms run at once, interleaved at their waits, so no
@@ -370,7 +390,7 @@ impl CfgBuilder {
                     // entry gives the agent a reference of its own.
                     let reads = arms
                         .iter()
-                        .flat_map(|arm| collect_reads(&arm.call, false))
+                        .flat_map(|arm| collect_reads_in(&arm.call, false, self.scope))
                         .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read })
                         .collect();
                     self.push_stmt(cur, CfgStmt::Expr { reads }, my_path.clone());
@@ -406,12 +426,19 @@ impl CfgBuilder {
                     let head = self.alloc_block();
                     self.add_succ(cur, head);
                     cur = head;
-                    let cond_reads = collect_reads(cond, false);
+                    let cond_reads = collect_reads_in(cond, false, self.scope);
                     self.push_stmt(cur, CfgStmt::Branch { reads: cond_reads }, my_path.clone());
                     let body_id = self.alloc_block();
                     let after_loop = self.alloc_block();
                     self.add_succ(cur, body_id);
-                    self.add_succ(cur, after_loop);
+                    // `while true` leaves only by a `break`. Ownership keeps
+                    // the head's exit edge (its drops are placed on it), but
+                    // the check for unwritten reads follows only the paths a
+                    // run can take, so a name first bound in such a loop and
+                    // read after it is written on every path.
+                    if self.scope == ReadScope::Refcounted || !is_literal_true(cond) {
+                        self.add_succ(cur, after_loop);
+                    }
                     let mut body_parent = my_path.clone();
                     body_parent.push(IrNavStep::WhileBody);
                     self.record_loop_body(my_path.clone(), cur, body_id);
@@ -434,7 +461,7 @@ impl CfgBuilder {
                     ..
                 } => {
                     // Evaluate and own the iterable once, before the first iteration.
-                    let iter_reads = collect_reads(iter, true);
+                    let iter_reads = collect_reads_in(iter, true, self.scope);
                     // A local the iterable only borrows (the receiver of
                     // `text.split(",")`) has no place to be released between
                     // evaluating the iterable and entering the loop, so it
@@ -484,7 +511,7 @@ impl CfgBuilder {
                 IrStmt::Approve { args, .. } => {
                     let mut reads = Vec::new();
                     for a in args {
-                        reads.extend(collect_reads(a, false));
+                        reads.extend(collect_reads_in(a, false, self.scope));
                     }
                     self.push_stmt(cur, CfgStmt::Other { reads }, my_path);
                 }
@@ -510,6 +537,11 @@ impl CfgBuilder {
         }
         Some(cur)
     }
+}
+
+/// Whether `cond` is the literal `true`.
+fn is_literal_true(cond: &IrExpr) -> bool {
+    matches!(cond.kind, IrExprKind::Literal(corvid_ir::IrLiteral::Bool(true)))
 }
 
 /// Best-effort element type for an iterator expression. List<T> → T;
@@ -549,34 +581,35 @@ fn iter_element_type(e: &IrExpr) -> Type {
 ///     the conservative case: composite operands are Owned when their
 ///     outer context consumes the result.
 pub(crate) fn collect_reads(expr: &IrExpr, consumed: bool) -> Vec<LocalRead> {
+    collect_reads_in(expr, consumed, ReadScope::Refcounted)
+}
+
+/// The reads `collect_reads` gives, of the locals `scope` covers.
+fn collect_reads_in(expr: &IrExpr, consumed: bool, scope: ReadScope) -> Vec<LocalRead> {
     let mut out = Vec::new();
-    walk_expr(expr, consumed, &mut out);
+    walk_expr(expr, consumed, scope, &mut out);
     out
 }
 
-fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
+fn walk_expr(expr: &IrExpr, consumed: bool, scope: ReadScope, out: &mut Vec<LocalRead>) {
     match &expr.kind {
         IrExprKind::MapLiteral { keys, values } => {
             for (key, value) in keys.iter().zip(values) {
-                walk_expr(key, true, out);
-                walk_expr(value, true, out);
+                walk_expr(key, true, scope, out);
+                walk_expr(value, true, scope, out);
             }
         }
         IrExprKind::Match { scrutinee, arms } => {
-            out.extend(collect_reads(scrutinee, false));
-            for (index, arm) in arms.iter().enumerate() {
+            out.extend(collect_reads_in(scrutinee, false, scope));
+            for arm in arms {
                 for operand in arm.guard.iter().chain(std::iter::once(&arm.body)) {
-                    let mut reads = collect_reads(operand, false);
-                    // A name this arm's pattern binds, or an earlier arm's
-                    // that a failed guard handed on, is a view into the
+                    let mut reads = collect_reads_in(operand, false, scope);
+                    // A name this arm's pattern binds is a view into the
                     // subject, which the `match` keeps alive: no local of
                     // the agent to release (`lowering/expr/match_value.rs`).
-                    reads.retain(|read| {
-                        !crate::result_match::pattern_binds(&arm.pattern, read.local_id)
-                            && !arms[..index]
-                                .iter()
-                                .any(|earlier| earlier.guard.is_some() && crate::result_match::pattern_binds(&earlier.pattern, read.local_id))
-                    });
+                    // No arm reads another's: a name a pattern binds
+                    // belongs to its arm (`E0346`).
+                    reads.retain(|read| !crate::result_match::pattern_binds(&arm.pattern, read.local_id));
                     // Each executed arm retains its own consuming reads. Outer locals
                     // stay live across the choice, and untaken arms consume nothing.
                     for read in &mut reads {
@@ -590,10 +623,10 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         // as a `parallel:` block's arms do; the item itself is the
         // runtime's to hand each run, never a local of this agent.
         IrExprKind::ParallelFor { var_local, iterable, limit, body, .. } => {
-            out.extend(collect_reads(iterable, false));
-            out.extend(collect_reads(limit, false));
+            out.extend(collect_reads_in(iterable, false, scope));
+            out.extend(collect_reads_in(limit, false, scope));
             out.extend(
-                collect_reads(body, false)
+                collect_reads_in(body, false, scope)
                     .into_iter()
                     .filter(|read| read.local_id != *var_local)
                     .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
@@ -608,7 +641,7 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         // bound when the lambda is called, in its own function.
         IrExprKind::Lambda { params, body, .. } => {
             out.extend(
-                collect_reads(body, false)
+                collect_reads_in(body, false, scope)
                     .into_iter()
                     .filter(|read| !params.iter().any(|param| param.local_id == read.local_id))
                     .map(|read| LocalRead { kind: ReadKind::Borrowed, ..read }),
@@ -619,34 +652,34 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         // fields the source leaves out, as a field read reads its record.
         IrExprKind::StructLiteral { fields, spread, .. } => {
             for (_, v) in fields {
-                walk_expr(v, true, out);
+                walk_expr(v, true, scope, out);
             }
             if let Some(s) = spread {
-                walk_expr(s, false, out);
+                walk_expr(s, false, scope, out);
             }
         }
         IrExprKind::PageNew { items, next_cursor } => {
-            out.extend(collect_reads(items, false));
-            out.extend(collect_reads(next_cursor, false));
+            out.extend(collect_reads_in(items, false, scope));
+            out.extend(collect_reads_in(next_cursor, false, scope));
         }
         IrExprKind::TableOp { args, .. } => {
             for arg in args {
-                out.extend(collect_reads(arg, false));
+                out.extend(collect_reads_in(arg, false, scope));
             }
         }
         IrExprKind::TableQuery { filter, nearest, take, .. } => {
             for e in corvid_ir::table_query_operands(filter, nearest, take) {
-                out.extend(collect_reads(e, false));
+                out.extend(collect_reads_in(e, false, scope));
             }
         }
         IrExprKind::BuiltinMethod { kind, receiver, args } => {
-            out.extend(collect_reads(receiver, false));
+            out.extend(collect_reads_in(receiver, false, scope));
             for a in args {
-                out.extend(collect_reads(a, *kind == corvid_types::BuiltinMethodKind::ListAppend));
+                out.extend(collect_reads_in(a, *kind == corvid_types::BuiltinMethodKind::ListAppend, scope));
             }
         }
         IrExprKind::Local { local_id, .. } => {
-            if is_refcounted(&expr.ty) {
+            if scope == ReadScope::Every || is_refcounted(&expr.ty) {
                 out.push(LocalRead {
                     local_id: *local_id,
                     kind: if consumed {
@@ -657,39 +690,39 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 });
             }
         }
-        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => {}
+        IrExprKind::Literal(_) | IrExprKind::Decl { .. } | IrExprKind::OptionNone | IrExprKind::Outage(corvid_ir::IrOutage::Pending | corvid_ir::IrOutage::Clear { .. } | corvid_ir::IrOutage::Unwind | corvid_ir::IrOutage::DeadlineBegin(_) | corvid_ir::IrOutage::DeadlineEnd | corvid_ir::IrOutage::DeadlineDepth | corvid_ir::IrOutage::Failure) => {}
         IrExprKind::FieldAccess { target, .. } => {
             // Target is borrowed by the field access — it's inspected,
             // a read of one field, the surrounding context owns the
             // resulting field value, not the target itself.
-            walk_expr(target, false, out);
+            walk_expr(target, false, scope, out);
         }
-        IrExprKind::UnwrapGrounded { value } => walk_expr(value, true, out),
+        IrExprKind::UnwrapGrounded { value } => walk_expr(value, true, scope, out),
         IrExprKind::Index { target, index } => {
-            walk_expr(target, false, out);
+            walk_expr(target, false, scope, out);
             // A map's key is read to look the value up, never kept: by a
             // plain read, and by one whose answer is grounded (GO-3),
             // which also reads the key's sources from it.
             let key_is_read = crate::native_string_map(&target.ty) || crate::grounded_map_read(expr).is_some();
-            walk_expr(index, !key_is_read, out);
+            walk_expr(index, !key_is_read, scope, out);
         }
         // Judged on the plain type, as the lowering lowers it: an untrusted
         // or grounded record is compared like a record, which borrows its
         // operands.
         IrExprKind::BinOp { op, left, right } | IrExprKind::WrappingBinOp { op, left, right }
             if crate::lowering::compares_structurally(*op, &left.ty) => {
-            walk_expr(left, false, out);
-            walk_expr(right, false, out);
+            walk_expr(left, false, scope, out);
+            walk_expr(right, false, scope, out);
         }
         IrExprKind::BinOp { left, right, .. } | IrExprKind::WrappingBinOp { left, right, .. } => {
             // String concat consumes both operands (releases at
             // codegen line 3336–3340). Other BinOps on primitives
             // have no refcounted operands to track.
-            walk_expr(left, true, out);
-            walk_expr(right, true, out);
+            walk_expr(left, true, scope, out);
+            walk_expr(right, true, scope, out);
         }
         IrExprKind::UnOp { operand, .. } | IrExprKind::WrappingUnOp { operand, .. } => {
-            walk_expr(operand, true, out);
+            walk_expr(operand, true, scope, out);
         }
         IrExprKind::Call { kind, args, .. } => {
             // Call-arg ownership semantics depend on the call kind
@@ -735,31 +768,31 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
                 | corvid_ir::IrCallKind::EnumConstructor { .. } => true,
             };
             for a in args {
-                walk_expr(a, args_consumed, out);
+                walk_expr(a, args_consumed, scope, out);
             }
         }
         IrExprKind::List { items } => {
             for item in items {
-                walk_expr(item, true, out);
+                walk_expr(item, true, scope, out);
             }
         }
-        IrExprKind::WeakNew { strong } => walk_expr(strong, true, out),
-        IrExprKind::WeakUpgrade { weak } => walk_expr(weak, false, out),
+        IrExprKind::WeakNew { strong } => walk_expr(strong, true, scope, out),
+        IrExprKind::WeakUpgrade { weak } => walk_expr(weak, false, scope, out),
         // Stream fan-out takes its stream or list of streams
         // (`stream_fan_out`), as `ownership` reads it.
-        IrExprKind::StreamSplitBy { stream, .. } => walk_expr(stream, true, out),
-        IrExprKind::StreamMerge { groups, .. } => walk_expr(groups, true, out),
-        IrExprKind::StreamOrderedBy { stream, .. } => walk_expr(stream, true, out),
-        IrExprKind::StreamResumeToken { stream } => walk_expr(stream, false, out),
-        IrExprKind::ResumeStream { token, .. } => walk_expr(token, false, out),
+        IrExprKind::StreamSplitBy { stream, .. } => walk_expr(stream, true, scope, out),
+        IrExprKind::StreamMerge { groups, .. } => walk_expr(groups, true, scope, out),
+        IrExprKind::StreamOrderedBy { stream, .. } => walk_expr(stream, true, scope, out),
+        IrExprKind::StreamResumeToken { stream } => walk_expr(stream, false, scope, out),
+        IrExprKind::ResumeStream { token, .. } => walk_expr(token, false, scope, out),
         IrExprKind::ResultOk { inner }
         | IrExprKind::ResultErr { inner }
         | IrExprKind::OptionSome { inner }
         | IrExprKind::Ask { prompt: inner, .. }
         | IrExprKind::Choose { options: inner }
-        | IrExprKind::TryPropagate { inner } => walk_expr(inner, true, out),
+        | IrExprKind::TryPropagate { inner } => walk_expr(inner, true, scope, out),
         IrExprKind::TrustBoundary { inner: body, .. } | IrExprKind::Outage(corvid_ir::IrOutage::Checked(body) | corvid_ir::IrOutage::PendingFor(body)) | IrExprKind::TryRetry { body, .. } => {
-            walk_expr(body, consumed, out)
+            walk_expr(body, consumed, scope, out)
         }
         IrExprKind::Replay {
             trace,
@@ -775,11 +808,11 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
             // context. `TraceId` is not refcounted, so the trace
             // expression itself doesn't contribute local reads
             // through its own type, but nested sub-expressions might.
-            walk_expr(trace, true, out);
+            walk_expr(trace, true, scope, out);
             for arm in arms {
-                walk_expr(&arm.body, consumed, out);
+                walk_expr(&arm.body, consumed, scope, out);
             }
-            walk_expr(else_body, consumed, out);
+            walk_expr(else_body, consumed, scope, out);
         }
     }
 }

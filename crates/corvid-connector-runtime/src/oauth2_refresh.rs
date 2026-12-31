@@ -190,7 +190,7 @@ impl ReqwestRefreshHook {
             .timeout(Duration::from_secs(30))
             .user_agent("corvid-connector-runtime/41K-C")
             .build()
-            .map_err(|e| BearerTokenError::Decryption(format!("reqwest init: {e}")))?;
+            .map_err(|e| BearerTokenError::Decryption(format!("reqwest init: {}", corvid_text::library_error::message(&e))))?;
         Ok(Self {
             client,
             token_endpoint: token_endpoint.into(),
@@ -221,12 +221,12 @@ impl OAuth2RefreshHook for ReqwestRefreshHook {
             .post(&self.token_endpoint)
             .form(&form)
             .send()
-            .map_err(|e| BearerTokenError::Decryption(format!("refresh send: {e}")))?;
+            .map_err(|e| BearerTokenError::Decryption(format!("refresh send: {}", corvid_text::library_error::message(&e))))?;
 
         let status = resp.status();
         let body: serde_json::Value = resp
             .json()
-            .map_err(|e| BearerTokenError::Decryption(format!("refresh body: {e}")))?;
+            .map_err(|e| BearerTokenError::Decryption(format!("refresh body: {}", corvid_text::library_error::message(&e))))?;
         match self.parser {
             TokenResponseParser::Google => parse_google_token_response(&body, refresh_token, now, status),
             TokenResponseParser::Slack => parse_slack_token_response(&body, refresh_token, now, status),

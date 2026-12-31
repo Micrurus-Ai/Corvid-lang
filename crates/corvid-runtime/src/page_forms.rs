@@ -31,6 +31,13 @@ const FORMS_SCRIPT_BODY: &str = include_str!("page_forms/action-forms.js");
 /// same bytes. `live-actions.js` imports only `csrf.js`.
 pub const FORMS_SCRIPT_IMPORTS: &[(&str, &str)] = &[
     ("form-checks.js", include_str!("page_forms/form-checks.js")),
+    // What a page says after a form was sent, and a refused form whose
+    // marks clear as it is corrected
+    // (docs/proposals/generated-pages-on-a-phone-and-with-a-screen-reader.md).
+    ("sent-notice.js", include_str!("page_forms/sent-notice.js")),
+    ("refusals-clear.js", include_str!("page_forms/refusals-clear.js")),
+    // A refusal shown without loading the page again, marked on its field.
+    ("refusals-shown.js", include_str!("page_forms/refusals-shown.js")),
     ("live-actions.js", include_str!("../../../sdk/typescript/client/browser/live-actions.js")),
     ("csrf.js", include_str!("../../../sdk/typescript/client/browser/csrf.js")),
     // Imported by the activity panel and the card columns
@@ -142,6 +149,30 @@ pub(crate) mod tests {
             assert!(checks.contains(&format!("\"{mark}\"")), "form-checks.js does not read `{mark}`");
         }
         assert!(needs_forms_script(&format!("<form method=\"GET\"><input {RULE_SAID}=\"Write text.\"></form>")));
+    }
+
+    /// What the page says after a form was sent, and a refused form whose
+    /// marks clear: each script names the marks it reads itself, so they
+    /// are held to the ones the server writes.
+    #[test]
+    fn the_notice_and_the_clearing_scripts_read_the_marks_the_server_writes() {
+        use crate::browser_answers::{REFUSED_FIELD_ID, REFUSED_HEADINGS, REFUSED_SENTENCE_ID, SENT_MARK};
+        let module = |wanted: &str| FORMS_SCRIPT_IMPORTS.iter().find(|(name, _)| *name == wanted).map(|(_, module)| *module).expect("the module is sent");
+        let notice = module("sent-notice.js");
+        assert!(notice.contains(&format!("\"{SENT_MARK}\"")), "sent-notice.js does not read `{SENT_MARK}`");
+        // The region the server writes is the one the script finds, and the
+        // one it makes on a page that was sent none is the same element.
+        assert!(crate::page_look::NOTICE_REGION.starts_with("<p aria-live=\"polite\" aria-atomic=\"true\" data-corvid-notice tabindex=\"-1\">"));
+        for part in ["\"[data-corvid-notice]\"", "createElement(\"p\")", "\"aria-live\", \"polite\"", "\"aria-atomic\", \"true\"", "\"data-corvid-notice\"", "tabIndex = -1"] {
+            assert!(notice.contains(part), "sent-notice.js does not have `{part}`");
+        }
+        let clearing = module("refusals-clear.js");
+        for mark in [REFUSED_FIELD_ID, REFUSED_SENTENCE_ID, REFUSED_HEADINGS] {
+            assert!(clearing.contains(&format!("\"{mark}\"")) || clearing.contains(&format!("[{mark}]")), "refusals-clear.js does not read `{mark}`");
+        }
+        for imported in ["sent-notice.js", "refusals-clear.js"] {
+            assert!(FORMS_SCRIPT_BODY.contains(&format!("\"./{imported}\"")), "action-forms.js does not import `{imported}`");
+        }
     }
 
     /// The forms script tells a returned error's page by the mark that page

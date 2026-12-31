@@ -44,7 +44,12 @@ fn board(dir: &Path, built: bool) -> Command {
 /// [`board`], with `corvid serve` listening on `listen`; a built server
 /// listens where `CORVID_HOST` says.
 fn board_on(dir: &Path, built: bool, listen: &str) -> Command {
-    std::fs::write(dir.join("main.cor"), BOARD).unwrap();
+    program_on(dir, built, listen, BOARD)
+}
+
+/// [`board_on`], for the program `source`.
+fn program_on(dir: &Path, built: bool, listen: &str, source: &str) -> Command {
+    std::fs::write(dir.join("main.cor"), source).unwrap();
     std::fs::create_dir_all(dir.join("state")).unwrap();
     let mut command = if built {
         serve_support::built_server(dir)
@@ -188,6 +193,35 @@ fn a_built_server_warns_as_it_starts_that_anyone_can_sign_in() {
     assert!(warning.contains("dev-sign-in.sqlite and survive a restart"), "{warning}");
 }
 
+/// A server told to keep nothing (`CORVID_SERVE_STATE=memory`) says on
+/// its page and as it starts that the users and sessions the page makes
+/// end when it stops. The built server keeps them in a file while it runs,
+/// in a directory it removes when it stops, and its page once named that
+/// file and said they survive a restart.
+#[test]
+fn a_server_that_keeps_nothing_says_its_sign_ins_end_when_it_stops() {
+    let in_memory = corvid_runtime::sign_in::dev::kept_where(None);
+    for built in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = board(dir.path(), built);
+        command.arg("--dev-sign-in").env_remove("CORVID_SERVE_DATA_DIR").env("CORVID_SERVE_STATE", "memory");
+        let (child, port, said) = serve_support::serve_on_its_own_port_saying(&mut command);
+        let _server = Guard(child);
+        let (status, _, page) = serve_support::request(port, "GET", "/auth/dev", "", &[("Accept".to_string(), "text/html".to_string())]).expect("the page answers");
+        assert_eq!(status, 200, "built: {built}: {page:?}");
+        let page = page.as_str().map(str::to_string).unwrap_or_else(|| page.to_string());
+        assert!(page.contains(&in_memory), "built: {built}: the page says they end when the server stops: {page}");
+        assert!(!page.contains("survive a restart"), "built: {built}: {page}");
+        // The warning follows the line that says where it listens.
+        let warned = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !said.contains("development sign-in is on") && std::time::Instant::now() < warned {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(said.contains(&in_memory), "built: {built}: the warning says they end when the server stops");
+        assert!(!said.contains("survive a restart"), "built: {built}");
+    }
+}
+
 /// The flag is refused on an address other machines can reach, and with a
 /// public URL that names another host, in `corvid serve`'s words.
 #[test]
@@ -204,6 +238,16 @@ fn a_built_server_refuses_the_flag_off_this_computer_as_corvid_serve_does() {
     let sentence = corvid_runtime::sign_in::dev::refusal("0.0.0.0:0", None).unwrap();
     assert!(served.contains(&sentence), "{served}");
     assert!(built.contains(&sentence), "{built}");
+
+    // A name is judged as a number is: this machine's own name is how
+    // others on its network reach it. It once turned the page on for them.
+    let name = String::from_utf8(Command::new("hostname").output().expect("this machine's name").stdout).unwrap().trim().to_string();
+    if std::net::ToSocketAddrs::to_socket_addrs(&format!("{name}:0")).is_ok() {
+        let built = refused(board(dir.path(), true).arg("--dev-sign-in").env("CORVID_HOST", &name));
+        assert!(built.contains("signs anyone in as any role") && built.contains(&name), "{built}");
+    } else {
+        eprintln!("skipped: `{name}`, this machine's name, has no address here");
+    }
 
     let url = "https://app.example.com";
     let sentence = corvid_runtime::sign_in::dev::refusal("127.0.0.1:0", Some(url)).unwrap();
@@ -286,4 +330,54 @@ fn a_sign_in_path_with_a_stray_slash_reaches_no_sign_in_route_on_either_server()
         answered.push(answers);
     }
     assert_eq!(answered[0], answered[1]);
+}
+
+/// [`BOARD`] with a page that needs a permission, for what a browser is
+/// answered.
+const LEDGER: &str = r#"traces: none
+
+server board:
+    route GET "/ledger" -> html requires permission("board.edit"):
+        return "<h1>Ledger</h1>"
+"#;
+
+/// The links on a page, in order.
+fn links(page: &str) -> Vec<String> {
+    page.split("href=\"").skip(1).filter_map(|rest| rest.split('"').next()).map(|href| href.replace("&amp;", "&")).collect()
+}
+
+/// A browser that is not signed in, or not allowed, is sent to sign in on a
+/// built server as under `corvid serve`: the page it asked for goes to the
+/// development sign-in page (readiness 659). The built server answered
+/// `401` with a page that offered only "Back".
+#[test]
+fn a_browser_is_sent_to_sign_in_alike_on_both_servers() {
+    let mut answered = Vec::new();
+    for built in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = program_on(dir.path(), built, "127.0.0.1:0", &format!("{BOARD}\n{LEDGER}"));
+        let (child, port) = serve_support::serve_on_its_own_port(command.arg("--dev-sign-in"));
+        let _server = Guard(child);
+        let browser = [("Accept".to_string(), "text/html".to_string())];
+        let mut steps: Vec<(String, u16, Option<String>, Vec<String>)> = Vec::new();
+        let mut ask = |step: &str, method: &str, path: &str, content_type: &str, body: &str, headers: &[(String, String)]| {
+            let (status, answer_headers, answer) = serve_support::request_as(port, method, path, content_type, body, headers).expect("the server answers");
+            let location = answer_headers.iter().find(|(name, _)| name == "location").map(|(_, value)| value.clone());
+            steps.push((step.to_string(), status, location, links(answer.as_str().unwrap_or_default())));
+        };
+        ask("a page, signed out", "GET", "/ledger", "application/json", "", &browser);
+        ask("a form, signed out", "POST", "/actions/rename", "application/x-www-form-urlencoded", "card=7&title=Ship", &browser);
+        ask("the approvals page, signed out", "GET", "/__approvals", "application/json", "", &browser);
+        let mut signed = Vec::new();
+        let viewer = sign_in(port, "bob", &["viewer"], &mut signed);
+        ask("a page, not allowed", "GET", "/ledger", "application/json", "", &[viewer, browser.to_vec()].concat());
+        // What `corvid serve` answers, which both must.
+        assert_eq!(steps[0].1, 303, "built: {built}: {steps:#?}");
+        assert_eq!(steps[0].2.as_deref(), Some("/auth/dev?next=%2Fledger"), "built: {built}: {steps:#?}");
+        assert!(steps[1].3.iter().any(|link| link.starts_with("/auth/dev")), "a refused form offers sign-in: built: {built}: {steps:#?}");
+        assert!(steps[2].2.as_deref().is_some_and(|to| to.starts_with("/auth/dev")) || steps[2].3.iter().any(|link| link.starts_with("/auth/dev")), "the approvals page offers sign-in: built: {built}: {steps:#?}");
+        assert!(steps[3].3.iter().any(|link| link.starts_with("/auth/dev")), "a person not allowed may sign in as someone else: built: {built}: {steps:#?}");
+        answered.push(steps);
+    }
+    assert_eq!(answered[1], answered[0], "the built server, then corvid serve");
 }
