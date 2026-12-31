@@ -1,0 +1,1 @@
+**A built server keeps the late answer of a call it had to stop.** When a call's runner ran past its time limit and the server stopped it, a retry with the same `Idempotency-Key` was told `409 retry_in_progress` for ten minutes, though the first call was already over. The retry now gets the kept `504`, marked `idempotent-replayed: true`, as `corvid serve` gives it.
