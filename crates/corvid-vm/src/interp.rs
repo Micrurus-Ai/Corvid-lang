@@ -2545,7 +2545,13 @@ impl<'ir> Interpreter<'ir> {
                     // An imported Python function is reached by its
                     // `python:` name, through the spec `new` installed:
                     // the path a built program takes too.
-                    let outcome = if let Some(revealed) = revealed {
+                    let outcome = if corvid_ir::holds_secret(&tool.return_ty, &self.types_by_id) {
+                        // Read before it is recorded, so the text of a
+                        // secret in the reply is written nowhere.
+                        let types_by_id = &self.types_by_id;
+                        let read = |reply: &serde_json::Value| tool_json::read_reply(callee_name, reply, result_decode_ty, types_by_id);
+                        self.runtime.call_tool_that_may_answer_a_secret(callee_name, json_args, revealed, &read).await
+                    } else if let Some(revealed) = revealed {
                         self.runtime.call_tool_revealing_secrets(callee_name, json_args, revealed).await
                     } else {
                         self.runtime.call_tool(callee_name, json_args).await

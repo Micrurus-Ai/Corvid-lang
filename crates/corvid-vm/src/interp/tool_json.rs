@@ -77,6 +77,31 @@ pub(crate) fn tool_result(json: J, ty: &Type, types: &HashMap<DefId, &IrType>) -
     decode_public_json(&json, ty, types, UnknownFields::Ignore).map_err(|error| error.to_string())
 }
 
+/// `reply`, the answer of the tool `name`, whose type can hold a `Secret`,
+/// as that type names it: decoded and written again, so a field the type
+/// does not name is gone. The error says what was expected and where, and
+/// quotes nothing that was sent: what is wrong with a reply may be that the
+/// secret is in the wrong place, as a choice's name or a map's key.
+pub(crate) fn read_reply(name: &str, reply: &J, ty: &Type, types: &HashMap<DefId, &IrType>) -> Result<J, String> {
+    let unusable = |problem: String| {
+        let declared = ty.display_name_with(&|id| types.get(&id).map(|declared| declared.name.clone()));
+        let problem = format!("{problem}; what it sent is not shown, because `{declared}` can hold a `Secret`");
+        corvid_public_json::unusable_answer("tool", name, &problem)
+    };
+    let value = if crosses_as_handle(ty, types) {
+        json_to_value(reply.clone(), ty, types).map_err(|_| unusable("not a value of its type".into()))?
+    } else {
+        decode_public_json(reply, ty, types, UnknownFields::Ignore).map_err(|error| {
+            let expected = error.rule.as_ref().unwrap_or(&error.expected);
+            // A path through a map is written with the map's keys, which
+            // are the tool's words too.
+            let keyed = corvid_ir::holds(ty, types, &|ty| matches!(ty, Type::Map(..)));
+            unusable(if keyed || error.path.is_empty() { format!("expected {expected}") } else { format!("at `{}`: expected {expected}", error.path) })
+        })?
+    };
+    tool_value_json(&value, ty, types, SecretArgument::Recorded).map_err(|_| unusable("its value cannot be written as JSON".into()))
+}
+
 /// A tool's answer as the step debugger shows it: the public form, or for
 /// a type that has none (a connector `Response`, a runtime handle) the
 /// interpreter's own form, decided by the type.

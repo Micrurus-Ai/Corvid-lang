@@ -27,6 +27,11 @@ pub enum RuntimeError {
     /// A tool handler returned an error.
     ToolFailed { tool: String, message: String },
 
+    /// A tool answered with something its declared type cannot hold, found
+    /// before the answer was recorded because the type can hold a `Secret`.
+    /// `problem` names the tool and the place, never the answer's text.
+    ToolReplyUnusable { tool: String, problem: String },
+
     /// A call did not finish before the deadline of the `try ... timeout`
     /// around it (native code, recoverable failures TE-3e). An outage, as
     /// the interpreter's timeout is.
@@ -279,7 +284,7 @@ impl RuntimeError {
     /// the prompt, so it names no call; the interpreter names the prompt.
     pub fn failed_call(&self) -> Option<String> {
         match self {
-            Self::ToolFailed { tool, .. } => Some(tool.clone()),
+            Self::ToolFailed { tool, .. } | Self::ToolReplyUnusable { tool, .. } => Some(tool.clone()),
             Self::PythonFailed { module, function, .. } => Some(format!("{module}.{function}")),
             Self::DatabaseFailed { database, .. } => Some(database.clone()),
             Self::Recorded { call, .. } => call.clone(),
@@ -295,7 +300,7 @@ impl RuntimeError {
             Self::TimedOut { .. } => Some(FailureKind::Timeout),
             Self::AdapterFailed { .. } | Self::NoRecordedAnswer { .. } | Self::AnswerNotCited { .. } => Some(FailureKind::Model),
             Self::DatabaseFailed { .. } => Some(FailureKind::Database),
-            Self::LocalModelUnusable { .. } => Some(FailureKind::Unusable),
+            Self::LocalModelUnusable { .. } | Self::ToolReplyUnusable { .. } => Some(FailureKind::Unusable),
             Self::Recorded { kind, .. } => *kind,
             Self::UnknownTool(_)
             | Self::UnknownPrompt(_)
@@ -341,6 +346,7 @@ impl fmt::Display for RuntimeError {
             Self::ToolFailed { tool, message } => {
                 write!(f, "tool `{tool}` failed: {message}")
             }
+            Self::ToolReplyUnusable { problem, .. } => write!(f, "unusable reply: {problem}"),
             Self::TimedOut { milliseconds } => write!(f, "timed out after {milliseconds}ms"),
             Self::UnknownPrompt(name) => write!(f, "no prompt named `{name}`"),
             Self::NoAdapter(model) => {

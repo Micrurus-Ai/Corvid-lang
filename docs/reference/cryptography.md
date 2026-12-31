@@ -270,7 +270,9 @@ A tool call whose declared parameters hold a `Secret` is built twice. The *recor
 
 `secret(name)` and `random_token(bytes)` record their result as `<redacted>` too, with no characters kept.
 
-**A tool that echoes a secret back.** If a tool's result or error message contains the text of a secret it was given, the record is scrubbed and the program's value is not. The program receives the tool's real result or error, unchanged. Only the records of the call are scrubbed: the `ToolResult` trace event and the step debugger's view of the result have every occurrence of the text replaced by `<redacted>`. A scrubbed `ToolResult` is marked inside its payload, as the tool-error record already is, so the trace schema does not change:
+**A tool declared to return a secret.** No other tool can: JSON cannot make a `Secret`, so a call to a program's own tool, or to an imported Python function, fails when its answer holds one. The record holds the failure, which says what was expected and quotes nothing the tool sent. An answer that fits without a secret, such as `None` for `Option<Secret>`, works; the record holds the fields the declared type names and leaves out any other.
+
+**A tool that echoes a secret back.** If a tool's result or error message contains the text of a secret it was given, the record is scrubbed. The program receives the tool's real result, unchanged, and its error with the text replaced. The records of the call are scrubbed too: the `ToolResult` trace event and the step debugger's view of the result have every occurrence of the text replaced by `<redacted>`. A scrubbed `ToolResult` is marked inside its payload, as the tool-error record already is, so the trace schema does not change:
 
 ```text
 {"kind":"tool_result","tool":"echo_key","result":{"__corvid_secret_scrubbed__":"key=<redacted>"}}
