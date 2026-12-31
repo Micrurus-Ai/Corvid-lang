@@ -3573,6 +3573,26 @@ agent other() -> Int:
         assert_eq!(file.decls.len(), 2);
     }
 
+    /// `Err(_) -> pass` is told what an arm that does nothing gives, once,
+    /// and read as it. It was told that `pass` cannot be a name.
+    #[test]
+    fn pass_in_a_match_arm_is_told_to_be_nothing() {
+        let src = "agent main(r: Result<Int, String>) -> Int:
+    match r:
+        Err(_) -> pass
+        Ok(n) -> nothing
+    return 1
+
+agent other() -> Int:
+    return 2
+";
+        let (file, errors) = parse_file(&lex(src).expect("lex failed"));
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!(errors[0].kind, ParseErrorKind::PassInMatchArm);
+        assert!(errors[0].kind.hint().unwrap().contains("`Err(_) -> nothing`"));
+        assert_eq!(file.decls.len(), 2);
+    }
+
     /// `else if` is told to be `elif`, once, and read as it, so its block,
     /// the `else` after it and the next declaration bring no error.
     #[test]

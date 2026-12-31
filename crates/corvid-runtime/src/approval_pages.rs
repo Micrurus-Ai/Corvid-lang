@@ -27,7 +27,8 @@ pub struct Waiting {
     pub expires_ms: u64,
     pub risk: String,
     pub data: String,
-    pub max_cost: String,
+    /// The cost limit its policy declares.
+    pub max_cost: corvid_decimal::Decimal,
     pub irreversible: bool,
     /// The person reading the page asked for it.
     pub own: bool,
@@ -66,7 +67,7 @@ pub fn waiting_rows(
             expires_ms: r.expires_ms,
             risk: r.risk_level,
             data: r.data_class,
-            max_cost: r.max_cost_usd.to_string(),
+            max_cost: r.max_cost_usd,
             irreversible: r.irreversible,
         })
         .collect())
@@ -83,6 +84,14 @@ fn span(ms: u64) -> String {
         _ => (seconds / 86_400, "day"),
     };
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// An amount of dollars with its cents: "5.00" for 5, and every digit of
+/// a smaller amount.
+fn dollars(amount: &corvid_decimal::Decimal) -> String {
+    let text = amount.to_string();
+    let (whole, cents) = text.split_once('.').unwrap_or((&text, ""));
+    format!("{whole}.{cents:0<2}")
 }
 
 /// How long ago something was asked: "just now" under a minute, which
@@ -104,7 +113,12 @@ pub fn list_page(waiting: &[Waiting], reader: &str, csrf: Option<&str>, now_ms: 
         body.push_str("<p>Nothing is waiting for approval.</p>");
     }
     for request in waiting {
-        let mut labels = vec![format!("risk: {}", escape(&request.risk)), format!("data: {}", escape(&request.data)), format!("cost limit: ${}", escape(&request.max_cost))];
+        let mut labels = vec![format!("risk: {}", escape(&request.risk)), format!("data: {}", escape(&request.data))];
+        // An action that spends nothing declares `$0.0`. Beside a refund it
+        // read as a refund of nothing, so no limit is named then.
+        if !request.max_cost.is_zero() {
+            labels.push(format!("cost limit: ${}", dollars(&request.max_cost)));
+        }
         if request.irreversible {
             labels.push("cannot be undone".to_string());
         }
@@ -217,7 +231,7 @@ mod tests {
             expires_ms: 1_000_000 + 900_000,
             risk: "refund".into(),
             data: "ticket".into(),
-            max_cost: "0.0".into(),
+            max_cost: corvid_decimal::Decimal::ZERO,
             irreversible: true,
             own,
             asked_again: 0,
@@ -274,7 +288,13 @@ mod tests {
         // What is asked, escaped, with who asked and the times.
         assert!(html.contains("CloseAsRefunded(7, &quot;charged &lt;twice&gt;&quot;)"), "{html}");
         assert!(html.contains("asked by hana 2 minutes ago; expires in 13 minutes"), "{html}");
-        assert!(html.contains("risk: refund · data: ticket · cost limit: $0.0 · cannot be undone"), "{html}");
+        assert!(html.contains("risk: refund · data: ticket · cannot be undone"), "{html}");
+        assert!(!html.contains('$'), "a limit of nothing is not named beside the refund: {html}");
+        for (limit, shown) in [("5", "$5.00"), ("2500.0", "$2500.00"), ("0.125", "$0.125")] {
+            let asked = Waiting { max_cost: corvid_decimal::Decimal::parse(limit).unwrap(), ..waiting(false) };
+            let html = list_page(&[asked], "mo", Some("token"), 1_000_000);
+            assert!(html.contains(&format!("data: ticket · cost limit: {shown} · cannot be undone")), "{html}");
+        }
         // Two forms, each carrying the token in the reserved field.
         assert!(html.contains("action=\"/__approvals/serve-1/approve\"") && html.contains("action=\"/__approvals/serve-1/deny\""), "{html}");
         assert_eq!(html.matches("name=\"corvid_csrf\" value=\"tok&quot;en\"").count(), 2, "{html}");

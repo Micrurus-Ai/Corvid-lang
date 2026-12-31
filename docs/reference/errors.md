@@ -27,7 +27,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0055` | `ParseErrorKind::UnexpectedEof` | Parser reached EOF but expected more tokens. | Yes |
 | `E0056` | `ParseErrorKind::UnexpectedToken` | Found one token; expected something else. `got` is a human-readable description of what we saw. | Yes |
 | `E0057` | `ParseErrorKind::UnclosedBracket` | Something inside brackets didn't close. | No |
-| `E0058` | `ParseErrorKind::ReturnInMatchArm` | `pattern -> return x`: a match arm gives a value, and `return` belongs before the `match`. | No |
+| `E0058` | `ParseErrorKind::ReturnInMatchArm` | `pattern -> return x`: a match arm gives a value, and `return` belongs before the `match`. `pattern -> pass` has this code too: an arm that does nothing gives `nothing`. | No |
 | `E0059` | `ParseErrorKind::BlockInMatchArm` | A match arm whose body is an indented block of statements. | No |
 | `E0060` | `ParseErrorKind::SetupAfterAssertion` | A line that is not an assertion after the first assertion of a `test` or `eval`. `declaration` is that keyword. | No |
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. | Yes |
