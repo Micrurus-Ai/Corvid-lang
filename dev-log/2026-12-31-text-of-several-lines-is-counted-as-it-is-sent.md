@@ -10,7 +10,7 @@ Found in the review of #1571.
 
 - **The check asks the script that sends.** `action-forms.js` tells `form-checks.js` whether it sends a form itself, by the same conditions its `submit` listener uses.
 - **What is sent stays as it is.** Making the script send two characters, as a browser does, would give one text for one field, but a program would then store other text than it does today, and `split("\n")` would leave a `\r` on each line. That is a change of meaning, and is asked of the owner as readiness item 1203.
-- **When it is not certain, the check lets the text through.** A live connection can close between the check and the send; the browser then sends the form, and the server refuses a text that is one character too long, in the rule's words.
+- **Who sends is asked as the form is sent.** A live connection opens and closes while a person writes, and closed, the browser sends the form. The check and the sender ask the connection one question (`takesActions`, which `callIfOpen` asks itself), and each box is checked again when the form's button or Enter is pressed. The first version asked only whether the page had a connection, which a review of the pull request found: with one that was closed, a text that needs three characters was refused for having two. A connection that closes between that check and the send can still be counted wrongly. The server then decides, or the person presses the button again.
 - **The project board's script is left out.** It sends forms itself too, and its forms are buttons with no box to check.
 
 ## Tested

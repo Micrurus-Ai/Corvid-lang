@@ -67,9 +67,13 @@ ACTION_FORM = 'form[data-corvid-action="order"]'
 
 # A page's live connection, stood in for: it sends a form's fields to the
 # action as the form itself would, and hands back the server's answer.
+# `connectionOpen` opens and closes it.
 LIVE_STAND_IN = """
+window.connectionOpen = true;
 window[Symbol.for("corvid.live.v1.page")] = {
+    takesActions() { return window.connectionOpen; },
     callIfOpen(action, input) {
+        if (!window.connectionOpen) return undefined;
         return fetch("/actions/" + encodeURIComponent(action), {
             method: "POST",
             headers: {"Content-Type": "application/x-www-form-urlencoded"},
@@ -322,6 +326,32 @@ def check_a_refusal_shown_without_a_reload(browser, url, server):
     # The name was corrected with no event, so the page still holds "A" against it: fill it in as a person does.
     fill_good(page, ACTION_FORM)
     holds_a_line_end_as_the_script_sends_it(page, send, f"{server}: on a live page")
+
+    # The connection opens and closes while a form is filled in. Who sends
+    # it is asked as it is sent: closed, the browser does, with two
+    # characters for a line end.
+    def connection(is_open):
+        page.evaluate("open => { window.connectionOpen = open; }", is_open)
+
+    story = page.locator(f'{ACTION_FORM} [name="story"]')
+    connection(False)
+    story.fill("x" * 199 + "\n")
+    assert message(story) != "", f"{server}: 201 characters, as the browser sends them, are let through"
+    connection(True)
+    assert send() == 200, f"{server}: a form refused while the connection was closed is not sent once it is open"
+    page.wait_for_function("status => document.querySelector(status).textContent === 'Action completed.'", arg=f"{ACTION_FORM} [data-live-action-status]")
+    story.fill("x" * 198 + "\n\n")
+    assert message(story) == "", f"{server}: 200 characters are refused with the connection open"
+    connection(False)
+    submit.click()
+    assert message(story) != "" and page.url == url + "/form", f"{server}: 202 characters were sent once the connection closed"
+    # A least length: a letter and a line end are three characters then.
+    story.evaluate("box => box.setAttribute('data-corvid-pattern', '[\\\\s\\\\S]{3,5}')")
+    connection(True)
+    story.fill("x\n")
+    assert message(story) != "", f"{server}: two characters are let through where three are the least"
+    connection(False)
+    assert send() == 200, f"{server}: three characters, as the browser sends them, are held back"
     page.close()
 
 

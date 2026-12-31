@@ -87,4 +87,14 @@ export function sayTheRulesWords(sendsItself) {
             if (control) sayFor(control);
         }, true);
     }
+    // A form is held or sent by what its controls said last, and who sends
+    // it may have changed since. So each says it again as the form is about
+    // to be sent: a press of its button, which Enter in a field is too, or
+    // Enter in a box the page script sends on.
+    const again = form => { for (const control of form?.elements ?? []) if (checkedControl(control)) sayFor(control); };
+    document.addEventListener("click", event => {
+        const button = event.target instanceof Element ? event.target.closest("button, input") : null;
+        if (button?.type === "submit" || button?.type === "image") again(button.form);
+    }, true);
+    document.addEventListener("keydown", event => { if (event.key === "Enter") again(event.target?.form); }, true);
 }

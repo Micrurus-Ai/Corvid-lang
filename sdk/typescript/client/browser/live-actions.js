@@ -8,15 +8,22 @@ export class ActionOutcomeUnknown extends Error {
         this.name = "ActionOutcomeUnknown";
     }
 }
-/** Fall back only before sending. A rejected promise must never trigger another mutation. */
-export function callOnLivePage(baseUrl, action, input) {
+/** The page's live connection, for calls to the page's own server. */
+function pageChannel(baseUrl) {
     if (typeof window === "undefined")
         return;
     const base = new URL(baseUrl || "/", location.href);
     if (base.origin !== location.origin || base.pathname !== "/" || base.username || base.password || base.search || base.hash)
         return;
-    const page = window;
-    return page[pageLive]?.callIfOpen?.(action, input);
+    return window[pageLive];
+}
+/** Whether `callOnLivePage` would send an action now: the connection opens and closes, so ask each time. */
+export function livePageTakesActions(baseUrl) {
+    return pageChannel(baseUrl)?.takesActions?.() ?? false;
+}
+/** Fall back only before sending. A rejected promise must never trigger another mutation. */
+export function callOnLivePage(baseUrl, action, input) {
+    return pageChannel(baseUrl)?.callIfOpen?.(action, input);
 }
 /** Calls belong to a socket generation; subscriptions alone are restored after loss. */
 export class LiveActionCalls {

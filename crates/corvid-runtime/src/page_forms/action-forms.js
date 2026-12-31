@@ -1,4 +1,4 @@
-import { callOnLivePage, pageLive } from "./live-actions.js";
+import { callOnLivePage, livePageTakesActions } from "./live-actions.js";
 import { csrfToken, withCsrf } from "./csrf.js";
 import { sayTheRulesWords } from "./form-checks.js";
 import { keepWhatIsSent, sayWhatWasSent } from "./sent-notice.js";
@@ -14,12 +14,13 @@ function answerPlaces(region) {
 }
 
 // Whether the listener below sends `form`, and not the browser: a form in
-// a region, or an action's form on a page with a live connection.
+// a region, or an action's form while the page's live connection takes
+// actions. While that connects or is closed, the browser sends the form.
 function sendsItself(form) {
     if (form.method.toLowerCase() !== "post") return false;
     const region = form.closest("[data-corvid-form-region]");
     if (region) return answerPlaces(region) !== null;
-    return liveFormActions.has(form.dataset.corvidAction) && window[pageLive] !== undefined;
+    return liveFormActions.has(form.dataset.corvidAction) && (form.target || "_self") === "_self" && livePageTakesActions(location.origin);
 }
 
 // A form's own check says the server's sentence before anything is sent.
