@@ -191,13 +191,23 @@ impl AnsweredCalls {
         }
     }
 
-    /// Forget answers older than the declared time.
+    /// Forget what no longer holds its key, by the rule [`Self::arrive`]
+    /// reads: an answer older than the declared time, and a call still
+    /// unanswered after [`UNFINISHED_AFTER_MS`]. A call still running keeps
+    /// its row however short the declared time is, so a retry while it runs
+    /// is told it still runs and does not run it again.
     pub fn sweep(&self, now_ms: u64) -> Result<usize, StoreProblem> {
-        let before = now_ms.saturating_sub(self.kept_ms) as i64;
+        // A row is stale when its age reaches the limit, as `arrive` reads
+        // it; before that much time has passed, none is.
+        let stale_up_to = |limit: u64| now_ms.checked_sub(limit).map_or(-1, |at| at as i64);
+        let (answered_before, unfinished_before) = (stale_up_to(self.kept_ms), stale_up_to(UNFINISHED_AFTER_MS));
         self.conn
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .execute("delete from answered_calls where started_ms < ?1", params![before])
+            .execute(
+                "delete from answered_calls where (status is not null and started_ms <= ?1) or (status is null and started_ms <= ?2)",
+                params![answered_before, unfinished_before],
+            )
             .map_err(problem)
     }
 }
@@ -381,6 +391,21 @@ mod tests {
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", UNFINISHED_AFTER_MS).unwrap(), Arrival::First, "a call that never finished frees its key");
         calls.answer("ana", "move_card", "k1", &answer("1")).unwrap();
         assert_eq!(calls.sweep(UNFINISHED_AFTER_MS + 24 * 60 * 60 * 1000 + 1).unwrap(), 1);
+    }
+
+    /// A call still running is not swept when the declared time is shorter
+    /// than an unfinished call's: a retry while it runs is told it still
+    /// runs, and does not run it again.
+    #[test]
+    fn a_sweep_leaves_a_call_still_running() {
+        let minute = 60 * 1000;
+        let calls = AnsweredCalls::open(None, minute).unwrap();
+        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", 0).unwrap(), Arrival::First);
+        assert_eq!(calls.arrive("ana", "move_card", "done", "h1", 0).unwrap(), Arrival::First);
+        calls.answer("ana", "move_card", "done", &answer("1")).unwrap();
+        assert_eq!(calls.sweep(2 * minute).unwrap(), 1, "only the answer past its minute goes");
+        assert_eq!(calls.arrive("ana", "move_card", "running", "h1", 2 * minute).unwrap(), Arrival::StillRunning);
+        assert_eq!(calls.sweep(UNFINISHED_AFTER_MS).unwrap(), 1, "a call unanswered for too long goes too");
     }
 
     /// One arrival, made at `asked`, as a test of calls arriving at once
