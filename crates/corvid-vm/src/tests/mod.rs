@@ -38,6 +38,7 @@ mod out_of_time;
 mod failure_values;
 mod parameter_refinements;
 mod prompt_json;
+mod secret_replies;
 mod tool_json;
 mod uncertain_values;
 mod constant_eval;
