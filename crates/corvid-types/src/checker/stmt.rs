@@ -538,6 +538,10 @@ impl<'a> Checker<'a> {
                 // type level: numeric slots take all five ops;
                 // String/List take only `+`.
                 if map_slot {
+                    if let Some(op) = op.filter(|_| super::time::is_time(target_ty.bare())) {
+                        self.check_time_in_a_map(op, target, &target_ty, value);
+                        return;
+                    }
                     if let Some(op) = op {
                         let value_ty = self.check_expr_as(value, Some(&target_ty));
                         use corvid_ast::BinaryOp::{Add, Div, Mod, Mul, Sub};
