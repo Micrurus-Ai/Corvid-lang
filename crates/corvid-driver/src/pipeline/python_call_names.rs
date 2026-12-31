@@ -12,7 +12,7 @@
 //! Declarations that make the same call share the usual name.
 
 use corvid_ir::{IrFile, PythonCallNames};
-use corvid_runtime::python_calls::python_call_declarations;
+use corvid_runtime::python_calls::{name_told_apart, python_call_declarations, ProjectFile};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -34,11 +34,18 @@ pub(super) fn lowered(source_path: Option<&Path>, lower: impl Fn(&PythonCallName
 /// A name of its own for every declaration that shares its usual name with
 /// a different call.
 fn names_told_apart(ir: &IrFile, source_path: Option<&Path>) -> PythonCallNames {
+    let project = super::python_files::project_of(source_path);
     let mut by_name = BTreeMap::<&str, Vec<_>>::new();
-    for (tool, spec) in python_call_declarations(ir) {
+    for (tool, mut spec) in python_call_declarations(ir) {
+        // The file is compared as the import names it, not where a link
+        // leads: a replay goes on without the file, and must give each call
+        // the name its recording has.
+        if let Some(python) = &tool.python {
+            let importing_file = python.declared_in.as_deref().or(source_path);
+            spec.file = super::python_files::named_path(importing_file, &python.module, &project).map(|path| ProjectFile { path, sha256: None });
+        }
         by_name.entry(&tool.name).or_default().push((tool, spec));
     }
-    let project = super::python_files::project_of(source_path);
     let mut names = PythonCallNames::new();
     let mut taken = HashSet::new();
     for (name, declarations) in by_name {
@@ -47,10 +54,8 @@ fn names_told_apart(ir: &IrFile, source_path: Option<&Path>) -> PythonCallNames 
         }
         for (tool, _) in declarations {
             let Some(python) = &tool.python else { continue };
-            let mut own = format!("{name} as {}", python.alias);
-            if let Some(file) = python.declared_in.as_deref().or(source_path) {
-                own.push_str(&format!(" in {}", crate::config_loader::shown_path(&project, file)));
-            }
+            let file = python.declared_in.as_deref().or(source_path).map(|file| crate::config_loader::shown_path(&project, file).to_string());
+            let own = name_told_apart(name, &python.alias, file.as_deref());
             // A file outside the project is shown by its name alone, which
             // another may have. Both keep the order the program holds them.
             let mut unique = own.clone();

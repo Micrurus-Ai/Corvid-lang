@@ -6,6 +6,4 @@ Where two imports read alike and differ, a trace and an approval name each by it
 
 An installed module under nested folders with no `__init__.py`, as `google.cloud` packages are, no longer stops the program at its start.
 
-A built program now refuses to start without a module it imports and never calls, as `corvid run` does.
-
 [Who is affected](../docs/releases/next-each-python-import-is-its-own-call.md)

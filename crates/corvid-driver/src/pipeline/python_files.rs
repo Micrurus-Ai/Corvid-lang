@@ -110,6 +110,13 @@ pub(super) fn own_file(importing_file: Option<&Path>, module: &str, source_path:
     Some((found.path, shown))
 }
 
+/// The path `module`, imported by `importing_file`, names, whether or not a
+/// file is there and wherever a link there leads. `None` for an installed
+/// module.
+pub(super) fn named_path(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<PathBuf> {
+    find(importing_file, module, project).map(|found| found.named)
+}
+
 /// `None` for an installed module, which Python finds by its name.
 fn find(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<Found> {
     let requested = module.to_string();

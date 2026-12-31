@@ -32,6 +32,22 @@ pub fn is_python_call(name: &str) -> bool {
     name.starts_with(PYTHON_CALL_PREFIX)
 }
 
+/// The name of a call whose usual name, `name`, another declaration that is
+/// not the same call has too: `name` with the import that declares it, and
+/// the file that import is in.
+pub fn name_told_apart(name: &str, alias: &str, file: Option<&str>) -> String {
+    match file {
+        Some(file) => format!("{name} as {alias} in {file}"),
+        None => format!("{name} as {alias}"),
+    }
+}
+
+/// The usual name of a call [`name_told_apart`] named, or `None` for a call
+/// that has only that one.
+pub(crate) fn usual_name(name: &str) -> Option<&str> {
+    is_python_call(name).then(|| name.split_once(" as "))?.map(|(usual, _)| usual)
+}
+
 /// One imported Python function, as the runtime calls it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PythonCallSpec {

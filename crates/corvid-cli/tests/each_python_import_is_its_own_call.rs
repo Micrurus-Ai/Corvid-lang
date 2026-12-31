@@ -126,7 +126,45 @@ fn each_import_runs_the_function_it_names_on_both_engines() {
     let replayed = corvid(root, &["replay", recording.to_str().unwrap()]).output().unwrap();
     assert!(replayed.status.success() && said(&replayed).contains(ANSWER), "{}", said(&replayed));
 
+    // As an earlier release recorded it, when both had the one name.
+    let shared = recorded.replace(" as helper in main.cor", "").replace(" as helper in lib/second.cor", "");
+    let older = recording.with_file_name("older.jsonl");
+    fs::write(&older, shared).unwrap();
+    let refused = corvid(root, &["replay", older.to_str().unwrap()]).output().unwrap();
+    let told = said(&refused);
+    assert!(!refused.status.success() && !told.contains("replay divergence"), "{told}");
+    assert!(told.contains("two imports of this program were both called `python:./helper.total`") && told.contains("Record it again"), "{told}");
+
     assert_eq!(answered(&built(root, None)), ANSWER, "the built binary");
+}
+
+/// Two folders whose `helper.py` is one file, by a link. A replay runs no
+/// Python and goes on without the files, so a call's name must not depend on
+/// where the link leads.
+#[test]
+fn a_recording_through_a_linked_file_replays_without_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "corvid.toml", "[python]\nlibrary = \"found\"\n");
+    let declared = "import python \"./helper\" as helper effects: pure:\n    fn total(values: List<Int>) -> Int\n\n";
+    write(root, "main.cor", &format!("import \"./lib/second\" as second\n{declared}agent main() -> Int:\n    return helper.total([1, 2]) + second.total()\n"));
+    write(root, "lib/second.cor", &format!("{declared}public agent total() -> Int:\n    return helper.total([4])\n"));
+    write(root, "helper.py", "def total(values):\n    return sum(values)\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../helper.py", root.join("lib/helper.py")).unwrap();
+    // Windows lets only some accounts make a link.
+    #[cfg(windows)]
+    if let Err(refused) = std::os::windows::fs::symlink_file("..\\helper.py", root.join("lib/helper.py")) {
+        eprintln!("not tested: this account may not make a link: {refused}");
+        return;
+    }
+    assert_eq!(answered(&corvid(root, &["run", "main.cor", "--target", "interp"]).output().unwrap()), "7");
+
+    let recording = fs::read_dir(root.join("target/trace")).unwrap().next().expect("a recording").unwrap().path();
+    fs::remove_file(root.join("lib/helper.py")).unwrap();
+    fs::remove_file(root.join("helper.py")).unwrap();
+    let replayed = corvid(root, &["replay", recording.to_str().unwrap()]).output().unwrap();
+    assert!(replayed.status.success(), "{}", said(&replayed));
 }
 
 /// A module under folders with no `__init__.py`, two deep, as

@@ -15,20 +15,16 @@ python:./helper.total as helper in lib/second.cor
 
 **A module under nested folders with no `__init__.py` is found.** `google.cloud` packages are laid out so. The check before a program starts stopped with `KeyError`, although Python could import the module.
 
-**A built program checks every module it imports.** `corvid run` refuses to start without an imported module, even one the program never calls. A program made by `corvid build` started anyway. It now refuses in the same words.
-
 ## Who is affected
 
 A program in which two imports write the same module and function and are not the same call. Its answers can change, because one of the two was running the wrong function.
 
 Every other call to Python keeps its name.
 
-A built program that imports a module it never calls, on a machine without that module.
-
 ## What to do
 
 Look at the results a program with two such imports gave before, if you relied on them.
 
-Install the module a built program names, or take the unused import out.
+A trace of a program with two such imports, recorded by an earlier release, has one name for both calls, so it does not say which ran. `corvid replay` refuses it and says so. Record it again.
 
-A trace of a program with two such imports, recorded by an earlier release, has the old name for both calls, so it does not replay on the program as compiled now. Record it again.
+A durable job of such a program, or a request waiting for approval, may be partway when you change releases. If it made one of those calls, its record has the shared name too. It then stops and names the call, and does not make it a second time. Look at what the call did, then start a new job or request for what is left. To avoid this, let such jobs and requests finish before you change releases.
