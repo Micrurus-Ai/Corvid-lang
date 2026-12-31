@@ -317,39 +317,21 @@ impl<'a> Checker<'a> {
                 seen.pop();
                 found
             }
-            Type::List(inner)
-            | Type::Option(inner)
-            | Type::Tainted(inner) | Type::Uncertain(inner)
-            | Type::Grounded(inner)
-            | Type::Stream(inner)
-            | Type::Partial(inner)
-            | Type::ResumeToken(inner)
-            | Type::Upload(inner)
-            | Type::Page(inner)
-            | Type::Ranked(inner)
-            | Type::Weak(inner, _) => self.type_reached_in(inner, is_target, seen),
-            Type::Map(a, b) | Type::Result(a, b) => {
-                let first = self.type_reached_in(a, is_target, seen);
-                first.or_else(|| self.type_reached_in(b, is_target, seen))
-            }
-            Type::Function { params, ret, .. } => {
-                for param in params {
-                    if let Some(at) = self.type_reached_in(param, is_target, seen) {
-                        return Some(at);
-                    }
-                }
-                self.type_reached_in(ret, is_target, seen)
-            }
-            Type::RouteParams(params) => {
-                for (_, param) in params {
-                    if let Some(at) = self.type_reached_in(param, is_target, seen) {
-                        return Some(at);
-                    }
-                }
-                None
-            }
-            _ => None,
+            other => other.parts().into_iter().find_map(|part| self.type_reached_in(part, is_target, seen)),
         }
+    }
+
+    /// The type of a declaration's field, in the module that declares it.
+    /// The declaration's own check already reported any bad field type;
+    /// resolving it again must not repeat that.
+    pub(super) fn declared_field_type(&mut self, field: &Field, module: Option<&corvid_resolve::ResolvedModule>) -> Type {
+        let mark = self.errors.len();
+        let ty = match module {
+            Some(module) => self.imported_type_ref_to_type(&field.ty, module),
+            None => self.type_ref_to_type(&field.ty),
+        };
+        self.errors.truncate(mark);
+        ty
     }
 
     /// The first field of a declared record or sum type that holds the
@@ -364,14 +346,7 @@ impl<'a> Checker<'a> {
         let fields: Vec<&Field> =
             decl.fields.iter().chain(decl.variants.iter().flat_map(|variant| variant.fields.iter())).collect();
         for field in fields {
-            // The declaration's own check already reported any bad
-            // field type; resolving it again must not repeat that.
-            let mark = self.errors.len();
-            let field_ty = match module {
-                Some(module) => self.imported_type_ref_to_type(&field.ty, module),
-                None => self.type_ref_to_type(&field.ty),
-            };
-            self.errors.truncate(mark);
+            let field_ty = self.declared_field_type(field, module);
             if let Some(through) = self.type_reached_in(&field_ty, is_target, seen) {
                 return Some(format!(" in field `{}.{}`{through}", decl.name.name, field.name.name));
             }

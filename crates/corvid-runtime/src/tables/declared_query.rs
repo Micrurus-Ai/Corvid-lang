@@ -230,6 +230,7 @@ mod tests {
             unique: Vec::new(),
             grounded: false,
             embedding_models: Vec::new(),
+            json_names: Default::default(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: "sqlite".into(),

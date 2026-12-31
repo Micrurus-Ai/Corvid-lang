@@ -132,6 +132,7 @@ impl<'ir> Interpreter<'ir> {
                     &charged_model,
                     response.value,
                     response.usage,
+                    response.from_cache,
                     response.confidence,
                     response.calibration.map(|c| c.actual_correct),
                     span,
@@ -165,12 +166,11 @@ impl<'ir> Interpreter<'ir> {
         let mut total_cost = member_results
             .iter()
             .try_fold(super::super::Decimal::ZERO, |total, (_, result)| super::super::add_spend(total, result.cost, span))?;
-        let mut total_tokens: u64 = member_results.iter().map(|(_, result)| result.tokens).sum();
-        let min_confidence = member_results
-            .iter()
-            .map(|(_, result)| result.confidence)
-            .fold(1.0_f64, f64::min);
-        let combined_confidence = min_confidence * vote.agreement_rate;
+        // What the answer measures is the runtime's rule, which native
+        // code calls too.
+        let measures: Vec<(f64, u64)> = member_results.iter().map(|(_, result)| (result.confidence, result.tokens)).collect();
+        let combined_confidence = corvid_runtime::ensemble_measure(&measures, vote.agreement_rate, None).confidence;
+        let mut escalated = None;
         let disagreed = vote.agreement_rate < 1.0 - f64::EPSILON;
         let mut escalated_to = None;
         let (winner_value, final_confidence) = if disagreed {
@@ -217,13 +217,14 @@ impl<'ir> Interpreter<'ir> {
                         &charged_model,
                         response.value,
                         response.usage,
+                        response.from_cache,
                         response.confidence,
                         response.calibration.map(|c| c.actual_correct),
                         span,
                     )
                     .map_err(|refused| super::cost::naming_the_recorded_answer(refused, callee_name, recorded_from.as_ref()))?;
                 total_cost = super::super::add_spend(total_cost, result.cost, span)?;
-                total_tokens += result.tokens;
+                escalated = Some((result.confidence, result.tokens));
                 escalated_to = Some(selected_model);
                 (result.value, result.confidence)
             } else {
@@ -293,7 +294,7 @@ impl<'ir> Interpreter<'ir> {
             value: winner_value,
             cost: total_cost,
             confidence: final_confidence,
-            tokens: total_tokens,
+            tokens: corvid_runtime::ensemble_measure(&measures, vote.agreement_rate, escalated).tokens,
             cost_charged: false,
         })
     }

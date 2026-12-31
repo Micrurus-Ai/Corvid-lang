@@ -686,7 +686,7 @@ mod method_calls;
 mod person_question;
 mod trust;
 
-pub(crate) use analyze::{confidence_gated_effect, find_agent, find_tool, imported_callee, python_call_target};
+pub(crate) use analyze::{confidence_gated_effect, find_agent, find_tool, imported_callee, python_call_target, CalledTool};
 pub use person_question::{person_question_in_agent, person_question_in_block, person_question_in_call, PersonQuestion};
 pub use analyze::{
     analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_agent_effects, module_callee_needs_approval,
@@ -702,6 +702,7 @@ pub use cost::{
     numeric_constraint_value, render_cost_tree,
     compute_prompt_cost, cost_bound, plan_bound, program_models, prompt_calls, CallModel, CostBound, CostPlan, PlanKind, PlanStep, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
+pub(crate) use grounded::bind_pattern_locals;
 pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,
     ProvenanceViolation,

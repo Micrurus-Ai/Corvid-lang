@@ -1,12 +1,30 @@
-import { callOnLivePage } from "./live-actions.js";
+import { callOnLivePage, livePageTakesActions } from "./live-actions.js";
 import { csrfToken, withCsrf } from "./csrf.js";
 import { sayTheRulesWords } from "./form-checks.js";
 import { keepWhatIsSent, sayWhatWasSent } from "./sent-notice.js";
 import { clearRefusalsAsTheyAreCorrected } from "./refusals-clear.js";
 import { clearShownRefusalsAsTheyAreCorrected, markRefusedFields } from "./refusals-shown.js";
 
+// The parts of a region that show a form's answer in place, when it has
+// what the script needs to send the form itself.
+function answerPlaces(region) {
+    const status = region.querySelector("[data-corvid-form-status]");
+    const output = region.querySelector("[data-corvid-form-result]");
+    return status && (output || region.hasAttribute("data-corvid-form-refresh")) ? {status, output} : null;
+}
+
+// Whether the listener below sends `form`, and not the browser: a form in
+// a region, or an action's form while the page's live connection takes
+// actions. While that connects or is closed, the browser sends the form.
+function sendsItself(form) {
+    if (form.method.toLowerCase() !== "post") return false;
+    const region = form.closest("[data-corvid-form-region]");
+    if (region) return answerPlaces(region) !== null;
+    return liveFormActions.has(form.dataset.corvidAction) && (form.target || "_self") === "_self" && livePageTakesActions(location.origin);
+}
+
 // A form's own check says the server's sentence before anything is sent.
-sayTheRulesWords();
+sayTheRulesWords(sendsItself);
 // A refused field that is corrected loses its mark and its sentence.
 clearRefusalsAsTheyAreCorrected();
 clearShownRefusalsAsTheyAreCorrected();
@@ -70,9 +88,9 @@ document.addEventListener("submit", event => {
         showLiveReceipt(form, reply).finally(() => pending.delete(form));
         return;
     }
-    const status = region.querySelector("[data-corvid-form-status]");
-    const output = region.querySelector("[data-corvid-form-result]");
-    if (!status || (!output && !region.hasAttribute("data-corvid-form-refresh"))) return;
+    const places = answerPlaces(region);
+    if (!places) return;
+    const {status, output} = places;
     event.preventDefault();
     const response = submit(form, button, destination, region, status, output, event.agentInvoked);
     if (event.agentInvoked) event.respondWith(response);

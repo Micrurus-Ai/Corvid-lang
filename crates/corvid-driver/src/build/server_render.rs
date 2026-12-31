@@ -432,6 +432,21 @@ macro_rules! say {{
     }};
 }}
 
+/// Each line `stream` holds until it ends, read as text whatever its bytes
+/// are. A line that is not UTF-8, as a program Python started may write, is
+/// a line like any other: `BufRead::lines` answers it with an error, and a
+/// reader that stopped there would lose every line after it.
+#[allow(dead_code)]
+fn each_line(stream: impl std::io::Read, mut read: impl FnMut(&str)) {{
+    use std::io::BufRead;
+    let mut stream = std::io::BufReader::new(stream);
+    let mut line = Vec::new();
+    while matches!(stream.read_until(b'\n', &mut line), Ok(taken) if taken > 0) {{
+        read(String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']));
+        line.clear();
+    }}
+}}
+
 fn log_said(line: &str) {{
     let line = library_error::address_passwords_redacted(line).unwrap_or_else(|| line.to_string());
     eprintln!("{{}}", environment_secrets_hidden(line));
@@ -588,10 +603,16 @@ fn checked_runner(refused: &str, after: &str) -> std::io::Result<()> {{
     let matches = match checked.as_ref() {{
         Some((known, matches)) if *known == stamp => *matches,
         _ => {{
-            let found = std::fs::read(handler_path()).map(|bytes| {{
+            // Read a piece at a time. The runner is large, and read whole
+            // it took as much new memory at every start: more than a small
+            // container has, and over a minute to be given on a machine
+            // short of free pages, as one is just after a build.
+            let found = {{
                 use sha2::Digest;
-                Sha256::digest(&bytes)
-            }})?;
+                let mut hasher = Sha256::new();
+                std::io::copy(&mut std::fs::File::open(handler_path())?, &mut hasher)?;
+                hasher.finalize()
+            }};
             let matches = found.as_slice() == HANDLER_SHA256.as_slice();
             *checked = Some((stamp, matches));
             matches
@@ -1406,7 +1427,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<BrowserEnvelope>(out.stdout.trim()).map(Some).map_err(|error| error.to_string()),
         Ok(out) if out.status_success => Ok(None),
         Ok(out) => Err(out.failure()),
-        Err(HandlerError::TimedOut(_)) => Err("the runner did not answer in time".to_string()),
+        Err(HandlerError::TimedOut {{ .. }}) => Err("the runner did not answer in time".to_string()),
         Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
@@ -2122,12 +2143,18 @@ async fn handle_app(
     // names it, whatever the answer.
     let run = match &output {{
         Ok(out) => out.run.clone(),
-        Err(HandlerError::TimedOut(run)) | Err(HandlerError::CallerLeft(run)) => run.clone(),
+        Err(HandlerError::TimedOut {{ run, .. }}) | Err(HandlerError::CallerLeft(run)) => run.clone(),
         Err(HandlerError::Spawn(_)) => None,
     }};
     let returned_error = output.as_ref().ok().and_then(|out| out.returned_error);
     let returned_refusal = output.as_ref().is_ok_and(|out| out.returned_refusal);
-    let keep = output.as_ref().ok().and_then(|out| out.keep.clone());
+    // A run the server stopped at its limit names its call too: its caller
+    // is answered late, and that answer is kept for its retries.
+    let keep = match &output {{
+        Ok(out) => out.keep.clone(),
+        Err(HandlerError::TimedOut {{ keep, .. }}) => keep.clone(),
+        Err(_) => None,
+    }};
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
@@ -2187,7 +2214,7 @@ async fn handle_app(
         }}
         // Past its limit: answered in the one shape of a failure, with
         // the sentence its run was ended with.
-        Err(HandlerError::TimedOut(_)) => {{
+        Err(HandlerError::TimedOut {{ .. }}) => {{
             let (code, detail) = limit.late();
             error_response(state, LATE_STATUS, &method_text, &path, code, &detail, request_id, started)
         }}
@@ -2810,7 +2837,7 @@ fn runner_response(state: AppState, method_text: String, path: String, request_i
             return complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started);
         }}
         Ok(out) => Err(out.failure()),
-        Err(HandlerError::TimedOut(_)) => {{
+        Err(HandlerError::TimedOut {{ .. }}) => {{
             let (code, detail) = WIDEST_LIMIT.late();
             return error_response(state, LATE_STATUS, &method_text, &path, code, &detail, request_id, started);
         }}
@@ -3295,8 +3322,11 @@ async fn fixed_path_refused(State(state): State<AppState>, method: Method, uri: 
 
 enum HandlerError {{
     Spawn(String),
-    /// The handler ran past its time; the run it announced, if any.
-    TimedOut(Option<String>),
+    /// The handler ran past its time and was stopped: the run it announced,
+    /// if any, and the call whose answer is kept for its retries, if it
+    /// named one, so the late answer its caller gets is kept as a runner
+    /// that stopped itself would have kept it.
+    TimedOut {{ run: Option<String>, keep: Option<String> }},
     /// The caller went away while a call it made was running, and the
     /// runner was stopped; the run it announced, if any. Nobody is
     /// answered.
@@ -3406,22 +3436,37 @@ async fn keep_answer(call: String, response: Response) -> Response {{
         "body": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
     }})
     .to_string();
-    let kept = tokio::task::spawn_blocking(move || -> Result<(), String> {{
-        let mut child = handler_command().and_then(|mut command| command.env(KEEP_ANSWER_ENV, "1").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()).map_err(|error| error.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {{
-            use std::io::Write;
-            stdin.write_all(given.as_bytes()).map_err(|error| error.to_string())?;
-        }}
-        let out = child.wait_with_output().map_err(|error| error.to_string())?;
-        if out.status.success() {{ Ok(()) }} else {{ Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }}
-    }})
-    .await;
+    let kept = tokio::task::spawn_blocking(move || hand_to_keep(&given)).await;
     match kept {{
         Ok(Ok(())) => {{}}
         Ok(Err(problem)) => say!("corvid server: an answer could not be kept for retries: {{problem}}"),
         Err(error) => say!("corvid server: an answer could not be kept for retries: {{error}}"),
     }}
     Response::from_parts(parts, axum::body::Body::from(bytes))
+}}
+
+/// Keep, for the first call with its key named `call`, the answer for a
+/// call that stopped part way: this server stopped its runner because its
+/// caller left. The runner keeps it in the store, as it keeps an answer
+/// ([`keep_answer`]); `run` is the call's run, which the answer names.
+fn keep_stopped(call: &str, run: Option<&str>) {{
+    let call: serde_json::Value = serde_json::from_str(call).unwrap_or(serde_json::Value::Null);
+    let given = serde_json::json!({{ "call": call, "stopped": true, "run": run }}).to_string();
+    if let Err(problem) = hand_to_keep(&given) {{
+        say!("corvid server: the answer for a call stopped part way could not be kept for retries: {{problem}}");
+    }}
+}}
+
+/// Hand `given` to a short run of the runner that keeps it in the store
+/// (`KEEP_ANSWER_ENV`): an answer, or a call stopped part way.
+fn hand_to_keep(given: &str) -> Result<(), String> {{
+    let mut child = handler_command().and_then(|mut command| command.env(KEEP_ANSWER_ENV, "1").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()).map_err(|error| error.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {{
+        use std::io::Write;
+        stdin.write_all(given.as_bytes()).map_err(|error| error.to_string())?;
+    }}
+    let out = child.wait_with_output().map_err(|error| error.to_string())?;
+    if out.status.success() {{ Ok(()) }} else {{ Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }}
 }}
 
 /// End the activity entry `id` of an action call whose run this server
@@ -3537,7 +3582,7 @@ fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio
     }};
     let timeout = limit.wait();
     if timeout.is_some_and(|timeout| timeout.is_zero()) {{
-        return Err(HandlerError::TimedOut(None));
+        return Err(HandlerError::TimedOut {{ run: None, keep: None }});
     }}
     let mut command = handler_command().map_err(|err| HandlerError::Spawn(err.to_string()))?;
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -3757,6 +3802,12 @@ fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio
                     let _ = child.wait();
                     let _ = stderr_reader.join();
                     let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+                    // The first call with its key, stopped before it
+                    // answered: a retry is told at once that it stopped part
+                    // way, as `corvid serve` keeps it when it drops the call.
+                    if let Some(call) = keep.lock().unwrap().take() {{
+                        keep_stopped(&call, run.as_deref());
+                    }}
                     if let Some(id) = activity.lock().unwrap().take() {{
                         if end_caller_left(&id) {{
                             let route = left.as_ref().map(|(_, route)| route.as_str()).unwrap_or_default();
@@ -3780,7 +3831,7 @@ fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio
                     if let Some(id) = activity.lock().unwrap().take() {{
                         end_activity(&id, &limit.late().1);
                     }}
-                    return Err(HandlerError::TimedOut(run));
+                    return Err(HandlerError::TimedOut {{ run, keep: keep.lock().unwrap().take() }});
                 }}
                 std::thread::sleep(Duration::from_millis(5));
             }}

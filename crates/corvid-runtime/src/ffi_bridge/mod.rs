@@ -101,6 +101,7 @@ pub use live_listen_exports::{LIVE_LISTEN_ENV, SESSION_LINE};
 mod ready_check_exports;
 pub use ready_check_exports::READY_CHECK_ENV;
 mod contract_check_exports;
+mod server_entry_check_exports;
 pub use contract_check_exports::CONTRACT_CHECK_ENV;
 mod action_caller_exports;
 mod action_endpoint_exports;
@@ -137,6 +138,7 @@ pub mod work_stack;
 pub mod parallel_run;
 mod waiting;
 pub use waiting::{before_model_call, before_tool_call, wait};
+pub(crate) use waiting::on_an_arm;
 mod secret_object;
 mod db_handle_object;
 mod json_value_object;
@@ -194,7 +196,7 @@ pub use state::{
     corvid_library_declared, corvid_runtime_embed_init_default, corvid_runtime_init,
     corvid_runtime_probe, corvid_runtime_shutdown, runtime,
 };
-pub(crate) use state::embedded_start;
+pub(crate) use state::{bridge_if_initialized, embedded_start};
 use state::{record_json_bridge_ns, BridgeState};
 pub(crate) use strings::{borrow_corvid_string, read_corvid_string};
 pub use strings::{

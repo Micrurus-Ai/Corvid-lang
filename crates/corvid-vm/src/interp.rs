@@ -197,8 +197,9 @@ struct Interpreter<'ir> {
     env: Env,
     test_fallbacks: Option<Box<test_fallbacks::Fallbacks>>,
     /// The `caller:` line of the test this interpreter runs, set only on
-    /// the test's own interpreter and never passed to the agents it calls:
-    /// the calls it lists are the test's own.
+    /// the test's own interpreter and those of its `parallel` arms, and
+    /// never passed to the agents it calls: the calls it lists are the
+    /// test's own.
     test_caller: Option<&'ir corvid_ir::IrTestCaller>,
     types_by_id: HashMap<DefId, &'ir IrType>,
     tools_by_id: HashMap<DefId, &'ir IrTool>,
@@ -1995,8 +1996,8 @@ impl<'ir> Interpreter<'ir> {
         if args.len() != closure.arity() {
             return Err(InterpError::new(
                 InterpErrorKind::DispatchFailed(format!(
-                    "closure expects {} argument(s), got {}",
-                    closure.arity(),
+                    "closure expects {}, got {}",
+                    corvid_ast::counted(closure.arity(), "argument"),
                     args.len()
                 )),
                 span,
@@ -2456,7 +2457,11 @@ impl<'ir> Interpreter<'ir> {
                 // Kept to scrub a secret the tool echoes out of the step
                 // event below; the program's value is never scrubbed.
                 let mut echo_scrub: Option<corvid_runtime::RevealedToolArguments> = None;
-                let result_value = if let Some((connector, op)) =
+                let result_value = if let Some(mock) = self.mock_tools.get(def_id).copied() {
+                    // Before anything that would do the work: a test that
+                    // mocks a connector's operation sends nothing.
+                    self.eval_mock_body(mock, callee_name, arg_values, span).await?
+                } else if let Some((connector, op)) =
                     self.connector_ops_by_id.get(def_id).copied()
                 {
                     // Slice 52g-3c: a connector operation. Dispatch it in
@@ -2492,8 +2497,6 @@ impl<'ir> Interpreter<'ir> {
                         }
                     }
                     outcome?
-                } else if let Some(mock) = self.mock_tools.get(def_id).copied() {
-                    self.eval_mock_body(mock, callee_name, arg_values, span).await?
                 } else if is_stdlib_db_tool(callee_name) {
                     // Phase 33S3b — typed-Value dispatch for the
                     // executing SQLite stdlib tools. `db_open`
@@ -2545,7 +2548,13 @@ impl<'ir> Interpreter<'ir> {
                     // An imported Python function is reached by its
                     // `python:` name, through the spec `new` installed:
                     // the path a built program takes too.
-                    let outcome = if let Some(revealed) = revealed {
+                    let outcome = if corvid_ir::holds_secret(&tool.return_ty, &self.types_by_id) {
+                        // Read before it is recorded, so the text of a
+                        // secret in the reply is written nowhere.
+                        let types_by_id = &self.types_by_id;
+                        let read = |reply: &serde_json::Value| tool_json::read_reply(callee_name, reply, result_decode_ty, types_by_id);
+                        self.runtime.call_tool_that_may_answer_a_secret(callee_name, json_args, revealed, &read).await
+                    } else if let Some(revealed) = revealed {
                         self.runtime.call_tool_revealing_secrets(callee_name, json_args, revealed).await
                     } else {
                         self.runtime.call_tool(callee_name, json_args).await

@@ -505,7 +505,7 @@ impl ReplaySource {
                                     ..
                                 } if *expected_ok == ok
                                     && expected_result.as_ref() == result
-                                    && expected_error.as_deref() == error
+                                    && same_error(expected_error.as_deref(), error)
                             )
                         },
                         "run_completed",
@@ -528,7 +528,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_run_completion_divergence(RunCompletionDivergence {
                                 step,
@@ -566,7 +566,7 @@ impl ReplaySource {
                     } => {
                         if recorded_ok != ok
                             || recorded_result.as_ref() != result
-                            || recorded_error.as_deref() != error
+                            || !same_error(recorded_error.as_deref(), error)
                         {
                             self.record_mutation_run_completion_divergence(
                                 RunCompletionDivergence {
@@ -651,7 +651,31 @@ impl ReplaySource {
         self.replay_tool(tool, args, true)
     }
 
+    /// Refuses a trace that recorded the call `name`, or a question to
+    /// approve it, under the usual name two imports then shared. This
+    /// program names them apart, so a trace of it never holds that name;
+    /// one that does was recorded before they were told apart, when one
+    /// import's function ran for both.
+    fn refuse_a_name_two_imports_shared(&self, name: &str) -> Result<(), RuntimeError> {
+        let Some(usual) = crate::python_calls::usual_name(name) else { return Ok(()) };
+        let shared = self.events.iter().any(|event| match event {
+            TraceEvent::ToolCall { tool, .. } => tool == usual,
+            TraceEvent::ApprovalRequest { label, .. } => label == usual,
+            _ => false,
+        });
+        if !shared {
+            return Ok(());
+        }
+        Err(RuntimeError::ReplayTraceLoad {
+            path: self.path.clone(),
+            message: format!(
+                "it was recorded when two imports of this program were both called `{usual}`, and it does not say which of them ran. Record it again; this program calls them by names of their own, such as `{name}`"
+            ),
+        })
+    }
+
     fn replay_tool(&self, tool: &str, args: &[serde_json::Value], streamed: bool) -> Result<serde_json::Value, RuntimeError> {
+        self.refuse_a_name_two_imports_shared(tool)?;
         let args = self.redaction.recorded_args(args);
         let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
@@ -945,6 +969,7 @@ impl ReplaySource {
         let rendered = self.redaction.recorded_text(rendered);
         let rendered: &str = &rendered;
         let mut replayed_chunk_boundaries: Option<Vec<u64>> = None;
+        let mut from_cache = false;
         // A streamed prompt's result is recorded when its stream ends,
         // after the events of the loop that read it, so it is read from
         // wherever it lies ahead; any other call's result comes next.
@@ -993,6 +1018,7 @@ impl ReplaySource {
                             ),
                         )
                         .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema, live_req.output_type))?;
+                    from_cache = cursor.answered_from_cache(&self.events);
                     let result_step = display_step(cursor.next_event_step(&self.events));
                     let recorded_result = match next_result(&mut cursor) {
                         TraceEvent::LlmResult {
@@ -1091,6 +1117,9 @@ impl ReplaySource {
                 self.scrubbed_results.warn_if_redacted("prompt", prompt, &recorded_result);
                 let mut resp = LlmResponse::new(recorded_result, TokenUsage::default());
                 resp.chunk_boundaries = replayed_chunk_boundaries;
+                // It cost the recorded run nothing, so a budget that run
+                // stayed within is not passed by its replay.
+                resp.from_cache = from_cache;
                 Ok(resp)
             }
             ReplayMode::Differential { .. } => {
@@ -1123,6 +1152,7 @@ impl ReplaySource {
         label: &str,
         args: &[serde_json::Value],
     ) -> Result<ReplayApprovalOutcome, RuntimeError> {
+        self.refuse_a_name_two_imports_shared(label)?;
         let args = self.redaction.recorded_args(args);
         let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
@@ -1693,6 +1723,15 @@ mod tests {
         assert!(message.contains("Basic <redacted>"), "the live call is shown redacted");
         assert!(!message.contains(OLD_TRACE_SECRET), "a divergence message printed the secret");
     }
+}
+
+/// Whether a run ended with the same failure it was recorded with. A
+/// record written by an earlier release carries the failure's place as
+/// `[141..149] ` before its words; that place moves whenever the source is
+/// edited, and the words are what the run said, so the place is left out
+/// on both sides.
+fn same_error(recorded: Option<&str>, live: Option<&str>) -> bool {
+    recorded.map(crate::source_position::without_position) == live.map(crate::source_position::without_position)
 }
 
 /// A tool call's recorded result: the next event, or for a streamed call

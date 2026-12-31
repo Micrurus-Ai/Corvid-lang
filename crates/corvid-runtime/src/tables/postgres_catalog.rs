@@ -17,6 +17,11 @@ use tokio_postgres::Row;
 /// A table's columns in the current schema, in order; no rows when there
 /// is no such table. Its one parameter is the table's name.
 pub const STORED_COLUMNS_SQL: &str =
+    // The key is read from `pg_catalog`: `information_schema` shows a
+    // constraint only to a role that may change the table, so to one that
+    // may only read it every table seemed to have no key. A column the
+    // key's index only carries, `PRIMARY KEY (id) INCLUDE (title)`, comes
+    // after its key columns and is none.
     // A pgvector column reports `USER-DEFINED`; its type with the
     // dimension, `vector(3)`, is what the planner reads.
     "SELECT c.column_name::text,
@@ -28,11 +33,13 @@ pub const STORED_COLUMNS_SQL: &str =
             ) ELSE coalesce(c.domain_name, c.data_type) END::text,
             c.is_nullable = 'NO',
             EXISTS (
-                SELECT 1 FROM information_schema.table_constraints tc
-                JOIN information_schema.key_column_usage k
-                  ON k.constraint_name = tc.constraint_name AND k.table_schema = tc.table_schema
-                WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema
-                  AND tc.table_name = c.table_name AND k.column_name = c.column_name
+                SELECT 1 FROM pg_catalog.pg_index i
+                JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
+                JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+                CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+                WHERE i.indisprimary AND k.position <= i.indnkeyatts AND n.nspname = c.table_schema
+                  AND t.relname = c.table_name AND a.attname = c.column_name
             ),
             c.is_identity = 'YES'
      FROM information_schema.columns c
@@ -86,9 +93,12 @@ pub fn stored_index(row: &Row) -> StoredIndex {
     }
 }
 
-/// Whether the embedding record table exists; one row, one column. Its
+/// Whether the embedding record table exists in the current schema, as
+/// every other query here reads only that schema; one row, one column. A
+/// record table in a later schema on `search_path` is another history's,
+/// and reading it would plan against records these tables never had. Its
 /// one parameter is the record table's name, [`EMBEDDING_RECORD_TABLE`].
-pub const RECORD_TABLE_EXISTS_SQL: &str = "SELECT to_regclass(quote_ident($1)) IS NOT NULL";
+pub const RECORD_TABLE_EXISTS_SQL: &str = "SELECT to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)) IS NOT NULL";
 
 /// Each `(column, model identity)` the record table holds for a table,
 /// asked only once [`RECORD_TABLE_EXISTS_SQL`] says it exists. Its one
@@ -206,5 +216,35 @@ impl MigrationHistory for CatalogSnapshot {
 
     fn stored_indexes(&mut self, table: &str) -> anyhow::Result<Vec<StoredIndex>> {
         Ok(self.table(table)?.indexes.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EMBEDDING_RECORD_TABLE, RECORD_TABLE_EXISTS_SQL};
+
+    /// A record table in a later schema on `search_path` is another
+    /// history's: only the current schema's is this history's.
+    #[test]
+    fn a_record_table_counts_only_in_the_current_schema() {
+        let Ok(url) = std::env::var("CORVID_TEST_POSTGRES_URL") else {
+            eprintln!("skipping: set CORVID_TEST_POSTGRES_URL to read the catalog on PostgreSQL");
+            return;
+        };
+        let mut client = postgres::Client::connect(&url, postgres::NoTls).expect("connect");
+        // One transaction, rolled back at the end, so the schemas go with it.
+        client.batch_execute("BEGIN").expect("begin");
+        let (current, later) = (format!("corvid_catalog_current_{}", std::process::id()), format!("corvid_catalog_later_{}", std::process::id()));
+        client.batch_execute(&format!(
+            "CREATE SCHEMA {current}; CREATE SCHEMA {later};
+             CREATE TABLE {later}.\"{EMBEDDING_RECORD_TABLE}\" (table_name text);
+             SET LOCAL search_path = {current}, {later};"
+        ))
+        .unwrap();
+        let exists = |client: &mut postgres::Client| -> bool { client.query_one(RECORD_TABLE_EXISTS_SQL, &[&EMBEDDING_RECORD_TABLE]).unwrap().get(0) };
+        assert!(!exists(&mut client), "the later schema's record table is not this history's");
+        client.batch_execute(&format!("CREATE TABLE {current}.\"{EMBEDDING_RECORD_TABLE}\" (table_name text)")).unwrap();
+        assert!(exists(&mut client), "the current schema's record table is");
+        client.batch_execute("ROLLBACK").expect("rollback");
     }
 }

@@ -130,8 +130,7 @@ fn route_form_name(table: &RouteTable, request: &BrowserRequest) -> Option<Strin
     let plan = corvid_public_json::DecodePlan::from_text(table.form_plan(index)?)
         .unwrap_or_else(|reason| stop(format!("internal compiler error: a form does not read: {reason}")));
     let types = plan.types.iter().map(|ty| (ty.id, ty)).collect();
-    let path = request.path.as_deref()?.split('?').next()?;
-    let target = format!("{} {path}", request.method);
+    let target = format!("{} {}", request.method, request.path.as_deref()?);
     Some(crate::refused_form::route_form_name(&table.forms(), &target, &plan.root, request.posted.as_deref().unwrap_or(""), &types))
 }
 
@@ -153,8 +152,7 @@ fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Aske
     if let (None, Some(index)) = (request.action.as_deref(), request.form_route) {
         let plan = read(table.form_plan(index)?);
         let types = plan.types.iter().map(|ty| (ty.id, ty)).collect();
-        let path = request.path.as_deref()?.split('?').next()?;
-        let target = format!("{} {path}", request.method);
+        let target = format!("{} {}", request.method, request.path.as_deref()?);
         let page = crate::refused_form::refused_route_form_page_among(&table.forms(), &target, &plan.root, request.posted.as_deref()?, &refusal, &back, &types)?;
         return Some(browser_answers::BrowserAnswer { status: 400, location: None, page: Some(page) });
     }

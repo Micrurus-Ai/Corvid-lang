@@ -29,17 +29,29 @@ impl Runtime {
         }
     }
 
+    /// What one image is charged at on `model` when its provider reports no
+    /// count, as the estimate before the call counts it.
+    fn image_tokens_charged(&self, model: &str) -> u64 {
+        match self.routing_catalog().get(self.answering_model(model)) {
+            Some(entry) => entry.image_tokens_counted(),
+            None => self.image_token_ceiling(model).unwrap_or(0),
+        }
+    }
+
     /// The images a request sends, across its messages.
     pub(super) fn images_in(req: &LlmRequestRef<'_>) -> u64 {
         req.messages.iter().map(|message| message.images.len() as u64).sum()
     }
 
     /// The text bytes a request sends: its rendered prompt, or its messages'
-    /// text when it is a conversation. A tokenizer makes at most one token
+    /// text when it is a conversation, and the functions it offers with
+    /// what they have answered so far. A tokenizer makes at most one token
     /// per byte, so these bound the text's tokens.
     fn text_bytes(req: &LlmRequestRef<'_>) -> u64 {
         let messages: u64 = req.messages.iter().map(|message| message.content.len() as u64).sum();
-        messages.max(req.rendered.len() as u64)
+        let functions: u64 =
+            req.tool_turn.iter().flat_map(|turn| turn.definitions.iter().chain(&turn.history)).map(|part| part.to_string().len() as u64).sum();
+        messages.max(req.rendered.len() as u64).saturating_add(functions)
     }
 
     /// The prompt bytes a call whose provider reported no prompt tokens is
@@ -50,13 +62,12 @@ impl Runtime {
         if images == 0 {
             return req.rendered.len() as u64;
         }
-        let per_image = self.image_token_ceiling(model).unwrap_or(0);
-        Self::text_bytes(req).saturating_add(images.saturating_mul(per_image))
+        Self::text_bytes(req).saturating_add(images.saturating_mul(self.image_tokens_charged(model)))
     }
 
     /// After a call that sent images, the provider's own count of the
     /// prompt's tokens is held to the most the request could be: its text's
-    /// bytes and each image's ceiling. A count past that means the provider
+    /// bytes, its reply's schema and each image's ceiling. A count past that means the provider
     /// now counts an image for more than the ceiling Corvid holds for it,
     /// so a bound built from the ceiling could be passed: it is said on
     /// standard error and recorded in the trace, naming the model and both
@@ -67,7 +78,8 @@ impl Runtime {
             return;
         }
         let Some(ceiling) = self.image_token_ceiling(model) else { return };
-        let most = Self::text_bytes(req).saturating_add(images.saturating_mul(ceiling));
+        let schema = req.output_schema.map_or(0, |schema| schema.to_string().len() as u64);
+        let most = Self::text_bytes(req).saturating_add(schema).saturating_add(images.saturating_mul(ceiling));
         let reported = u64::from(usage.prompt_tokens);
         if reported <= most {
             return;

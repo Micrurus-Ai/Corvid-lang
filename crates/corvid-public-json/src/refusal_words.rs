@@ -56,6 +56,11 @@ pub enum Kind {
     WholeNumberWithoutAPoint,
     /// An `Int`, sent as a whole number too large or too small to hold.
     WholeNumberInRange,
+    /// The same, in a place whose rule says which numbers it takes: `told`
+    /// is that rule's sentence, since the range of every `Int` would send
+    /// a person to a number the place refuses. Made by
+    /// [`Why::in_a_place_held_to`].
+    WholeNumberHeldTo { told: String },
     /// A `Float`.
     Number,
     /// A `Float`, sent a number too large to hold (`1e400`).
@@ -65,6 +70,9 @@ pub enum Kind {
     NumberNotNearZero,
     /// A `String`.
     Text,
+    /// Text a request brings, sent with a NUL character in it, which
+    /// PostgreSQL cannot store and nobody can see ([`holds_nul`]).
+    TextWithoutNul,
     /// A `Bool`.
     TrueOrFalse,
     /// A `Decimal`.
@@ -147,8 +155,10 @@ impl Why {
     /// record's field, an action's parameter. Text that is no amount is
     /// told to write one "such as" an amount, and that example must be
     /// one the place accepts: a field held to `at_most_places(1)` is
-    /// never shown `12.50` ([`amount_such_as`]). Any other refusal, and
-    /// one in a place with no rule, is itself.
+    /// never shown `12.50` ([`amount_such_as`]). A whole number too large
+    /// for an `Int` is told the rule of a place that has one, not the
+    /// range of every `Int`. Any other refusal, and one in a place with no
+    /// rule, is itself.
     ///
     /// Whoever reads a value for a place and holds its rule calls this:
     /// the JSON decoder, each server's reader of a form, and the form
@@ -157,6 +167,12 @@ impl Why {
         let as_text = match &self {
             Why::NotA(Kind::Amount) => false,
             Why::NotA(Kind::AmountAsText) => true,
+            Why::NotA(Kind::WholeNumberInRange) => {
+                return match rule.map(|rule| Why::rule(rule, Measured::Number)) {
+                    Some(held @ Why::Rule { .. }) => Why::NotA(Kind::WholeNumberHeldTo { told: held.message() }),
+                    _ => self,
+                }
+            }
             _ => return self,
         };
         match amount_such_as(rule) {
@@ -220,6 +236,14 @@ impl Why {
 pub fn one_of<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> String {
     let names: Vec<String> = names.into_iter().map(|name| name.as_ref().to_string()).collect();
     format!("one of {}", names.join(", "))
+}
+
+/// Whether `text`, which a request brought, holds a NUL character: both
+/// readers of a request ask here, the decoder of a body and the reader of
+/// request text (docs/proposals/text-with-a-nul-character-is-refused.md).
+/// Text already stored or recorded is not asked.
+pub(crate) fn holds_nul(text: &str) -> bool {
+    text.contains('\0')
 }
 
 /// The amount a refusal shows where no rule says otherwise.
@@ -328,12 +352,14 @@ impl Kind {
             Kind::WholeNumber => "Write a whole number.".to_string(),
             Kind::WholeNumberWithoutAPoint => "Write a whole number, with no decimal point.".to_string(),
             Kind::WholeNumberInRange => format!("Write a whole number between {} and {}.", i64::MIN, i64::MAX),
+            Kind::WholeNumberHeldTo { told } => told.clone(),
             Kind::Number => "Write a number.".to_string(),
             Kind::NumberInRange => format!("Write a number between {:e} and {:e}.", f64::MIN, f64::MAX),
             // `5e-324` is the smallest number above zero a `Float` holds,
             // as a person would write it (`f64::from_bits(1)`).
             Kind::NumberNotNearZero => "Write 0, or a number no nearer to zero than 5e-324.".to_string(),
             Kind::Text => "Write text.".to_string(),
+            Kind::TextWithoutNul => "Write text without a NUL character (the character with the number 0).".to_string(),
             Kind::TrueOrFalse => "Write true or false.".to_string(),
             Kind::Amount => write_an_amount(Some(USUAL_AMOUNT), false),
             Kind::AmountAsText => write_an_amount(Some(USUAL_AMOUNT), true),
@@ -480,10 +506,12 @@ mod tests {
             Kind::WholeNumber,
             Kind::WholeNumberWithoutAPoint,
             Kind::WholeNumberInRange,
+            Kind::WholeNumberHeldTo { told: "Write a number between 1 and 6.".into() },
             Kind::Number,
             Kind::NumberInRange,
             Kind::NumberNotNearZero,
             Kind::Text,
+            Kind::TextWithoutNul,
             Kind::TrueOrFalse,
             Kind::Amount,
             Kind::AmountAsText,

@@ -63,63 +63,35 @@ fn a_refused_match_names_what_it_matches_as_the_check_does() {
 
 /// `a if condition else b` is a `match` on a `Bool` once parsed, and the
 /// refusal says what is true of both forms: a choice between two values,
-/// naming the side by when it is chosen, not by its pattern.
-const CHOICE: &str = r#"
-agent parsed(text: String) -> Result<Int, String>:
-    return Ok(text.length())
-
-agent pick(text: String, wide: Bool) -> Result<Int, String>:
-    return Ok(parsed(text)? + 1) if wide else Ok(0)
+/// naming the side by when it is chosen, not by its pattern. Nothing a
+/// branch of `a if condition else b` can hold on its line is refused any
+/// more, so the `match` on a `Bool` it is parsed as holds the test, with a
+/// `match` on a list, which native code does not run, as one side.
+const TRUE_SIDE: &str = r#"
+agent pick(xs: List<Int>, wide: Bool) -> Int:
+    return match wide:
+        true -> match xs:
+            _ -> 1
+        _ -> 0
 "#;
 
-const MATCH_ON_A_BOOL: &str = r#"
-agent parsed(text: String) -> Result<Int, String>:
-    return Ok(text.length())
-
-agent pick(text: String, wide: Bool) -> Result<Int, String>:
+const FALSE_SIDE: &str = r#"
+agent pick(xs: List<Int>, wide: Bool) -> Int:
     return match wide:
-        true -> Ok(0)
-        _ -> Ok(parsed(text)? + 1)
+        true -> 0
+        _ -> match xs:
+            _ -> 1
 "#;
 
 #[test]
-fn a_refused_choice_between_two_values_is_named_as_either_form_is_written() {
-    let chosen = check_words(CHOICE);
+fn a_refused_choice_between_two_values_names_the_side_by_when_it_is_chosen() {
+    let chosen = check_words(TRUE_SIDE);
     assert_eq!(
         chosen,
-        "a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is true passes a failure on with `?`, which native code does not run there yet"
+        "a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is true holds another `match`, which native code does not run there yet"
     );
-    assert!(refusal_of(CHOICE).contains(&chosen), "the code generator and the check give the same words");
-    assert_eq!(check_words(MATCH_ON_A_BOOL), chosen.replace("when it is true", "when it is false"), "`_` is the side no other arm names");
+    let refused = refusal_of(TRUE_SIDE);
+    assert!(refused.contains(&chosen), "the code generator and the check give the same words: {refused}");
+    assert_eq!(check_words(FALSE_SIDE), chosen.replace("when it is true", "when it is false"), "`_` is the side no other arm names");
 }
 
-/// `?` in an arm passes a failure on from the agent that wrote it. A
-/// library lifts an arm that can fail into an agent of its own, where
-/// that `?` would return from the lifted agent: the arm would take the
-/// failure as its value and `named` would go on to return `Ok(7)`, where
-/// the interpreter returns the failure. Such an arm is not lifted, so a
-/// library refuses it by name as a program does.
-const A_FAILURE_PASSED_ON_IN_AN_ARM: &str = r#"
-agent parsed(text: String) -> Result<Int, String>:
-    if text == "":
-        return Err("empty")
-    return Ok(text.length())
-
-agent named(text: String) -> Result<Int, String>:
-    found = Some(text)
-    r = match found:
-        Some(t) -> Ok(parsed(t)? * 2)
-        None -> Ok(0)
-    return Ok(7)
-"#;
-
-#[test]
-fn a_library_refuses_a_failure_passed_on_in_an_arm_and_does_not_swallow_it() {
-    let ir = ir_of(A_FAILURE_PASSED_ON_IN_AN_ARM);
-    let dir = tempfile::tempdir().expect("tempdir");
-    let object = dir.path().join("library.o");
-    let refusal = compile_to_object(&ir, "library", &object, None, None, None, true)
-        .expect_err("a library refuses `?` in an arm, which would otherwise end only the arm")
-        .to_string();
-    assert!(refusal.contains("passes a failure on with `?`"), "the refusal names the `?`: {refusal}");
-}

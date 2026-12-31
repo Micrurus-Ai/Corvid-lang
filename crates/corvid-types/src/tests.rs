@@ -4,6 +4,7 @@ use corvid_syntax::{lex, parse_file};
 
 mod regex_methods;
 mod branch_bindings;
+mod body_answers;
 mod value_before_read;
 mod builtin_type_names;
 mod expected_type_names;
@@ -29,13 +30,16 @@ mod bound_lambda_types;
 mod bytes;
 mod hmac;
 mod secrets;
+mod secret_answers;
 mod comparison_literals;
 mod passwords;
 mod signatures;
 mod parameter_refinements;
 mod mock_targets;
+mod operations_as_tools;
 mod test_callers;
 mod refusal_pages;
+mod action_files;
 mod page_language;
 mod request_timeout;
 mod variant_status;
@@ -9425,6 +9429,12 @@ fn an_unknown_method_names_the_type_and_suggests_the_method_meant() {
     let (_, message, hint) = first("agent main() -> String:\n    x: Option<Int> = Some(1)\n    return x.to_string()\n");
     assert_eq!(message, "`Option<Int>` has no method `to_string`");
     assert!(hint.contains("unwrap_or(default).to_string()"), "{hint}");
+    // Money written as a bare number is a `Float`.
+    let (_, message, hint) = first("agent main() -> String:
+    return 12.5.abs().format_currency(\"EUR\", \"de-DE\")
+");
+    assert_eq!(message, "`Float` has no method `format_currency`");
+    assert!(hint.contains("`amount: Decimal = 12.5`"), "{hint}");
 }
 
 /// A method written from another language's habit is not a misspelling,

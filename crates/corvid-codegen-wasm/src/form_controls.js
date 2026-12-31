@@ -429,7 +429,12 @@ function fieldControl(spec) {
 // The value a person's edit of `control` gives its field. An optional
 // field's empty control holds nothing, `null`, as a posted form's empty
 // control is `None`.
+//
+// Text that is no number yet, such as `-` or `1e`, is not an empty control,
+// though the browser gives both the same empty value. It is no value of the
+// field, so it is refused, and the last value is kept.
 function controlValue(control, spec) {
+  if (control.validity.badInput) return undefined;
   if (control.type === "checkbox") return control.checked;
   if (fieldIsOptional(spec) && control.value === "") return null;
   const type = fieldType(spec);

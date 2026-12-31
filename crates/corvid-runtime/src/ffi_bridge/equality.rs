@@ -1,3 +1,8 @@
+//! How two native values compare with `==`, and the hash that agrees
+//! with it, walked over the compiler's comparison layout.
+
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use corvid_abi::equality::EqualityLayout as Layout;
 use std::collections::{HashMap, HashSet};
 
@@ -8,20 +13,24 @@ extern "C" {
     fn corvid_list_slots(payload: u64) -> *const u64;
 }
 
-// The compiler supplies a static layout matching both live values. Field
-// slots are eight bytes apart, but a Bool field initializes only one byte.
+/// The value a field slot holds, for a field of type `layout`. Field slots
+/// are eight bytes apart, but a `Bool` field initializes only one byte, so
+/// that byte alone is read.
+///
+/// # Safety
+/// `layout` must point at a node of the compiler's comparison table, and
+/// `slot` at a live field slot of that type.
 pub(super) unsafe fn read_slot(layout: *const u32, slot: *const u64) -> u64 {
+    // SAFETY: the caller gives a node of the compiler's table.
     if unsafe { *layout } == Layout::Bool as u32 {
+        // SAFETY: a `Bool` slot's first byte is initialized.
         unsafe { *slot.cast::<u8>() as u64 }
     } else {
+        // SAFETY: any other slot is a whole initialized word.
         unsafe { *slot }
     }
 }
 
-/// How two slots of a text-held scalar compare by value, or `None`
-/// when `kind` is not one: `1.0` equals `1.00` (B06), an instant equals
-/// itself however its text writes the fraction, and two byte strings
-/// compare in constant time (B04).
 /// Whether two keys of a native map compare equal by value, for a map
 /// whose keys are a text-held scalar, an `Int` or a `Bool` (`kind` is the
 /// key's layout). A `String` key never reaches it.
@@ -36,6 +45,8 @@ pub unsafe extern "C" fn corvid_map_keys_equal(kind: i64, a: u64, b: u64) -> i64
     }
     let slots_equal = text_scalar_equality(kind as u32)
         .unwrap_or_else(|| panic!("internal compiler error: a native map key of layout {kind} has no by-value comparison"));
+    // SAFETY: both keys are live values of `kind`, as the caller promises,
+    // and `slots_equal` is that kind's own comparison.
     i64::from(a == b || unsafe { slots_equal(a, b) })
 }
 
@@ -64,6 +75,7 @@ pub unsafe extern "C" fn corvid_map_key_hash(kind: i64, key: u64) -> u64 {
         // SAFETY: a `String` key is a live string descriptor, which
         // `CorvidString` wraps without owning (it has no `Drop`).
         let text: crate::abi::CorvidString = unsafe { std::mem::transmute(key) };
+        // SAFETY: the descriptor is live for this call, as above.
         state.write(unsafe { text.as_str() }.as_bytes());
     } else {
         state.write_u32(kind as u32);
@@ -73,6 +85,10 @@ pub unsafe extern "C" fn corvid_map_key_hash(kind: i64, key: u64) -> u64 {
     state.finish()
 }
 
+/// How two slots of a text-held scalar compare by value, or `None` when
+/// `kind` is not one: `1.0` equals `1.00`, an instant equals itself however
+/// its text writes the fraction, and two byte strings compare in constant
+/// time. Each function asks for two live slots of its kind.
 fn text_scalar_equality(kind: u32) -> Option<unsafe fn(u64, u64) -> bool> {
     Some(match kind {
         k if k == Layout::Decimal as u32 => super::decimal::slots_equal,
@@ -318,8 +334,13 @@ pub(super) unsafe fn structural_hash(layout: *const u32, value: u64, state: &mut
 }
 
 /// A text-held scalar's hash, as [`text_scalar_equality`] compares it.
+///
+/// # Safety
+/// `slot` must be a live native value of `kind`.
 unsafe fn text_scalar_hash(kind: u32, slot: u64, state: &mut dyn std::hash::Hasher) {
     use super::time::TimeSlot;
+    // SAFETY: each arm hands the slot, a live value of `kind` as the caller
+    // promises, to that kind's own hash.
     unsafe {
         match kind {
             k if k == Layout::Decimal as u32 => super::decimal::slot_hash(slot, state),
@@ -344,10 +365,16 @@ unsafe fn text_scalar_hash(kind: u32, slot: u64, state: &mut dyn std::hash::Hash
 /// `value` a live native value of that type, as a list slot holds it.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_list_contains(layout: *const u32, list: u64, value: u64) -> u8 {
+    // SAFETY: a live native list's payload begins with its length.
     let length = unsafe { *(list as *const i64) }.max(0) as usize;
+    // SAFETY: `list` is a live native list.
     let slots = unsafe { corvid_list_slots(list) };
     for index in 0..length {
+        // SAFETY: `index` is below the list's length, and its slots hold
+        // values of `layout`'s type.
         let element = unsafe { read_slot(layout, slots.add(index)) };
+        // SAFETY: the element and `value` are live values of `layout`'s
+        // type, which is a node of the compiler's table.
         if unsafe { corvid_structural_eq(layout, element, value) } != 0 {
             return 1;
         }

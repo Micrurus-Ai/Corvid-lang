@@ -28,6 +28,8 @@ agent main() -> Int:
 
 The approval statement shows the module, function and argument values to the reviewer. The following call executes after acceptance. Each approval covers one invocation with those argument values in the enclosing block. Bind computed arguments to locals first when both statements should use the same result.
 
+`corvid check` reads the Python files of your own that a program imports, without running them. A function whose name is nowhere in its file is warned about (`W0216`), with the name you may have meant. It does not look inside installed modules.
+
 ## Which Python a built program uses
 
 A built program runs on a machine you may never see, so which Python it opens is written in `corvid.toml`, never picked for you:
@@ -62,13 +64,17 @@ The server is named for the source file: `corvid build src/shop.cor --target=ser
 
 The binary records each file's SHA-256. A file changed after the build is refused when the program starts: "`python/forecast.py` changed after this program was built; build it again". The build then prints what the machine that runs it needs: the Python declared, the plugin, each installed module the program imports, and each of its files with its checksum.
 
+A built program that only calculates, and calls none of the Python it imports, warns when something is missing and then runs. A release on or after 2027-06-30 will refuse to start it, as `corvid run` on the interpreter does today. Install what the warning names, or take the import out.
+
 A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses.
 
 **A built server starts Python once and keeps it**, as `corvid serve` does. A server whose program imports Python starts one Python when it starts, and every request sends its Python calls there. So:
 
 - A module is imported once. What it keeps between calls (a loaded model, a cache, a counter) is still there for the next request, on both servers.
 - Python calls take turns, one at a time, on both servers.
-- If the server's Python stops, the server says so on its error stream and starts it once more; what the modules held starts fresh. A call that was running when it stopped answers that Python is not available, and is never run twice.
+- If the server's Python stops, the server says so on its error stream and starts it again, each time; what the modules held starts fresh. When it keeps stopping soon after it starts, the server waits longer before each new start, up to a minute, and calls answer that Python is not available until then. A call that was running when it stopped answers that Python is not available, and is never run twice.
+- A function that calls `os._exit` ends its own call, with an error in the server's log, and not the server, on both servers. A program run with `corvid run` or built ends, as in Python.
+- A crash inside a Python package, such as one that uses memory it does not have, cannot be stopped. The log says which Python line it happened on, on both servers. `corvid serve` holds Python inside itself, so it ends too; a built server starts Python again.
 - What Python writes to `sys.stderr` goes to the server's log a whole line at a time, with the secrets the server knows replaced by `<redacted>`, on both servers. What Python prints to its standard output is passed on as it is.
 - A server whose program imports no Python starts nothing extra and needs no Python installed.
 

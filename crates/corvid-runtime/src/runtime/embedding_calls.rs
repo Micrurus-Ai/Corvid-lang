@@ -138,7 +138,7 @@ impl Runtime {
             };
             TensorValue::from_json(answer).map_err(failed)
         };
-        let vector = match self.replay_source()? {
+        let answered = async { Ok(match self.replay_source()? {
             // In a durable job, a vector an earlier attempt was given is
             // served from the job's journal, and the provider is not asked.
             None => self.paid_once(PaidCall::Embedding, &label, &identity, &recorded_input, |vector: &TensorValue| Some(vec![vector.to_json()]), read, live).await?,
@@ -150,7 +150,9 @@ impl Runtime {
                     fresh
                 }
             },
-        };
+        }) }
+        .await;
+        let vector = self.recording_an_unusable_reply(&label, started, answered)?;
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if self.tracer.is_enabled() {
             self.tracer.emit(TraceEvent::ModelResult {
@@ -159,6 +161,7 @@ impl Runtime {
                 model: label,
                 outputs: vec![vector.to_json()],
                 latency_ms,
+                unusable: None,
             });
         }
         Ok(vector)

@@ -23,20 +23,21 @@ use corvid_types::{Checked, ImportedCallKind, ImportedCallTarget, Type};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// The names calls to imported Python functions go by, for each one whose
+/// name is not the usual `python:<module>.<function>`. The driver gives
+/// them to declarations that would otherwise share a name and not be the
+/// same call; a call and an `approve` of it both take the name from here.
+pub type PythonCallNames = HashMap<DefId, String>;
+
 /// Entry point: produce an `IrFile` from parsed/resolved/checked sources.
 pub fn lower(file: &File, resolved: &Resolved, checked: &Checked) -> IrFile {
-    let imported_def_ids = HashMap::new();
-    let mut l = Lowerer::new(file, resolved, checked, None, None, &imported_def_ids);
-    l.lower_file(file)
+    lower_naming_python_calls(file, resolved, checked, None, None, &PythonCallNames::new())
 }
 
 /// [`lower`], given the file's text, so each declaration and lambda
 /// carries its [`crate::source_hash`]: what names it in a durable job.
 pub fn lower_from_source(file: &File, resolved: &Resolved, checked: &Checked, source: &str) -> IrFile {
-    let imported_def_ids = HashMap::new();
-    let mut l = Lowerer::new(file, resolved, checked, None, None, &imported_def_ids);
-    l.source = Some(source);
-    l.lower_file(file)
+    lower_naming_python_calls(file, resolved, checked, None, Some(source), &PythonCallNames::new())
 }
 
 /// Lower with cross-file module metadata. This is the file-backed
@@ -51,8 +52,28 @@ pub fn lower_with_modules(
     checked_modules: &HashMap<PathBuf, Checked>,
     root_source: Option<&str>,
 ) -> IrFile {
+    lower_naming_python_calls(file, resolved, checked, Some((modules, checked_modules)), root_source, &PythonCallNames::new())
+}
+
+/// [`lower_from_source`], or [`lower_with_modules`] when given modules,
+/// with the calls to imported Python functions in `names` going by the
+/// names it gives them.
+pub fn lower_naming_python_calls(
+    file: &File,
+    resolved: &Resolved,
+    checked: &Checked,
+    modules: Option<(&ModuleResolution, &HashMap<PathBuf, Checked>)>,
+    root_source: Option<&str>,
+    names: &PythonCallNames,
+) -> IrFile {
+    let Some((modules, checked_modules)) = modules else {
+        let imported_def_ids = HashMap::new();
+        let mut l = Lowerer::new(file, resolved, checked, None, None, &imported_def_ids, names);
+        l.source = root_source;
+        return l.lower_file(file);
+    };
     let imported_def_ids = build_imported_def_ids(resolved, modules);
-    let mut l = Lowerer::new(file, resolved, checked, Some(modules), None, &imported_def_ids);
+    let mut l = Lowerer::new(file, resolved, checked, Some(modules), None, &imported_def_ids, names);
     l.source = root_source;
     let mut ir = l.lower_file(file);
 
@@ -73,6 +94,7 @@ pub fn lower_with_modules(
             Some(modules),
             Some(module),
             &imported_def_ids,
+            names,
         )
         .numbering_forms_after(ir.forms.len());
         let module_ir = module_lowerer.lower_file(module.file.as_ref());
@@ -228,6 +250,7 @@ struct Lowerer<'a> {
     /// The file being lowered, for declarations expressions refer to.
     file: &'a File,
     python_members: HashMap<(DefId, String), (DefId, String)>,
+    python_call_names: &'a PythonCallNames,
     symbols: &'a SymbolTable,
     bindings: &'a HashMap<Span, Binding>,
     /// Expression types as lowering reads them: the checker's, with every
@@ -361,10 +384,12 @@ impl<'a> Lowerer<'a> {
         module_resolution: Option<&'a ModuleResolution>,
         current_module: Option<&'a ResolvedModule>,
         imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
+        python_call_names: &'a PythonCallNames,
     ) -> Self {
         Self {
             file,
             python_members: HashMap::new(),
+            python_call_names,
             symbols: &resolved.symbols,
             bindings: &resolved.bindings,
             types: types_without_uncertain(&checked.types),
@@ -560,7 +585,11 @@ impl<'a> Lowerer<'a> {
                 let Some(Binding::Decl(id)) = self.bindings.get(&function.name.span) else {
                     unreachable!("resolved Python function signature")
                 };
-                let name = format!("python:{}.{}", import.module, function.name.name);
+                let name = self
+                    .python_call_names
+                    .get(&self.remap_def_id(*id))
+                    .cloned()
+                    .unwrap_or_else(|| format!("python:{}.{}", import.module, function.name.name));
                 let declaration = ToolDecl {
                     name: Ident::new(name.clone(), function.name.span),
                     retired: None,
@@ -580,6 +609,7 @@ impl<'a> Lowerer<'a> {
                 tool.python = Some(crate::types::IrPythonCall {
                     module: import.module.clone(),
                     member: function.name.name.clone(),
+                    alias: alias.clone(),
                     declared_in: self.current_module.map(|module| module.path.clone()),
                     file: None,
                 });
@@ -1946,8 +1976,9 @@ impl<'a> Lowerer<'a> {
                             let value = match &f.value {
                                 Some(v) => self.lower_expr(v),
                                 // Shorthand reads the local of the
-                                // same name.
-                                None => IrExpr {
+                                // same name, with the type the checker
+                                // gave that read.
+                                None => self.without_what_ends_here(IrExpr {
                                     kind: match self.bindings.get(&f.name.span) {
                                         Some(Binding::Local(id)) => IrExprKind::Local {
                                             local_id: *id,
@@ -1958,9 +1989,9 @@ impl<'a> Lowerer<'a> {
                                             name: f.name.name.clone(),
                                         },
                                     },
-                                    ty: Type::Unknown,
+                                    ty: self.remap_value_type(self.types.get(&f.name.span).cloned().unwrap_or(Type::Unknown)),
                                     span: f.name.span,
-                                },
+                                }),
                             };
                             (f.name.name.clone(), value)
                         })
@@ -2133,35 +2164,29 @@ impl<'a> Lowerer<'a> {
             ty: ty.clone(),
             span: e.span(),
         };
-        // Provenance Propagation D5 (slice 7b): if the typechecker
-        // flagged this span as a silent `Grounded<T> -> T` coercion
-        // site, wrap the lowered expression in `UnwrapGrounded` so
-        // the discard is IR-visible. The inner `IrExpr` keeps its
-        // `Grounded<T>` IR type; the wrapper's outer type is the
-        // stripped inner. `@grounded_pure` (slice 9) walks for
-        // `UnwrapGrounded` to fail the moat.
-        if self.confidence_dropped_sites.contains(&e.span()) && !self.grounded_coercion_sites.contains(&e.span()) {
-            return IrExpr {
-                kind: IrExprKind::UnwrapGrounded { value: Box::new(lowered) },
-                ty,
-                span: e.span(),
+        self.without_what_ends_here(lowered)
+    }
+
+    /// `lowered` without the source or the confidence that ends where it is
+    /// written. Provenance Propagation D5 (slice 7b): if the typechecker
+    /// flagged its span as a silent `Grounded<T> -> T` coercion site, it is
+    /// wrapped in `UnwrapGrounded` so the discard is IR-visible. The inner
+    /// `IrExpr` keeps its `Grounded<T>` IR type; the wrapper's outer type is
+    /// the stripped inner. `@grounded_pure` (slice 9) walks for
+    /// `UnwrapGrounded` to fail the moat.
+    fn without_what_ends_here(&self, lowered: IrExpr) -> IrExpr {
+        let (ty, span) = (lowered.ty.clone(), lowered.span);
+        if self.grounded_coercion_sites.contains(&span) {
+            let ty = match ty {
+                Type::Grounded(inner) => *inner,
+                other => other,
             };
+            return IrExpr { kind: IrExprKind::UnwrapGrounded { value: Box::new(lowered) }, ty, span };
         }
-        if self.grounded_coercion_sites.contains(&e.span()) {
-            let unwrapped_ty = match &ty {
-                Type::Grounded(inner) => inner.as_ref().clone(),
-                other => other.clone(),
-            };
-            IrExpr {
-                kind: IrExprKind::UnwrapGrounded {
-                    value: Box::new(lowered),
-                },
-                ty: unwrapped_ty,
-                span: e.span(),
-            }
-        } else {
-            lowered
+        if self.confidence_dropped_sites.contains(&span) {
+            return IrExpr { kind: IrExprKind::UnwrapGrounded { value: Box::new(lowered) }, ty, span };
         }
+        lowered
     }
 
     /// Lower one replay arm. The body is lowered in the same

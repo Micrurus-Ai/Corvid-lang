@@ -309,6 +309,10 @@ An optional field left empty on a form, or sent as empty text in a
 query, is `None`, as a field left out is; in a JSON body, `null` and a
 field left out are `None`, and `""` is text.
 
+Text a request brings is refused if it holds a NUL character, the
+character with the number 0, whatever rule its field has: PostgreSQL
+cannot store it, and nobody can see it. Text already stored is still read.
+
 A refused value from a request is answered `400`. Its `refused` list
 names every value a rule refused, each where it sits in what was sent
 (`link`, `orders[1].sku`) and in which part of the request (`query` or
@@ -397,7 +401,10 @@ column. It is `Ok(value)` when the rule takes the value and
 
 An action, or a route that answers `json`, whose error is `Refused`
 answers a returned one as a refused input is answered: `400`, and the
-entry a refused parameter gets.
+entry a refused parameter gets. When it returns `Ok(person)` it answers
+`200` with `{"tag": "ok", "ok": {...}}`, as every `Result` does. An action
+that answered the plain record before has changed its answer, so change
+its callers with it.
 
 ```json
 {

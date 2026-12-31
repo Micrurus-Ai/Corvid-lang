@@ -17,6 +17,7 @@ use corvid_connector_runtime::{
     BearerTokenResolver, InMemoryOAuth2Store, OAuth2RefreshHook, OAuth2RefreshResolver,
     OAuth2Tokens, ReqwestRefreshHook,
 };
+use corvid_runtime::private_file::PrivateFile;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -182,6 +183,13 @@ pub fn run_oauth_rotate(
         }
     };
 
+    // Made before the refresh too, for the same reason: a file that cannot
+    // be written is found while the old pair still works.
+    let place = match &args.out {
+        Some(out) => Some(PrivateFile::beside(out).map_err(|e| anyhow!("{e}. Nothing was refreshed: the old tokens are as they were"))?),
+        None => None,
+    };
+
     let store = Arc::new(InMemoryOAuth2Store::new());
     // Expired now, so the resolver must refresh.
     store.seed(args.token_id.clone(), OAuth2Tokens { access_token, refresh_token, expires_at_ms: 0 });
@@ -196,10 +204,12 @@ pub fn run_oauth_rotate(
         "expires_at_ms": snapshot.expires_at_ms,
     });
 
-    match args.out {
-        Some(out) => {
+    match args.out.zip(place) {
+        Some((out, place)) => {
             let text = serde_json::to_string_pretty(&pair)? + "\n";
-            corvid_runtime::private_file::write_private(&out, text.as_bytes()).map_err(|e| anyhow!("{e}"))?;
+            place
+                .put(text.as_bytes())
+                .map_err(|e| anyhow!("{provider} gave new tokens, and may no longer take the old ones, but {e}"))?;
             writeln!(
                 stdout,
                 "rotated the {provider} token `{}`; the new pair is in {}, which only you can read",
@@ -376,6 +386,23 @@ mod tests {
         }
     }
 
+    /// So is a file that cannot be written: in a directory that is not
+    /// there, or with the name of one that is.
+    #[test]
+    fn a_file_that_cannot_be_written_is_refused_before_the_refresh() {
+        let never = |_: &str, _: String, _: String| -> Result<Arc<dyn OAuth2RefreshHook>> {
+            panic!("the provider was asked though the new pair could not be kept")
+        };
+        let dir = tempfile::tempdir().unwrap();
+        for file in [dir.path().join("no-such-dir").join("tokens.json"), dir.path().to_path_buf()] {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let error = run_oauth_rotate(gmail(Some(file)), &env, &never, &mut out, &mut err).unwrap_err().to_string();
+            assert!(error.contains("Nothing was refreshed"), "{error}");
+            says_no_secret(&error, &OLD_SECRETS);
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing is left behind");
+    }
+
     /// The old flags still work, each with a warning that names the
     /// variable to set and never repeats the value it was given.
     #[test]
@@ -413,7 +440,7 @@ mod tests {
         for text in [&error, &stdout, &stderr] {
             says_no_secret(text, &OLD_SECRETS);
         }
-        assert!(!file.exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing is left behind");
     }
 
     /// A missing variable is named, so the person knows what to set.

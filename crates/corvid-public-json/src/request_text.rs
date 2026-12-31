@@ -11,7 +11,7 @@ use corvid_types::text_parameters::TextShape;
 use serde_json::{json, Value as J};
 
 use crate::decode::not_declared;
-use crate::refusal_words::{Kind, Why};
+use crate::refusal_words::{holds_nul, Kind, Why};
 use crate::refused_input::{Refused, Sent};
 use crate::UnknownFields;
 
@@ -39,6 +39,7 @@ pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, Why> {
             "false" => J::Bool(false),
             _ => return Err(Why::NotA(Kind::TrueOrFalse)),
         },
+        TextShape::String if holds_nul(raw) => return Err(Why::NotA(Kind::TextWithoutNul)),
         TextShape::String | TextShape::Exact => J::String(raw.to_string()),
         // The decoder checks the name against the type's variants.
         TextShape::PlainVariant => json!({ "variant": raw, "fields": [] }),
@@ -115,6 +116,12 @@ mod tests {
     }
 
     #[test]
+    fn text_with_a_nul_character_is_refused() {
+        assert_eq!(request_text_json("ab\0cd", TextShape::String), Err(Why::NotA(Kind::TextWithoutNul)));
+        assert_eq!(request_text_json("ab\u{1}cd", TextShape::String), Ok(json!("ab\u{1}cd")));
+    }
+
+    #[test]
     fn a_float_is_finite_and_a_bool_is_spelled_out() {
         assert_eq!(request_text_json("2.5", TextShape::Float), Ok(json!(2.5)));
         for bad in ["NaN", "inf", "-Infinity", "+inf", "++2.5", "two"] {
@@ -188,6 +195,14 @@ pub fn field_texts<'a>(given: &'a [String], shape: corvid_types::text_parameters
         QueryFieldShape::Optional(_) => once()?.filter(|text| !text.is_empty()).map_or(FieldTexts::Absent, FieldTexts::One),
         QueryFieldShape::Repeated(_) => FieldTexts::Many(given),
     })
+}
+
+/// The text a refusal of a field's texts is about: for a repeated field
+/// the first one that does not `read` as an item, which reading the list
+/// stopped at, and for any other field the first one sent.
+pub fn refused_text<'a>(given: &'a [String], repeated: bool, reads: impl Fn(&str) -> bool) -> Option<&'a str> {
+    let refused = if repeated { given.iter().find(|text| !reads(text)) } else { None };
+    refused.or(given.first()).map(String::as_str)
 }
 
 /// The refusal of each field of a posted form that nobody declared, by

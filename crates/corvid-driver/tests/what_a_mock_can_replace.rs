@@ -154,3 +154,30 @@ async fn the_two_spellings_give_the_same_result() {
     let outcome = |report: &CorvidTestReport| report.tests.iter().map(|test| (test.name.clone(), test.passed())).collect::<Vec<_>>();
     assert_eq!(outcome(&qualified), outcome(&with_use));
 }
+
+/// A connector's operation is mocked as a tool is. The compiler crashed on
+/// such a mock. Nothing is sent: no server is at the address, and the mode
+/// the operation would need is not chosen.
+#[tokio::test]
+async fn a_connectors_operation_is_mocked() {
+    let report = run("connector bank:
+    base_url: \"http://127.0.0.1:9\"
+    timeout: 1s
+    redirects: never
+    modes: [real]
+    published: no
+    operation balance(account: Int) -> String:
+        GET \"/balance/{account}\"
+
+mock balance(account: Int) -> String:
+    return \"mocked \" + account.to_string()
+
+agent told() -> String:
+    return balance(7)
+
+test t:
+    said = told()
+    assert said == \"mocked 7\"
+").await;
+    all_passed(&report, 1);
+}

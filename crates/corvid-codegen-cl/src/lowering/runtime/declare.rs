@@ -226,6 +226,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let job_succeeded = declare_word_import("corvid_job_succeeded", 4)?;
     // corvid_job_argument_without_form(index, type name) -> never returns.
     let job_argument_without_form = declare_word_import("corvid_job_argument_without_form", 2)?;
+    // corvid_job_argument_by_written_type(index, check, check_len, plan,
+    // plan_len, typeinfos) -> value bits.
+    let job_argument_by_written_type = declare_word_import("corvid_job_argument_by_written_type", 6)?;
     // A streaming agent's stream (NS-6b): corvid_stream_generate(entry,
     // args, argc, counted) -> stream; corvid_stream_yield(item) -> 0.
     let stream_generate = declare_word_import("corvid_stream_generate", 4)?;
@@ -1392,6 +1395,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         job_argument,
         job_succeeded,
         job_argument_without_form,
+        job_argument_by_written_type,
         stream_generate,
         stream_split_by,
         stream_merge,
@@ -1591,6 +1595,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             for_tests: None,
             settings_func: crate::lowering::declare_settings_mark(module)?,
             settings: crate::CarriedSettings::Unchecked,
+            server_checks: None,
         },
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).

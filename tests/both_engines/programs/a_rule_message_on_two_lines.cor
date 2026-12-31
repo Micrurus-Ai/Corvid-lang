@@ -1,0 +1,12 @@
+calc short(name: String) -> Bool:
+    return name.length() <= 3
+
+type Tag:
+    name: String where short else "Keep a tag short.\nThree letters at most."
+
+prompt name_for(n: Int) -> String:
+    "Name tag {n}"
+
+agent main(n: Int) -> String:
+    tag = Tag(name_for(n))
+    return tag.name

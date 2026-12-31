@@ -32,6 +32,8 @@
 //! (`native_ability.rs`), and this is the second line, so the two cannot
 //! disagree in silence.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::ffi::c_void;
 use std::sync::{Arc, RwLock};
 
@@ -348,6 +350,11 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
 
 /// A write called from native code: the arguments' texts, the runtime's
 /// write, and the answer decoded into `plan`, as for [`corvid_table_get`].
+///
+/// # Safety
+/// The `arg_count` strings at `args` must be live Corvid strings; `plan`,
+/// `plan_len` and `typeinfos` as for `corvid_json_decode_typed`; `payload`
+/// a writable, aligned slot.
 #[allow(clippy::too_many_arguments)]
 unsafe fn table_write(
     write: Write,
@@ -360,6 +367,8 @@ unsafe fn table_write(
     payload: *mut i64,
 ) -> i64 {
     if super::outage::library_stop_held() {
+        // SAFETY: `payload` is a writable, aligned slot, as this function's
+        // `# Safety` requires.
         unsafe { payload.write(0) };
         return 0;
     }
@@ -367,6 +376,9 @@ unsafe fn table_write(
     let call = format!("table:{}.{}", declared.name, write.name());
     let given: Vec<J> = (0..arg_count.max(0) as usize)
         .map(|index| {
+            // SAFETY: `index` is below `arg_count`, and the `arg_count` strings at
+            // `args` are live Corvid strings, as this function's `# Safety` requires;
+            // each is borrowed only while it is parsed.
             let text = unsafe { (*args.add(index)).as_str() };
             serde_json::from_str(text).unwrap_or_else(|err| panic!("internal compiler error: native code encoded an argument of `{call}` that is not JSON: {err}"))
         })
@@ -383,11 +395,18 @@ unsafe fn table_write(
         Err(err) => {
             super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
+            // SAFETY: `payload` is a writable, aligned slot, as this function's
+            // `# Safety` requires.
             unsafe { payload.write(0) };
             return 0;
         }
     };
+    // SAFETY: `plan`, `plan_len` and `typeinfos` are as for
+    // `corvid_json_decode_typed`, as this function's `# Safety` requires,
+    // which is all `decoded_or_stopped` asks.
     let bits = unsafe { decoded_or_stopped(&declared, &call, &answer, plan, plan_len, typeinfos) };
+    // SAFETY: `payload` is a writable, aligned slot, as this function's
+    // `# Safety` requires.
     unsafe { payload.write(bits) };
     0
 }
@@ -399,6 +418,8 @@ unsafe fn table_write(
 /// As for [`corvid_table_get`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_table_insert(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    // SAFETY: this function's `# Safety` is `corvid_table_get`'s, the same
+    // contract `table_write` asks of its arguments.
     unsafe { table_write(Write::Insert, table, args, arg_count, plan, plan_len, typeinfos, payload) }
 }
 
@@ -410,6 +431,8 @@ pub unsafe extern "C" fn corvid_table_insert(table: i64, args: *const CorvidStri
 /// As for [`corvid_table_get`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_table_add(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    // SAFETY: this function's `# Safety` is `corvid_table_get`'s, the same
+    // contract `table_write` asks of its arguments.
     unsafe { table_write(Write::Add, table, args, arg_count, plan, plan_len, typeinfos, payload) }
 }
 
@@ -419,6 +442,8 @@ pub unsafe extern "C" fn corvid_table_add(table: i64, args: *const CorvidString,
 /// As for [`corvid_table_get`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_table_save(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    // SAFETY: this function's `# Safety` is `corvid_table_get`'s, the same
+    // contract `table_write` asks of its arguments.
     unsafe { table_write(Write::Save, table, args, arg_count, plan, plan_len, typeinfos, payload) }
 }
 
@@ -428,6 +453,8 @@ pub unsafe extern "C" fn corvid_table_save(table: i64, args: *const CorvidString
 /// As for [`corvid_table_get`].
 #[no_mangle]
 pub unsafe extern "C" fn corvid_table_delete(table: i64, args: *const CorvidString, arg_count: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, payload: *mut i64) -> i64 {
+    // SAFETY: this function's `# Safety` is `corvid_table_get`'s, the same
+    // contract `table_write` asks of its arguments.
     unsafe { table_write(Write::Delete, table, args, arg_count, plan, plan_len, typeinfos, payload) }
 }
 
@@ -438,6 +465,8 @@ pub unsafe extern "C" fn corvid_table_delete(table: i64, args: *const CorvidStri
 /// `tables` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_register_tables(tables: CorvidString) {
+    // SAFETY: `tables` is a live Corvid string, as this function's `# Safety`
+    // requires; it is borrowed only while the tables are read.
     let read = read_tables(unsafe { tables.as_str() });
     *TABLES.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(read));
 }
@@ -464,6 +493,8 @@ pub unsafe extern "C" fn corvid_table_get(
 ) -> i64 {
     // A failure already held in this statement means the operation never runs.
     if super::outage::library_stop_held() {
+        // SAFETY: `payload` is a writable, aligned slot, as this function's
+        // `# Safety` requires.
         unsafe { payload.write(0) };
         return 0;
     }
@@ -471,6 +502,9 @@ pub unsafe extern "C" fn corvid_table_get(
     let call = format!("table:{}.get", declared.name);
     let key: Vec<J> = (0..arg_count.max(0) as usize)
         .map(|index| {
+            // SAFETY: `index` is below `arg_count`, and the `arg_count` strings at
+            // `args` are live Corvid strings, as this function's `# Safety` requires;
+            // each is borrowed only while it is parsed.
             let text = unsafe { (*args.add(index)).as_str() };
             serde_json::from_str(text).unwrap_or_else(|err| panic!("internal compiler error: native code encoded a key of `{call}` that is not JSON: {err}"))
         })
@@ -486,11 +520,18 @@ pub unsafe extern "C" fn corvid_table_get(
         Err(err) => {
             super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
+            // SAFETY: `payload` is a writable, aligned slot, as this function's
+            // `# Safety` requires.
             unsafe { payload.write(0) };
             return 0;
         }
     };
+    // SAFETY: `plan`, `plan_len` and `typeinfos` are as for
+    // `corvid_json_decode_typed`, as this function's `# Safety` requires,
+    // which is all `decoded_or_stopped` asks.
     let bits = unsafe { decoded_or_stopped(&declared, &call, &answer, plan, plan_len, typeinfos) };
+    // SAFETY: `payload` is a writable, aligned slot, as this function's
+    // `# Safety` requires.
     unsafe { payload.write(bits) };
     0
 }
@@ -516,15 +557,22 @@ pub unsafe extern "C" fn corvid_table_query(
     payload: *mut i64,
 ) -> i64 {
     if super::outage::library_stop_held() {
+        // SAFETY: `payload` is a writable, aligned slot, as this function's
+        // `# Safety` requires.
         unsafe { payload.write(0) };
         return 0;
     }
     let declared = table_numbered(table);
     let call = format!("table:{}.query", declared.name);
+    // SAFETY: `query` is a live Corvid string, as this function's `# Safety`
+    // requires; it is borrowed only while it is parsed.
     let query: DeclaredQuery = serde_json::from_str(unsafe { query.as_str() })
         .unwrap_or_else(|err| panic!("internal compiler error: the query of `{call}` does not read back: {err}"));
     let operands: Vec<J> = (0..arg_count.max(0) as usize)
         .map(|index| {
+            // SAFETY: `index` is below `arg_count`, and the `arg_count` strings at
+            // `args` are live Corvid strings, as this function's `# Safety` requires;
+            // each is borrowed only while it is parsed.
             let text = unsafe { (*args.add(index)).as_str() };
             serde_json::from_str(text).unwrap_or_else(|err| panic!("internal compiler error: native code encoded a value of `{call}` that is not JSON: {err}"))
         })
@@ -545,6 +593,8 @@ pub unsafe extern "C" fn corvid_table_query(
         Err(AggregateFailure::Database(err)) => {
             super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
+            // SAFETY: `payload` is a writable, aligned slot, as this function's
+            // `# Safety` requires.
             unsafe { payload.write(0) };
             return 0;
         }
@@ -554,17 +604,26 @@ pub unsafe extern "C" fn corvid_table_query(
             if !super::outage::hold_runtime_error(&message) {
                 super::native_scalar::runtime_trap(&message);
             }
+            // SAFETY: `payload` is a writable, aligned slot, as this function's
+            // `# Safety` requires.
             unsafe { payload.write(0) };
             return 0;
         }
         Err(AggregateFailure::Other(message)) => {
             super::outage::fail(format!("corvid: `{call}`: {message}"), None);
+            // SAFETY: `payload` is a writable, aligned slot, as this function's
+            // `# Safety` requires.
             unsafe { payload.write(0) };
             return 0;
         }
     };
+    // SAFETY: `plan`, `plan_len` and `typeinfos` are as for
+    // `corvid_json_decode_typed`, as this function's `# Safety` requires,
+    // which is all `decode_query_answer` asks.
     let decoded = unsafe { super::typed_json::decode_query_answer(&answer, plan, plan_len, typeinfos) };
     let bits = stopped_unless_decoded(&declared, &call, decoded);
+    // SAFETY: `payload` is a writable, aligned slot, as this function's
+    // `# Safety` requires.
     unsafe { payload.write(bits) };
     0
 }
@@ -585,6 +644,8 @@ unsafe fn decoded_or_stopped(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> i64 {
+    // SAFETY: `plan`, `plan_len` and `typeinfos` are as `decode_answer` asks,
+    // as this function's `# Safety` requires.
     stopped_unless_decoded(table, call, unsafe { super::typed_json::decode_answer(answer, plan, plan_len, typeinfos) })
 }
 
@@ -624,7 +685,10 @@ fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecod
             start = at + 1;
         }
     }
-    if let Some(&(column, end)) = keys.iter().find(|(key, _)| table.columns.iter().any(|column| column == key)) {
+    // The path holds a field's name in the JSON; the sentence says the
+    // column's, as the interpreter's does.
+    let column_of = |key: &str| table.columns.iter().find(|column| table.json_name(column) == key);
+    if let Some((column, end)) = keys.iter().find_map(|&(key, end)| Some((column_of(key)?, end))) {
         let within = err.path[end..].trim_start_matches('.');
         if !within.is_empty() {
             let mut inside = err.clone();
@@ -634,6 +698,7 @@ fn stored_rule_broken(table: &DeclaredTable, err: &corvid_public_json::JsonDecod
     }
     let field = err.path.rsplit('.').next().unwrap_or(&err.path);
     let field = field.split('[').next().unwrap_or(field);
+    let field = column_of(field).map_or(field, String::as_str);
     // A calc rule the decoder could not run: shown as the interpreter
     // shows a stored value no rule has checked.
     let shown = if err.expected == corvid_public_json::calc_rule_expected(rule) {
@@ -660,6 +725,7 @@ mod tests {
             unique: Vec::new(),
             grounded: false,
             embedding_models: Vec::new(),
+            json_names: Default::default(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: "sqlite".into(),

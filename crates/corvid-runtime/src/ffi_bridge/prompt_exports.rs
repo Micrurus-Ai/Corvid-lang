@@ -1,3 +1,4 @@
+#![deny(clippy::undocumented_unsafe_blocks)]
 use super::llm_dispatch::call_llm_structured;
 use super::*;
 use crate::llm::mock::{bench_mock_dispatch_ns, bench_prompt_wait_ns};
@@ -21,7 +22,7 @@ use std::time::Instant;
 //         stronger system prompt.
 //   4. After max retries, stop with a clear message including the
 //      last LLM response, or hold the outage when the program has a
-//      `try` that catches it (recoverable failures TE-3c).
+//      `try` that catches it.
 //
 // String returns skip the parse-retry loop entirely (a String response
 // is by definition parseable as String). The shape stays uniform so
@@ -73,6 +74,14 @@ struct EnsembleCall<'a> {
     image_count: u64,
 }
 
+/// An ensemble's answer with its confidence and tokens, by the rule both
+/// tiers use ([`crate::ensemble::ensemble_measure`]).
+struct VotedAnswer {
+    answer: crate::ffi_bridge::typed_json::NativeAnswer,
+    confidence: f64,
+    tokens: u64,
+}
+
 /// Why an ensemble gave no answer.
 enum EnsembleFailure {
     /// The call cannot be made as configured; it stops the program.
@@ -96,7 +105,8 @@ fn ensemble_answer(
     call: &EnsembleCall<'_>,
     decode: &dyn Fn(serde_json::Value) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, String>,
     shown: &dyn Fn(&crate::ffi_bridge::typed_json::NativeAnswer) -> Result<String, String>,
-) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, EnsembleFailure> {
+    answer_tokens: &dyn Fn(crate::llm::TokenUsage, &crate::ffi_bridge::typed_json::NativeAnswer) -> u64,
+) -> Result<VotedAnswer, EnsembleFailure> {
     use crate::ffi_bridge::typed_json::NativeAnswer;
     let runtime = state.corvid_runtime();
     let select = |member: &EnsembleMember| {
@@ -153,19 +163,22 @@ fn ensemble_answer(
 
     let discard = |answers: Vec<NativeAnswer>| answers.into_iter().for_each(NativeAnswer::discard);
     // One member's response: charged, decoded, and its correctness
-    // recorded; answers the decoded value and its text for the vote.
-    let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String), EnsembleFailure> {
-        if let Some(declared) = call.declared {
+    // recorded; answers the decoded value, its text for the vote, its
+    // confidence (the model's, never above the prompt's) and its tokens.
+    let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String, f64, u64), EnsembleFailure> {
+        if let Some(declared) = call.declared.filter(|_| !response.from_cache) {
             charge_declared_when_unpriced(state, response.charged_model(model), declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
         let recorded_from = response.recorded_from.clone();
+        let usage = response.usage;
+        let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
         let answer = decode(response.value).map_err(|reason| EnsembleFailure::Unusable(reason, recorded_from))?;
         if let (true, Some(observed)) = (call.calibrated, response.calibration) {
-            let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
             runtime.record_calibration(call.prompt, model, confidence, observed.actual_correct);
         }
+        let tokens = answer_tokens(usage, &answer);
         match shown(&answer) {
-            Ok(text) => Ok((answer, text)),
+            Ok(text) => Ok((answer, text, confidence, tokens)),
             Err(reason) => {
                 answer.discard();
                 Err(EnsembleFailure::Stop(reason))
@@ -174,12 +187,14 @@ fn ensemble_answer(
     };
     let mut answers: Vec<NativeAnswer> = Vec::with_capacity(plan.members.len());
     let mut results: Vec<String> = Vec::with_capacity(plan.members.len());
+    let mut measures: Vec<(f64, u64)> = Vec::with_capacity(plan.members.len());
     for (member, response) in plan.members.iter().zip(asked) {
         let taken = response.map_err(EnsembleFailure::Call).and_then(|response| take(&member.model, response));
         match taken {
-            Ok((answer, text)) => {
+            Ok((answer, text, confidence, used)) => {
                 answers.push(answer);
                 results.push(text);
+                measures.push((confidence, used));
             }
             Err(failure) => {
                 discard(answers);
@@ -191,6 +206,7 @@ fn ensemble_answer(
     let (vote, weights) = runtime.ensemble_vote(call.prompt, &members, &results, plan.weighted);
     let disagreed = vote.agreement_rate < 1.0 - f64::EPSILON;
     let mut escalated_to = None;
+    let mut escalated = None;
     let winner = match (&plan.escalation, disagreed) {
         (Some(escalation), true) => {
             // The members disagreed: the configured model decides.
@@ -200,12 +216,13 @@ fn ensemble_answer(
                 super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_llm_cacheable(request, cacheable).await })
                     .map_err(EnsembleFailure::Call)
                     .and_then(|response| take(&model, response))
-                    .map(|(answer, _)| (answer, model))
+                    .map(|(answer, _, decided_confidence, used)| (answer, model, decided_confidence, used))
             });
             match decided {
-                Ok((answer, model)) => {
+                Ok((answer, model, decided_confidence, used)) => {
                     discard(answers);
                     escalated_to = Some(model);
+                    escalated = Some((decided_confidence, used));
                     answer
                 }
                 Err(failure) => {
@@ -222,7 +239,8 @@ fn ensemble_answer(
         }
     };
     runtime.record_ensemble_vote(call.prompt, members, results, &vote, weights, escalated_to);
-    Ok(winner)
+    let measure = crate::ensemble::ensemble_measure(&measures, vote.agreement_rate, escalated);
+    Ok(VotedAnswer { answer: winner, confidence: measure.confidence, tokens: measure.tokens })
 }
 
 /// One stage of a `progressive:` prompt, as the compiler writes it: the
@@ -256,8 +274,14 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
     baseline: CorvidString,
     variant_percent: f64,
 ) -> i64 {
+    // SAFETY: `prompt_name` is a live Corvid string, as this function's
+    // `# Safety` requires, and the borrow ends before it returns.
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) };
+    // SAFETY: `variant` is a live Corvid string, as this function's
+    // `# Safety` requires.
     let variant = unsafe { borrow_corvid_string(&variant) };
+    // SAFETY: `baseline` is a live Corvid string, as this function's
+    // `# Safety` requires.
     let baseline = unsafe { borrow_corvid_string(&baseline) };
     match bridge().corvid_runtime().choose_rollout_recorded(prompt_name, variant, baseline, variant_percent) {
         Ok(chosen) => i64::from(std::ptr::eq(chosen, variant)),
@@ -288,11 +312,19 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
     prompt_max_tokens: i64,
     images: i64,
 ) -> CorvidString {
+    // SAFETY: `prompt_name` is a live Corvid string, as this function's
+    // `# Safety` requires, and the borrow ends before it returns.
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) };
+    // SAFETY: `capability` is a live Corvid string, as this function's
+    // `# Safety` requires.
     let capability = unsafe { borrow_corvid_string(&capability) };
     let capability = (!capability.is_empty()).then_some(capability);
+    // SAFETY: `output_format` is a live Corvid string, as this function's
+    // `# Safety` requires.
     let output_format = unsafe { borrow_corvid_string(&output_format) };
     let output_format = (!output_format.is_empty()).then_some(output_format);
+    // SAFETY: `rendered` is a live Corvid string, as this function's
+    // `# Safety` requires.
     let rendered = unsafe { borrow_corvid_string(&rendered) };
     let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
     let selected = bridge().corvid_runtime().select_cheapest_model_recorded(
@@ -328,6 +360,11 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
 /// The strings must be live Corvid strings; `args_ptr` holds `argc`
 /// trace slots tagged by `arg_types`; `plan`, `plan_len` and `typeinfos`
 /// as for `corvid_json_decode_typed`; `payload` a writable slot.
+/// `messages_ptr` holds `message_count` Corvid strings, one per role in
+/// `message_roles`; `functions` holds `function_count` rows laid out as
+/// `prompt_functions_native` says, each alive for the call; `place` is
+/// null or `place_len` bytes of static text in the binary; `answer_facts`
+/// is null or two writable floats.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn corvid_prompt_call_typed(
@@ -431,21 +468,33 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     image_params: CorvidString,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
-    // refinement, in a library) means the model is never asked (LF-3c).
+    // refinement, in a library) means the model is never asked.
     if super::outage::library_stop_held() {
+        // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
         unsafe { payload.write(0) };
         return 0;
     }
+    // SAFETY: `prompt_name` is a live Corvid string (this function's
+    // `# Safety`); the text is copied out at once.
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
+    // SAFETY: `place` is null or `place_len` bytes of static text in the
+    // binary, as this function's `# Safety` requires and `static_place` needs.
     let place = unsafe { super::outage::static_place(place, place_len) };
     // Every failure below is worded by `prompt_failure` or as an unusable
-    // reply; one that ends the program is shown at the call.
+    // reply; one that ends the program is shown at the call. It stops the
+    // program, as the interpreter stops with its error, or holds an outage
+    // the program can catch and leaves zero bits. A panic cannot unwind out of this `extern "C"` bridge.
     let fail = |message: String, caught: Option<super::outage::Caught>, payload: *mut i64| {
-        fail(super::outage::shown_at(message, &prompt_name, place), caught, payload)
+        super::outage::fail_shown(super::outage::shown_at(message, &prompt_name, place), caught);
+        // SAFETY: every call passes this function's own `payload`, the
+        // writable slot its caller guarantees (this function's `# Safety`).
+        unsafe { payload.write(0) };
+        0
     };
     // A run its person cancelled, or an arm its group cancelled, asks the
     // model nothing more, as on the interpreter.
     if !super::before_model_call(&prompt_name) {
+        // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
         unsafe { payload.write(0) };
         return 0;
     }
@@ -457,15 +506,27 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let bridge_start = Instant::now();
     let prompt_wait_before = bench_prompt_wait_ns();
     let mock_dispatch_before = bench_mock_dispatch_ns();
+    // SAFETY: `rendered` is a live Corvid string (this function's `# Safety`);
+    // `read_corvid_string` copies its bytes and leaves the caller's reference alone.
     let rendered = unsafe { read_corvid_string(rendered) };
+    // SAFETY: `model` is a live Corvid string (this function's `# Safety`);
+    // its bytes are copied and the caller's reference is untouched.
     let model = unsafe { read_corvid_string(model) };
+    // SAFETY: `arg_types` is a live Corvid string (this function's `# Safety`).
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };
+    // SAFETY: the caller guarantees `args_ptr` holds `argc` trace slots tagged
+    // by `arg_types` (this function's `# Safety`), which is what
+    // `decode_trace_values` reads; it checks the count and a null pointer itself.
     let llm_args = unsafe { crate::native_trace::decode_trace_values(arg_tags, argc, args_ptr) };
+    // SAFETY: `schema_json` is a live Corvid string (this function's `# Safety`);
+    // its bytes are copied.
     let schema_text = unsafe { read_corvid_string(schema_json) };
     let schema: Option<serde_json::Value> = (!schema_text.is_empty()).then(|| {
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
+    // SAFETY: `reply_type` is a live Corvid string (this function's `# Safety`);
+    // its bytes are copied.
     let reply_type = unsafe { read_corvid_string(reply_type) };
     let reply_type = (!reply_type.is_empty()).then_some(reply_type);
     let decode = |reply: serde_json::Value| {
@@ -474,13 +535,20 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         } else {
             reply
         };
+        // SAFETY: `plan`, `plan_len` and `typeinfos` are as for
+        // `corvid_json_decode_typed`, as this function's `# Safety` requires, and
+        // the closure runs only while this call does.
         unsafe { crate::ffi_bridge::typed_json::native_answer_from_model_reply(reply, plan, plan_len, typeinfos) }
             .map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))
     };
+    // SAFETY: `judge_criteria` is a live Corvid string (this function's
+    // `# Safety`); its bytes are copied.
     let judge = (!judge_min.is_nan()).then(|| (unsafe { read_corvid_string(judge_criteria) }, judge_min));
     // The prompt's declared cost (`uses <effect>` with `cost:`), charged
     // for a call its model's price charges nothing, as the interpreter
-    // charges it (exact money XM-2).
+    // charges it.
+    // SAFETY: `declared_cost` is a live Corvid string (this function's
+    // `# Safety`), which is all `borrow_corvid_string` and `compiled_amount` need.
     let declared = (!unsafe { borrow_corvid_string(&declared_cost) }.is_empty())
         .then(|| unsafe { super::budget_exports::compiled_amount(&declared_cost) });
     let state = bridge();
@@ -489,6 +557,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let history_index = usize::try_from(history_arg).ok();
     // The images the prompt's image parameters hold, read and checked as
     // the interpreter reads them; one that is not an image stops the call.
+    // SAFETY: `image_params` is a live Corvid string (this function's
+    // `# Safety`), which is what `images_of` requires.
     let images = match unsafe { super::prompt_conversation::images_of(&prompt_name, &image_params, &llm_args) } {
         Ok(images) => images,
         Err(message) => {
@@ -498,6 +568,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     };
     // What a route's model is estimated at counts each image at its ceiling.
     let image_count = images.len() as u64;
+    // SAFETY: `message_roles` is a live Corvid string holding the roles, and
+    // `messages_ptr` holds `message_count` Corvid strings, one per role, as
+    // this function's `# Safety` requires and `conversation_of` needs.
     let conversation = unsafe {
         super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered, images)
     };
@@ -507,6 +580,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // when its history names a role no model accepts, as on the
     // interpreter.
     let messages = if conversation.invalid_history_role().is_some() { Vec::new() } else { conversation.flatten() };
+    // SAFETY: `context_windows` is a live Corvid string (this function's
+    // `# Safety`), which is what `context_windows_of` requires.
     let windows = unsafe { super::prompt_conversation::context_windows_of(&prompt_name, &context_windows) };
     // Where the provider is asked to cache: after the first bytes of the
     // prompt's text, or (-2) after its system messages.
@@ -514,12 +589,33 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         -2 => Some(crate::llm::CachePoint::AfterSystem),
         bytes => usize::try_from(bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes }),
     };
+    // An answer's tokens, as the interpreter counts them: the provider's
+    // count, or an estimate from the answer's text. One rule for a single
+    // answer and for each of an ensemble's.
+    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
+        if usage.completion_tokens > 0 {
+            u64::from(usage.completion_tokens)
+        } else if usage.total_tokens > 0 {
+            u64::from(usage.total_tokens)
+        } else {
+            // SAFETY: `answer` was decoded through this same plan and is still live
+            // (every caller passes an answer it has not yet discarded); `plan`,
+            // `plan_len` and `typeinfos` are as this function's `# Safety` requires.
+            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
+                .map(|json| json.to_string())
+                .unwrap_or_default();
+            crate::estimate_tokens(&text)
+        }
+    };
     // An `ensemble` asks every member at once and votes, as the
     // interpreter does; it is the whole call.
+    // SAFETY: `ensemble` is a live Corvid string (this function's `# Safety`).
     let ensemble_text = unsafe { borrow_corvid_string(&ensemble) };
     if !ensemble_text.is_empty() {
         let members: EnsemblePlan = serde_json::from_str(ensemble_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` ensemble is not JSON: {err}"));
+        // SAFETY: `required_output_format` is a live Corvid string (this function's
+        // `# Safety`).
         let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
         let call = EnsembleCall {
             prompt: &prompt_name,
@@ -537,19 +633,35 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             completion_tokens: u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE),
             image_count,
         };
+        // SAFETY: `ensemble_answer` shows only answers it decoded through this
+        // plan and has not discarded; `plan`, `plan_len` and `typeinfos` are as
+        // this function's `# Safety` requires.
         let shown = |answer: &crate::ffi_bridge::typed_json::NativeAnswer| unsafe {
             crate::ffi_bridge::typed_json::judged_text(answer, plan, plan_len, typeinfos)
         };
-        let outcome = ensemble_answer(state, &members, &call, &decode, &shown);
+        let outcome = ensemble_answer(state, &members, &call, &decode, &shown, &answer_tokens);
         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
         return match outcome {
-            Ok(answer) => {
-                unsafe { payload.write(answer.bits) };
+            Ok(voted) => {
+                // The ensemble's confidence and tokens, which a stream's
+                // `min_confidence` and `max_tokens` are held to.
+                if !answer_facts.is_null() {
+                    // SAFETY: `answer_facts` is not null (checked above), and the caller
+                    // passes it, when not null, as two writable floats (this function's
+                    // `# Safety`).
+                    unsafe {
+                        answer_facts.write(voted.confidence);
+                        answer_facts.add(1).write(voted.tokens as f64);
+                    }
+                }
+                // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
+                unsafe { payload.write(voted.answer.bits) };
                 0
             }
             Err(EnsembleFailure::Stop(message)) => fail(prompt_failure(&prompt_name, &message), None, payload),
             Err(EnsembleFailure::Call(e)) => {
                 super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
+                // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
                 unsafe { payload.write(0) };
                 0
             }
@@ -574,6 +686,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     };
     if let Some(arm) = selected_by {
         let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        // SAFETY: `required_output_format` is a live Corvid string (this function's
+        // `# Safety`).
         let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
         if let Err(e) = state.corvid_runtime().select_named_model_recorded(
             &prompt_name,
@@ -592,6 +706,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // first answer whose confidence reaches the stage's threshold, as the
     // interpreter does; any other prompt is one stage with no threshold.
     let stages: Vec<ProgressiveStage> = {
+        // SAFETY: `progressive` is a live Corvid string (this function's `# Safety`).
         let text = unsafe { borrow_corvid_string(&progressive) };
         if text.is_empty() {
             Vec::new()
@@ -613,6 +728,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let sampling = crate::llm::SamplingParams { temperature: stage.temperature, top_p: stage.top_p, max_tokens: stage.max_tokens };
     if is_progressive {
         let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+        // SAFETY: `required_output_format` is a live Corvid string (this function's
+        // `# Safety`).
         let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
         if let Err(e) = state.corvid_runtime().select_named_model_recorded(
             &prompt_name,
@@ -641,6 +758,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
             super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
+            // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
             unsafe { payload.write(0) };
             return 0;
         }
@@ -666,6 +784,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         declared_in: None,
     });
     let mut called = if function_count > 0 {
+        // SAFETY: the caller guarantees `functions` holds `function_count` rows
+        // laid out as `prompt_functions_native` says, each alive for the call
+        // (this function's `# Safety`), which is what `NativeFunctions::read` requires.
         match unsafe { super::prompt_functions_native::NativeFunctions::read(state, &model, declared, functions, function_count) } {
             Ok(called) => Some(called),
             Err(nameless) => {
@@ -726,6 +847,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 // program, or has stopped it.
                 Err(crate::prompt_functions::ConversationStop::Engine(super::prompt_functions_native::NativeStop::FunctionFailed)) => {
                     record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
                     unsafe { payload.write(0) };
                     return 0;
                 }
@@ -739,7 +861,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 reply_calibration = response.calibration;
                 reply_usage = response.usage;
                 reply_recorded_from = response.recorded_from.clone();
-                if let Some(declared) = declared {
+                if let Some(declared) = declared.filter(|_| !response.from_cache) {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
                     // broken configuration is a deployment bug, not a
@@ -755,6 +877,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                 super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
+                // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
                 unsafe { payload.write(0) };
                 return 0;
             }
@@ -772,6 +895,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 // the repairs retry, and a judge that cannot be asked
                 // stops the call, never read as a pass.
                 if let Some((criteria, min)) = &judge {
+                    // SAFETY: `answer` was just decoded through this plan and is not yet
+                    // discarded; `plan`, `plan_len` and `typeinfos` are as this function's
+                    // `# Safety` requires.
                     let shown = unsafe { crate::ffi_bridge::typed_json::judged_text(&answer, plan, plan_len, typeinfos) };
                     let runtime = state.corvid_runtime();
                     let scored = shown.and_then(|text| {
@@ -821,8 +947,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 }
                 // An adjudicator's answer is its pipeline's verdict: the
                 // runtime reads and records it, as for the interpreter.
+                // SAFETY: `adversarial_of` is a live Corvid string (this function's
+                // `# Safety`).
                 let adversarial_of = unsafe { borrow_corvid_string(&adversarial_of) };
                 if !adversarial_of.is_empty() {
+                    // SAFETY: `answer` was decoded through this plan and is not yet
+                    // discarded; `plan`, `plan_len` and `typeinfos` are as this function's
+                    // `# Safety` requires.
                     let recorded = unsafe { crate::ffi_bridge::typed_json::answer_json(&answer, plan, plan_len, typeinfos) }
                         .map_err(crate::RuntimeError::Other)
                         .and_then(|verdict| {
@@ -841,31 +972,25 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // confidence, never above what the prompt declares,
                     // and the provider's count of the answer's tokens, or
                     // an estimate from the answer's text.
-                    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
-                        if usage.completion_tokens > 0 {
-                            u64::from(usage.completion_tokens)
-                        } else if usage.total_tokens > 0 {
-                            u64::from(usage.total_tokens)
-                        } else {
-                            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
-                                .map(|json| json.to_string())
-                                .unwrap_or_default();
-                            crate::estimate_tokens(&text)
-                        }
-                    };
                     let mut confidence = effect_confidence.min(reply_confidence);
                     let mut tokens = answer_tokens(reply_usage, &answer);
                     // `escalate_to`: an answer below the prompt's floor is
                     // handed to the stronger model to continue, once, as on
                     // the interpreter. The runtime records the upgrade and
                     // writes the continuation both tiers send.
+                    // SAFETY: `escalate` is a live Corvid string (this function's `# Safety`).
                     let escalation = unsafe { borrow_corvid_string(&escalate) };
                     if !escalation.is_empty() && !min_confidence.is_nan() && confidence < min_confidence {
                         let to: EnsembleMember = serde_json::from_str(escalation)
                             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` escalation is not JSON: {err}"));
                         let runtime = state.corvid_runtime();
+                        // SAFETY: `answer` was decoded through this plan and is discarded only
+                        // on the next line; `plan`, `plan_len` and `typeinfos` are as this
+                        // function's `# Safety` requires.
                         let partial = unsafe { crate::ffi_bridge::typed_json::answer_json(&answer, plan, plan_len, typeinfos) };
                         answer.discard();
+                        // SAFETY: `required_output_format` is a live Corvid string (this function's
+                        // `# Safety`).
                         let required_output_format = unsafe { borrow_corvid_string(&required_output_format) };
                         let completion = u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
                         let selected = partial.map_err(crate::RuntimeError::Other).and_then(|partial| {
@@ -905,6 +1030,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                                 Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
                                     record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                                     super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
+                                    // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
                                     unsafe { payload.write(0) };
                                     return 0;
                                 }
@@ -914,6 +1040,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                                 super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
+                                // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
                                 unsafe { payload.write(0) };
                                 return 0;
                             }
@@ -931,11 +1058,15 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                         // The upgraded answer carries both answers' tokens.
                         tokens += answer_tokens(response.usage, &answer);
                     }
+                    // SAFETY: `answer_facts` is not null (checked above), and the caller
+                    // passes it, when not null, as two writable floats (this function's
+                    // `# Safety`).
                     unsafe {
                         answer_facts.write(confidence);
                         answer_facts.add(1).write(tokens as f64);
                     }
                 }
+                // SAFETY: `payload` is the writable slot the caller passes (this function's `# Safety`).
                 unsafe { payload.write(answer.bits) };
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                 return 0;
@@ -1001,16 +1132,6 @@ pub(super) fn charge_declared_when_unpriced(
         crate::observation_handles::record_llm_usage(crate::llm::TokenUsage::default(), declared);
     }
     Ok(())
-}
-
-/// A failed prompt call: stop the program with `message`, as the
-/// interpreter stops with its error, or hold an outage the program can
-/// catch and leave zero bits (recoverable failures TE-3c). A panic
-/// cannot unwind out of this `extern "C"` bridge.
-fn fail(message: String, caught: Option<super::outage::Caught>, payload: *mut i64) -> i64 {
-    super::outage::fail(message, caught);
-    unsafe { payload.write(0) };
-    0
 }
 
 /// The line a prompt's failure prints: the prompt's name, then the reason.

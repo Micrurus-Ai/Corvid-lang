@@ -1,0 +1,47 @@
+# An action's input of each kind. The starter must compile with all of them:
+# `scripts/verify_react_package.py` checks it.
+
+traces: none
+
+choice Size:
+    Small
+    Large
+
+type Tag:
+    label: String
+
+type Order:
+    size: Size
+    gift: Bool
+    count: Int
+    weight: Float
+    note: Option<String>
+    @json(key: "sent-again")
+    again: Option<Bool>
+    earlier: Option<Size>
+    tags: List<Tag>
+    codes: Map<String, Int>
+
+type Scan:
+    @upload(max_bytes: 32, mime: "text/csv")
+    sheet: Upload<Csv>
+
+action order(new: Order) -> Int requires anyone:
+    return new.count
+
+action find(size: Size, only_gifts: Bool, price: Decimal, most: Option<Int>, tag: Option<Tag>) -> Bool requires anyone:
+    return only_gifts
+
+# Boxes that hold their input's rule: `scripts/verify_the_starter_in_a_browser.py`.
+action book(seats: Int where between(1, 9), who: String where len_between(2, 5), fee: Decimal, serial: Int) -> Int requires anyone:
+    return serial
+
+action watch(tags: List<String>, loud: Bool) -> Stream<String> requires anyone:
+    yield "ok"
+
+action scan(new: Scan) -> Int requires anyone:
+    return new.sheet.size()
+
+server shop:
+    route GET "/stock" -> json Int:
+        return 7

@@ -1,4 +1,4 @@
-//! Local model calls from native code (native local models NL-2b).
+//! Local model calls from native code.
 //!
 //! A native program embeds each model it imports: the import's alias, the
 //! module that declares it, the file's path from the source, and the
@@ -12,6 +12,8 @@
 //! `Runtime::call_model`, the interpreter's own path, so the check of its
 //! inputs, its trace events and its replay are one implementation.
 //! (`docs/proposals/native-local-models.md`)
+
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -38,10 +40,10 @@ pub struct NativeModelImport {
 
 /// The model imports a native program embeds, as JSON, from the models the
 /// driver opened when it checked the program; `None` when it imports none.
-/// The kinds native code calls are embedded: a tensor model (NL-2), a
-/// tokenizer (NL-3a), a local embedding model (NL-3b) or a GGUF language
-/// model prompts route to (NL-4), whether the program's own file or an
-/// imported module imports it (NL-6), each under the key and path
+/// The kinds native code calls are embedded: a tensor model, a tokenizer,
+/// a local embedding model or a GGUF language model prompts route to,
+/// whether the program's own file or an imported module imports it, each
+/// under the key and path
 /// `corvid_ir::native_model_place` gives.
 pub fn native_model_imports_json(ir: &corvid_ir::IrFile) -> Option<String> {
     let imports: Vec<serde_json::Value> = ir
@@ -76,6 +78,8 @@ pub unsafe extern "C" fn corvid_register_local_models(declaration: crate::abi::C
     if REGISTERED.get().is_some() {
         return;
     }
+    // SAFETY: `declaration` is a live Corvid string (this function's contract), and `text`
+    // is used only to parse, before this function returns.
     let text = unsafe { declaration.as_str() };
     let imports: Vec<NativeModelImport> = serde_json::from_str(text)
         .unwrap_or_else(|reason| panic!("internal compiler error: the embedded model imports do not read: {reason}"));
@@ -88,7 +92,7 @@ fn binary_directory() -> PathBuf {
 }
 
 /// Open every registered model beside the binary, on the backend the
-/// `corvid.toml` beside it chooses (NL-7), or say which one cannot be
+/// `corvid.toml` beside it chooses, or say which one cannot be
 /// opened and why.
 pub fn open_models(
     imports: &[NativeModelImport],
@@ -126,9 +130,9 @@ pub(super) fn open_registered_models() {
 }
 
 /// Open the registered models a library imports, beside the library file,
-/// when its runtime starts (native local models NL-5): a model that cannot
-/// be opened, or is not the file the library was built against, is a
-/// configuration the library refuses, returned by each call (LF-2b).
+/// when its runtime starts: a model that cannot be opened, or is not the
+/// file the library was built against, is a configuration the library
+/// refuses, returned by each call.
 pub(super) fn open_library_models() -> Result<(), String> {
     if REGISTERED.get().is_none() || OPENED.get().is_some() {
         return Ok(());
@@ -153,13 +157,13 @@ fn open_registered_models_beside(beside: &Path) -> Result<(), String> {
 }
 
 /// Make each local embedding model the program imports one its `embed`
-/// calls reach, as the interpreter registers it (NL-3b).
+/// calls reach, as the interpreter registers it.
 pub(super) fn register_opened_embedders(runtime: &crate::Runtime) {
     for (model, name) in OPENED.get().into_iter().flat_map(|opened| opened.values()) {
         match model {
             LoadedModel::Embedder(encoder) => runtime.register_local_embedding_model(name, encoder.clone()),
             // A GGUF model answers the prompts routed to it by the name it
-            // is imported as, as on the interpreter (NL-4). Native code
+            // is imported as, as on the interpreter. Native code
             // runs only models the program's own file imports, whose
             // prompts are declared in that file too (`declared_in: None`).
             LoadedModel::Language(file) => runtime.register_local_language_model(name, file.clone(), None),
@@ -168,7 +172,7 @@ pub(super) fn register_opened_embedders(runtime: &crate::Runtime) {
     }
 }
 
-/// `model.embed(text)` (NL-3b): the vector as a new native tensor, from
+/// `model.embed(text)`: the vector as a new native tensor, from
 /// `Runtime::embed`, the interpreter's path, for a hosted model the program
 /// declares and a local one it imports alike. A failure stops the program
 /// with the interpreter's message.
@@ -177,15 +181,18 @@ pub(super) fn register_opened_embedders(runtime: &crate::Runtime) {
 /// Both must be live Corvid strings.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_embed(model: crate::abi::CorvidString, text: crate::abi::CorvidString) -> *mut c_void {
+    // SAFETY: `model` and `text` are live Corvid strings, as this function's `# Safety`
+    // requires; each is copied into a Rust `String` before anything else runs.
     let model = unsafe { model.as_str() }.to_string();
+    // SAFETY: as for `model` just above.
     let text = unsafe { text.as_str() }.to_string();
     let state = super::state::bridge();
     let runtime = state.corvid_runtime();
     let embedded = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.embed(&model, &text).await });
     match embedded {
         Ok(vector) => super::tensor_object::new_tensor_object(Arc::new(vector)),
-        // Inside a library a hoisted call's failure returns to the host
-        // (NL-5); the null tensor is never read.
+        // Inside a library a hoisted call's failure returns to the host;
+        // the null tensor is never read.
         Err(error) => super::outage::held_or_trap(&error),
     }
 }
@@ -197,7 +204,10 @@ pub unsafe extern "C" fn corvid_embed(model: crate::abi::CorvidString, text: cra
 /// # Safety
 /// Both must be live Corvid strings.
 unsafe fn opened(alias: crate::abi::CorvidString, declared_in: crate::abi::CorvidString) -> (LoadedModel, String) {
+    // SAFETY: `alias` and `declared_in` are live Corvid strings (this function's contract);
+    // each is copied into a Rust `String` at once.
     let alias = unsafe { alias.as_str() }.to_string();
+    // SAFETY: as for `alias` just above.
     let declared_in = unsafe { declared_in.as_str() }.to_string();
     OPENED.get().and_then(|opened| opened.get(&(declared_in, alias.clone()))).cloned().unwrap_or_else(|| {
         say!("corvid: internal compiler error: the model `{alias}` was called but never opened");
@@ -207,14 +217,19 @@ unsafe fn opened(alias: crate::abi::CorvidString, declared_in: crate::abi::Corvi
 
 /// Run `tok.encode(text)`, `tok.decode(ids)` or `tok.count(text)` on the
 /// tokenizer `alias` through `Runtime::call_tokenizer`, the interpreter's
-/// path, so its trace and replay are one implementation (NL-3a). A
-/// failure stops the program with the interpreter's message.
+/// path, so its trace and replay are one implementation. A failure stops
+/// the program with the interpreter's message.
+///
+/// # Safety
+/// `alias` and `declared_in` must be live Corvid strings.
 unsafe fn run_tokenizer(
     alias: crate::abi::CorvidString,
     declared_in: crate::abi::CorvidString,
     operation: corvid_models::TokenizerOperation,
     input: crate::TokenizerInput,
 ) -> Option<crate::TokenizerOutput> {
+    // SAFETY: `alias` and `declared_in` are live Corvid strings, as this function's
+    // `# Safety` requires, which is all `opened` asks.
     let (model, name) = unsafe { opened(alias, declared_in) };
     let LoadedModel::Tokenizer(file) = model else {
         say!("corvid: internal compiler error: `{name}` was used as a tokenizer but is not one");
@@ -224,7 +239,7 @@ unsafe fn run_tokenizer(
     let runtime = state.corvid_runtime();
     let called = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_tokenizer(&name, file, operation, input).await });
     // Inside a library a hoisted call's failure is held, and the caller
-    // returns zero bits nobody reads (NL-5).
+    // returns zero bits nobody reads.
     match called {
         Ok(output) => Some(output),
         Err(error) if super::outage::hold_runtime_error(&error) => None,
@@ -243,7 +258,11 @@ pub unsafe extern "C" fn corvid_tokenizer_encode(
     text: crate::abi::CorvidString,
 ) -> *mut c_void {
     use crate::{TokenizerInput, TokenizerOutput};
+    // SAFETY: `text` is a live Corvid string, as this function's `# Safety` requires; it is
+    // copied into a Rust `String` at once.
     let input = TokenizerInput::Text(unsafe { text.as_str() }.to_string());
+    // SAFETY: `alias` and `declared_in` are live Corvid strings, as this function's
+    // `# Safety` requires, which is what `run_tokenizer` asks.
     match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Encode, input) } {
         None => std::ptr::null_mut(),
         Some(TokenizerOutput::Ids(ids)) => super::tensor_object::new_tensor_object(Arc::new(ids)),
@@ -264,7 +283,11 @@ pub unsafe extern "C" fn corvid_tokenizer_decode(
     ids: *const c_void,
 ) -> crate::abi::CorvidString {
     use crate::{TokenizerInput, TokenizerOutput};
+    // SAFETY: `ids` is a live native tensor, as this function's `# Safety` requires; the
+    // borrowed tensor is cloned at once, so the reference does not outlive this line.
     let input = TokenizerInput::Ids(unsafe { super::tensor_object::tensor_of(ids) }.as_ref().clone());
+    // SAFETY: `alias` and `declared_in` are live Corvid strings, as this function's
+    // `# Safety` requires, which is what `run_tokenizer` asks.
     match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Decode, input) } {
         None => super::strings::string_from_rust(String::new()),
         Some(TokenizerOutput::Text(text)) => super::strings::string_from_rust(text),
@@ -283,7 +306,11 @@ pub unsafe extern "C" fn corvid_tokenizer_count(
     text: crate::abi::CorvidString,
 ) -> i64 {
     use crate::{TokenizerInput, TokenizerOutput};
+    // SAFETY: `text` is a live Corvid string, as this function's `# Safety` requires; it is
+    // copied into a Rust `String` at once.
     let input = TokenizerInput::Text(unsafe { text.as_str() }.to_string());
+    // SAFETY: `alias` and `declared_in` are live Corvid strings, as this function's
+    // `# Safety` requires, which is what `run_tokenizer` asks.
     match unsafe { run_tokenizer(alias, declared_in, corvid_models::TokenizerOperation::Count, input) } {
         None => 0,
         Some(TokenizerOutput::Count(count)) => count,
@@ -295,18 +322,26 @@ pub unsafe extern "C" fn corvid_tokenizer_count(
 /// tensors at `inputs`, through `Runtime::call_model`; its outputs, named
 /// as the file names them. A call the model refuses, or that fails, stops
 /// the program with the interpreter's message.
+///
+/// # Safety
+/// `alias` and `declared_in` must be live Corvid strings, and `inputs`
+/// must point to `count` live native tensor objects.
 unsafe fn run_model(
     alias: crate::abi::CorvidString,
     declared_in: crate::abi::CorvidString,
     inputs: *const *const c_void,
     count: i64,
 ) -> Option<Vec<(String, TensorValue)>> {
+    // SAFETY: `alias` and `declared_in` are live Corvid strings, as this function's
+    // `# Safety` requires, which is all `opened` asks.
     let (model, name) = unsafe { opened(alias, declared_in) };
     let LoadedModel::Tensors(file) = model else {
         say!("corvid: internal compiler error: `{name}` was called as a model but is not one");
         std::process::abort()
     };
     let inputs: Vec<TensorValue> = (0..count.max(0) as usize)
+        // SAFETY: `inputs` points to `count` live native tensor objects (this function's
+        // contract) and `index` is below `count`; each borrowed tensor is cloned at once.
         .map(|index| unsafe { super::tensor_object::tensor_of(*inputs.add(index)) }.as_ref().clone())
         .collect();
     let names: Vec<String> = file.signature().outputs.iter().map(|output| output.name.clone()).collect();
@@ -323,13 +358,13 @@ unsafe fn run_model(
             names.len()
         )),
         // Inside a library a hoisted call's failure is held, and the caller
-        // returns zero bits nobody reads (NL-5).
+        // returns zero bits nobody reads.
         Err(error) if super::outage::hold_runtime_error(&error) => None,
         Err(error) => super::native_scalar::runtime_trap(&error),
     }
 }
 
-/// `detector(x)` for a model with several outputs (NL-2c): its
+/// `detector(x)` for a model with several outputs: its
 /// `detector.Outputs` record, built from the decode plan of the record
 /// native code holds it as, with a field per output in the file's order.
 /// An output that does not fit its declared tensor type stops the program,
@@ -348,16 +383,23 @@ pub unsafe extern "C" fn corvid_model_call_record(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> i64 {
+    // SAFETY: `alias` is a live Corvid string, as this function's `# Safety` requires (by way
+    // of `corvid_model_call`'s); it is copied into a Rust `String` at once.
     let model = unsafe { alias.as_str() }.to_string();
+    // SAFETY: `alias`, `declared_in`, `inputs` and `count` meet `run_model`'s contract, the
+    // same one `corvid_model_call` states and this function's `# Safety` takes on.
     let Some(outputs) = (unsafe { run_model(alias, declared_in, inputs, count) }) else { return 0 };
     // The record's fields name the outputs in the file's order, as the
-    // import's `output` lines name them (model output names OM-1); the
-    // trace kept the file's names.
+    // import's `output` lines name them; the trace kept the file's names.
+    // SAFETY: `plan` and `plan_len` are a compiler-written decode plan, as this function's
+    // `# Safety` requires, which is what `record_field_names` asks.
     let fields = unsafe { super::typed_json::record_field_names(plan, plan_len) }
         .filter(|fields| fields.len() == outputs.len())
         .unwrap_or_else(|| outputs.iter().map(|(name, _)| name.clone()).collect());
     let record: serde_json::Map<String, serde_json::Value> =
         fields.into_iter().zip(&outputs).map(|(field, (_, tensor))| (field, tensor.to_json())).collect();
+    // SAFETY: `plan`, `plan_len` and `typeinfos` are as `corvid_json_decode_typed` requires,
+    // by this function's `# Safety`, which is what `native_value_from_json_checked` asks.
     match unsafe { super::typed_json::native_value_from_json_checked(&serde_json::Value::Object(record), plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
         Err(reason) => super::native_scalar::runtime_trap(&format!("the model `{model}` answered with outputs that do not fit `{model}.Outputs`: {reason}")),
@@ -380,6 +422,8 @@ pub unsafe extern "C" fn corvid_model_call(
     inputs: *const *const c_void,
     count: i64,
 ) -> *mut c_void {
+    // SAFETY: `alias`, `declared_in`, `inputs` and `count` meet this function's `# Safety`,
+    // which is `run_model`'s contract word for word.
     let Some(mut outputs) = (unsafe { run_model(alias, declared_in, inputs, count) }) else { return std::ptr::null_mut() };
     if outputs.len() != 1 {
         super::native_scalar::runtime_trap(&format!("internal compiler error: a call compiled for one output got {}", outputs.len()));

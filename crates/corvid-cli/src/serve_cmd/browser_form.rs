@@ -91,8 +91,9 @@ pub(super) async fn failures_as_pages(
     let asked = request.headers().clone();
     let loading_a_page = request.method() == axum::http::Method::GET;
     let path = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), |p| p.as_str().to_string());
-    // The address a form was posted to, which a form drawn again posts to.
-    let target = format!("{} {}", request.method(), request.uri().path());
+    // The address a form was posted to, its query with it, which a form
+    // drawn again posts to.
+    let target = format!("{} {path}", request.method());
     let answer = next.run(request).await;
     let status = answer.status();
     let is_json = browser_answers::is_json(text(answer.headers(), header::CONTENT_TYPE));

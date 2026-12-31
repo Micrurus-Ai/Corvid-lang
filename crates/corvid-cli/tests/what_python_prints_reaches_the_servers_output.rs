@@ -2,7 +2,9 @@
 //! servers: its `print()` the server's standard output, and what it writes
 //! to `sys.stderr` the server's error stream. A built server's Python host
 //! used to close its standard output after its first line and drop its
-//! error stream, so a function that printed lost what it printed.
+//! error stream, so a function that printed lost what it printed. Later it
+//! stopped reading at the first line that was not UTF-8, which a C library
+//! or a program Python starts may write past `sys.stderr`.
 //!
 //! A program started by a command or built is held to the same: Python
 //! keeps what it prints to a pipe until its buffer is full, and nothing
@@ -30,10 +32,12 @@ server talking:
         return talker.greet("ana")
 "#;
 
-const TALKER: &str = r#"import sys
+const TALKER: &str = r#"import os
+import sys
 
 
 def greet(name):
+    os.write(2, b"caf\xe9 in an old encoding\n")
     print("hello from python, " + name)
     print("a warning from python", file=sys.stderr)
     return 7

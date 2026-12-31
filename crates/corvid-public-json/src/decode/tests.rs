@@ -786,7 +786,8 @@ fn every_number_shape_is_held_to_an_ints_range() {
     const RANGE: &str = "Write a number between 1 and 30.";
     const WHOLE: &str = "Write a whole number.";
     const NO_POINT: &str = "Write a whole number, with no decimal point.";
-    const INT: &str = "Write a whole number between -9223372036854775808 and 9223372036854775807.";
+    // Whole numbers no `Int` holds, told the place's own range.
+    const TOO_LARGE: &[&str] = &["12345678901234567890123", "9223372036854775808", "1.0e400"];
     let rule = Refinement::Between { min: 1, max: 30, message: None };
     let mut n = field("n", Type::Int);
     n.refinement = Some(rule.clone());
@@ -815,9 +816,9 @@ fn every_number_shape_is_held_to_an_ints_range() {
         ("1E+0", Some(WHOLE)),
         ("-0e0", Some(WHOLE)),
         ("2.5", Some(WHOLE)),
-        ("12345678901234567890123", Some(INT)),
-        ("9223372036854775808", Some(INT)),
-        ("1.0e400", Some(INT)),
+        ("12345678901234567890123", Some(RANGE)),
+        ("9223372036854775808", Some(RANGE)),
+        ("1.0e400", Some(RANGE)),
     ] {
         let as_field = read(format!(r#"{{"n": {number}}}"#), &Type::Struct(DefId(9)), None);
         let as_optional_field = read(format!(r#"{{"maybe": {number}}}"#), &Type::Struct(DefId(10)), None);
@@ -825,7 +826,7 @@ fn every_number_shape_is_held_to_an_ints_range() {
         let as_optional_parameter = read(number.to_string(), &Type::Option(Box::new(Type::Int)), Some(&rule));
         for (place, read) in [("a field", as_field), ("an optional field", as_optional_field), ("a parameter", as_parameter), ("an optional parameter", as_optional_parameter)] {
             assert_eq!(read.as_ref().err().map(|error| error.why.message()).as_deref(), told, "`{number}` as {place}");
-            if told == Some(RANGE) {
+            if told == Some(RANGE) && !TOO_LARGE.contains(&number) {
                 let error = read.unwrap_err();
                 assert_eq!((error.rule.as_deref(), error.found.as_str()), (Some("between(1, 30)"), number), "`{number}` as {place}");
             }
@@ -884,4 +885,29 @@ fn every_number_shape_is_held_to_a_decimals_range() {
         assert_eq!(error.why, Why::NotA(Kind::AmountAsText), "{number}");
         assert_eq!(error.found, format!("the number {number}; a Decimal is written as a string, such as \"19.99\", so no digit is lost"), "{number}");
     }
+}
+
+/// A refused value that can hold a `Secret` is not carried when the record
+/// with the secret is inside a `Conflict`, on its own or in a field.
+#[test]
+fn a_refused_conflict_does_not_carry_the_secret_in_its_row() {
+    let span = Span::new(0, 0);
+    let types = [
+        IrType { id: DefId(60), name: "Login".into(), fields: vec![field("name", Type::String), field("password", Type::Secret)], variants: vec![], span },
+        IrType { id: DefId(61), name: "Book".into(), fields: vec![field("title", Type::String)], variants: vec![], span },
+    ];
+    let by_id: HashMap<DefId, &IrType> = types.iter().map(|t| (t.id, t)).collect();
+    let conflict = |id| Type::Conflict(Box::new(Type::Struct(DefId(id))), corvid_types::ConflictCases::ALL);
+    let refused = |json: J, ty: &Type| {
+        let mut builder = Counting::default();
+        decode_every_refusal(&json, ty, &by_id, UnknownFields::Reject, &mut builder).expect_err("a refused value")
+    };
+    for sent in [json!([{"name": "ada", "password": "hunter2"}]), json!("hunter2"), json!({"variant": "Changed", "fields": ["hunter2"]})] {
+        for ty in [conflict(60), Type::List(Box::new(conflict(60))), Type::Option(Box::new(conflict(60)))] {
+            let error = refused(sent.clone(), &ty);
+            assert!(!format!("{error:?}").contains("hunter2"), "{sent} read as {ty:?}: {error:?}");
+        }
+    }
+    // One whose row holds no secret is still shown back.
+    assert_eq!(refused(json!("a title"), &conflict(61)).refusals().next().unwrap().value, Some(json!("a title")));
 }

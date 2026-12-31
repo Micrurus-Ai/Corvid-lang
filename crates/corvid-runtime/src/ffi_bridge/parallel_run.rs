@@ -1,5 +1,5 @@
 //! Running a group of compiled arms, a `parallel:` block or a fan-out, the
-//! way the interpreter runs one (native parallel arms NP-3a).
+//! way the interpreter runs one.
 //!
 //! The rules are `crate::parallel_group`'s and the scheduling is
 //! `arm_scheduler`'s; this ties them to native code's tracer and budget:
@@ -13,6 +13,8 @@
 //!   order;
 //! - on replay the arms run one after another, in arm order, and each arm's
 //!   gate stops a recorded-cancelled arm at its recorded call.
+
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use super::arm_scheduler::{current_gate, run_arms, ArmBody, ArmEnded};
 use crate::observation_handles::charge_spend;
@@ -104,7 +106,7 @@ pub fn run_group<R: 'static>(
 
 /// One arm as native code generates it: it reads the locals its call needs
 /// from `env` and writes its result's 64 bits to `out`, so every arm has
-/// the same signature whatever its type (native parallel arms NP-3c).
+/// the same signature whatever its type.
 pub type CompiledArm = unsafe extern "C" fn(env: *const i64, out: *mut i64);
 
 /// A group as the compiler describes it, from its source form and each
@@ -127,7 +129,7 @@ struct CompiledArmPlan {
     cost: f64,
     reversible: bool,
     /// The worst case as exact decimal text, which a fan-out's check
-    /// before it starts multiplies by its item count (NP-4).
+    /// before it starts multiplies by its item count.
     #[serde(default)]
     cost_exact: Option<String>,
 }
@@ -188,6 +190,8 @@ pub(crate) unsafe fn run_compiled_group(
     arms: &[(CompiledArm, *const i64)],
     results: *mut i64,
 ) {
+    // SAFETY: `arms` and `results` meet this function's `# Safety`, which is the whole of
+    // `run_compiled_arms`'s contract.
     unsafe { run_compiled_arms(handle, runtime, plan.form(), plan.limit, &plan.arm_plans(), arms, results) };
 }
 
@@ -211,7 +215,10 @@ unsafe fn run_compiled_arms(
         .map(|&(arm, env)| {
             Box::new(move || {
                 let mut out = 0i64;
-                // SAFETY: the caller hands a compiled arm and its environment.
+                // SAFETY: the caller hands a compiled arm and the environment it reads (this
+                // function's contract), and `out` is a live local. The environment is the
+                // caller's and outlives this call: `run_group` runs only inside this function,
+                // and `run_arms` returns only once every arm it started has ended.
                 unsafe { arm(env, &mut out) };
                 out
             }) as Box<dyn FnOnce() -> i64>
@@ -233,7 +240,8 @@ unsafe fn run_compiled_arms(
             }
             None => 0,
         };
-        // SAFETY: the caller gives room for one result per arm.
+        // SAFETY: the caller gives room for one result per arm (this function's contract),
+        // and `run.arms` has one entry per arm of `arms`, so `index` is in bounds.
         unsafe { results.add(index).write(bits) };
     }
     if let Some(failure) = failure {
@@ -254,7 +262,7 @@ extern "C" {
     fn corvid_release(payload: *const u8);
 }
 
-/// Runs a `parallel for` from native code (native parallel arms NP-4):
+/// Runs a `parallel for` from native code:
 /// `arm` once per item of `items`, at most `limit` at a time, and answers
 /// a new list of the results in input order.
 ///
@@ -286,11 +294,15 @@ pub unsafe extern "C" fn corvid_parallel_for(
     results_info: *const std::ffi::c_void,
     results_counted: i64,
 ) -> *mut std::ffi::c_void {
+    // SAFETY: `plan` and `plan_len` describe the compiler's read-only plan text, which lives
+    // for the whole program, as this function's `# Safety` requires.
     let plan = unsafe { cached_group_plan(plan, plan_len) };
     if !(1..=corvid_types::FAN_OUT_MAX_LIMIT).contains(&limit) {
         super::outage::fail(format!("corvid: {}", crate::parallel_group::fan_out_limit_message(limit)), None);
         return std::ptr::null_mut();
     }
+    // SAFETY: `items` is a live native list (this function's contract), and every list
+    // payload begins with its length as an `i64`.
     let count = unsafe { *(items as *const i64) }.max(0) as usize;
     let body = plan.arms.first().unwrap_or_else(|| panic!("internal compiler error: a native fan-out's plan names no body"));
     // Under a budget, the whole fan-out's worst case must fit what is
@@ -312,13 +324,21 @@ pub unsafe extern "C" fn corvid_parallel_for(
     let arm_plans: Vec<ArmPlan> =
         (0..count).map(|index| ArmPlan { name: format!("{var}[{index}]"), cost: body.cost, reversible: body.reversible }).collect();
     // One environment per item: the shared locals, with the item in its slot.
+    // SAFETY: `env` holds `env_len` slots (this function's contract); compiled code passes
+    // the address of a stack slot of at least one word, so it is never null, even when
+    // `env_len` is 0. The slice is only read, and only while this call runs.
     let shared = unsafe { std::slice::from_raw_parts(env, env_len.max(0) as usize) };
+    // SAFETY: `items` is a live native list (this function's contract);
+    // `corvid_list_slots` reads its header to find its slots, inline or grown.
     let slots = unsafe { corvid_list_slots(items as u64) };
     let environments: Vec<Vec<i64>> = (0..count)
         .map(|index| {
             let mut own = shared.to_vec();
             // A body that never reads its item has no slot for it.
             if let Ok(slot) = usize::try_from(item_slot) {
+                // SAFETY: `index` is below the list's length, so it addresses a slot the list
+                // holds. Every slot is read here, before any arm runs, so nothing an arm does
+                // to the list can move them first.
                 own[slot] = unsafe { *slots.add(index) } as i64;
             }
             own
@@ -328,26 +348,33 @@ pub unsafe extern "C" fn corvid_parallel_for(
     let mut results = vec![0i64; count];
     let state = super::state::bridge();
     let runtime = state.corvid_runtime();
+    // SAFETY: each pair is the compiled arm this function was handed and one environment
+    // of `environments`, which outlives the call, and `results` holds one `i64` per arm.
     let completed = unsafe {
         run_compiled_arms(&state.tokio_handle(), &runtime, GroupForm::FanOut { var }, Some(limit as usize), &arm_plans, &arms, results.as_mut_ptr())
     };
     if !completed {
         if results_counted != 0 {
             for bits in results.into_iter().filter(|bits| *bits != 0) {
+                // SAFETY: `results_counted` says each result is a counted heap value, and each
+                // nonzero entry is one a completed arm returned, owned here and released once.
                 unsafe { corvid_release(bits as *const u8) };
             }
         }
         return std::ptr::null_mut();
     }
+    // SAFETY: `results_info` is the type information of the list of results (this
+    // function's contract), and `count` is a list length, so not negative.
     let list = unsafe { corvid_list_new(count as i64, results_info) };
     for bits in results {
+        // SAFETY: `list` is the live list just made, which `corvid_list_append` grows as
+        // needed; each result's reference moves into it.
         unsafe { corvid_list_append(list, bits) };
     }
     list
 }
 
-/// Runs a `parallel:` block or fan-out from native code (native parallel
-/// arms NP-3c). `plan` is the compiler's JSON description of the group;
+/// Runs a `parallel:` block or fan-out from native code. `plan` is the compiler's JSON description of the group;
 /// `arms` and `envs` hold one compiled arm and its environment per arm.
 ///
 /// # Safety
@@ -362,17 +389,28 @@ pub unsafe extern "C" fn corvid_parallel_run(
     envs: *const *const i64,
     results: *mut i64,
 ) {
+    // SAFETY: `plan` and `plan_len` describe the compiler's read-only plan text, which lives
+    // for the whole program, as this function's `# Safety` requires.
     let plan = unsafe { cached_group_plan(plan, plan_len) };
     let count = count.max(0) as usize;
     let arms: Vec<(CompiledArm, *const i64)> =
+        // SAFETY: `arms` and `envs` each hold `count` entries (this function's contract), and
+        // `index` is below `count`.
         (0..count).map(|index| unsafe { (*arms.add(index), *envs.add(index)) }).collect();
     let state = super::state::bridge();
     let runtime = state.corvid_runtime();
+    // SAFETY: each pair is a compiled arm and the environment compiled code made for it,
+    // live in the caller's frame for this call, and `results` holds `count` entries.
     unsafe { run_compiled_group(&state.tokio_handle(), &runtime, &plan, &arms, results) };
 }
 
 /// Group plans live in the program's read-only data, so their address
 /// identifies them; each is parsed once.
+///
+/// # Safety
+/// `plan` must point to `plan_len` bytes that stay valid and unchanged for
+/// the rest of the program, as the compiler's read-only data does; a plan
+/// at a reused address would be answered with the plan parsed before.
 unsafe fn cached_group_plan(plan: *const u8, plan_len: i64) -> Arc<CompiledGroupPlan> {
     static PLANS: OnceLock<Mutex<HashMap<usize, Arc<CompiledGroupPlan>>>> = OnceLock::new();
     let plans = PLANS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -380,6 +418,8 @@ unsafe fn cached_group_plan(plan: *const u8, plan_len: i64) -> Arc<CompiledGroup
     plans
         .entry(plan as usize)
         .or_insert_with(|| {
+            // SAFETY: `plan` points to `plan_len` bytes that stay valid for the program, as
+            // this function's `# Safety` requires.
             let bytes = unsafe { std::slice::from_raw_parts(plan, plan_len as usize) };
             let text = std::str::from_utf8(bytes).expect("the compiler writes group plans as UTF-8");
             Arc::new(CompiledGroupPlan::from_text(text).unwrap_or_else(|reason| {
@@ -425,7 +465,7 @@ mod tests {
             .collect()
     }
 
-    /// Live fan-out progress in native code (FP-1): with one arm held open
+    /// Live fan-out progress in native code: with one arm held open
     /// and the other finished, a watcher on another thread sees one of two
     /// finished before the held arm is released, and the join closes the
     /// group with both.
@@ -474,7 +514,7 @@ mod tests {
         assert_eq!((last.completed, last.running, last.closed), (2, 0, true));
     }
 
-    /// Live progress of a native fan-out (FP-5): the group is labelled as
+    /// Live progress of a native fan-out: the group is labelled as
     /// the interpreter labels it, and with the first item held open under
     /// `at most 2`, a watcher sees the other two of three finish, one after
     /// the other in the second slot, before the held item is released.
@@ -782,15 +822,23 @@ mod tests {
         assert_eq!(try_saw.get(), None, "it was never stopped");
     }
 
+    /// # Safety
+    /// `env` must point to one readable `i64` and `out` to a writable one.
     unsafe extern "C" fn adds_seven(env: *const i64, out: *mut i64) {
+        // SAFETY: `env` and `out` are as this function's `# Safety` requires; each test passes
+        // a live local as `env`, and `run_compiled_arms` passes its own `out`.
         unsafe { out.write(env.read() + 7) };
     }
 
+    /// # Safety
+    /// `out` must point to a writable `i64`.
     unsafe extern "C" fn fails(_env: *const i64, out: *mut i64) {
         super::super::outage::fail(
             "corvid: `lookup`: the service is down".to_string(),
             Some(super::super::outage::Caught::new(corvid_ast::FailureKind::Tool, "lookup", "the service is down")),
         );
+        // SAFETY: `out` is writable, as this function's `# Safety` requires; `run_compiled_arms`
+        // passes its own local.
         unsafe { out.write(0) };
     }
 
@@ -809,6 +857,8 @@ mod tests {
         let (one, two) = (35i64, 0i64);
         let arms: [(CompiledArm, *const i64); 2] = [(adds_seven, &one), (adds_seven, &two)];
         let mut results = [0i64; 2];
+        // SAFETY: both arms are `adds_seven` with a live local as their environment, and
+        // `results` has room for two.
         unsafe { run_compiled_group(rt.handle(), &runtime, &block_plan(&["a", "b"]), &arms, results.as_mut_ptr()) };
         assert_eq!(results, [42, 7]);
         assert_eq!(super::super::outage::corvid_outage_pending(), 0);
@@ -825,6 +875,8 @@ mod tests {
         let one = 1i64;
         let arms: [(CompiledArm, *const i64); 2] = [(adds_seven, &one), (fails, std::ptr::null())];
         let mut results = [0i64; 2];
+        // SAFETY: `adds_seven` gets a live local; `fails` never reads its null environment;
+        // `results` has room for two.
         unsafe { run_compiled_group(rt.handle(), &runtime, &block_plan(&["a", "b"]), &arms, results.as_mut_ptr()) };
         assert_eq!(results, [8, 0]);
         assert_eq!(super::super::outage::corvid_outage_pending_for(0), 1, "a `try` around the group takes it");

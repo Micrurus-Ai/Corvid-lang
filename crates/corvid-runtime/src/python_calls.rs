@@ -32,6 +32,22 @@ pub fn is_python_call(name: &str) -> bool {
     name.starts_with(PYTHON_CALL_PREFIX)
 }
 
+/// The name of a call whose usual name, `name`, another declaration that is
+/// not the same call has too: `name` with the import that declares it, and
+/// the file that import is in.
+pub fn name_told_apart(name: &str, alias: &str, file: Option<&str>) -> String {
+    match file {
+        Some(file) => format!("{name} as {alias} in {file}"),
+        None => format!("{name} as {alias}"),
+    }
+}
+
+/// The usual name of a call [`name_told_apart`] named, or `None` for a call
+/// that has only that one.
+pub(crate) fn usual_name(name: &str) -> Option<&str> {
+    is_python_call(name).then(|| name.split_once(" as "))?.map(|(usual, _)| usual)
+}
+
 /// One imported Python function, as the runtime calls it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PythonCallSpec {
@@ -67,7 +83,9 @@ impl PythonCallSpec {
         Ok(places)
     }
 
-    /// The tool name calls reach it by: `python:<module>.<member>`.
+    /// The tool name calls usually reach it by, `python:<module>.<member>`.
+    /// Two declarations of one function that are not the same call go by
+    /// names of their own, which the driver gives them.
     pub fn tool_name(&self) -> String {
         format!("{PYTHON_CALL_PREFIX}{}.{}", self.module, self.member)
     }
@@ -93,7 +111,22 @@ pub type PythonCalls = BTreeMap<String, PythonCallSpec>;
 /// Every Python call in a lowered file, keyed by tool name. The single
 /// projection from IR to spec: the interpreter installs the result, and
 /// [`python_calls_json`] is its embedded form.
+///
+/// Two calls that differ never share a name here: the program would run one
+/// for the other. The driver tells such declarations apart when it lowers a
+/// program, so meeting one is a fault in Corvid and stops loudly.
 pub fn python_calls_from_ir(ir: &corvid_ir::IrFile) -> PythonCalls {
+    let mut calls = PythonCalls::new();
+    for (tool, spec) in python_call_declarations(ir) {
+        let known = calls.entry(tool.name.clone()).or_insert_with(|| spec.clone());
+        assert!(*known == spec, "internal compiler error: two different Python calls are both named `{}`", tool.name);
+    }
+    calls
+}
+
+/// Each imported Python function a lowered file declares, in the order it
+/// holds them, and the call it makes.
+pub fn python_call_declarations(ir: &corvid_ir::IrFile) -> Vec<(&corvid_ir::IrTool, PythonCallSpec)> {
     let types = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let exact = |tool: &corvid_ir::IrTool| -> Vec<Option<String>> {
         let plans: Vec<Option<String>> = tool.params.iter().map(|param| exact_plan(&param.ty, &types)).collect();
@@ -111,7 +144,7 @@ pub fn python_calls_from_ir(ir: &corvid_ir::IrFile) -> PythonCalls {
                 returns: PythonReturns::for_declared(&tool.return_ty),
                 exact: exact(tool),
             };
-            Some((tool.name.clone(), spec))
+            Some((tool, spec))
         })
         .collect()
 }

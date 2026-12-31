@@ -129,9 +129,9 @@ fn run_regressions(config: &CorvidConfig, regressions: &[RegressionCase]) -> Res
         match case.expect {
             RegressionExpectation::Compile if !result.ok() => {
                 return Err(anyhow!(
-                    "dimension artifact regression `{}` expected compile, got {} error(s)",
+                    "dimension artifact regression `{}` expected compile, got {}",
                     case.name,
-                    result.diagnostics.len()
+                    corvid_ast::counted(result.diagnostics.len(), "error")
                 ))
             }
             RegressionExpectation::Error if result.ok() => {

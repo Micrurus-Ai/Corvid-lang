@@ -239,6 +239,16 @@ fn a_built_server_refuses_the_flag_off_this_computer_as_corvid_serve_does() {
     assert!(served.contains(&sentence), "{served}");
     assert!(built.contains(&sentence), "{built}");
 
+    // A name is judged as a number is: this machine's own name is how
+    // others on its network reach it. It once turned the page on for them.
+    let name = String::from_utf8(Command::new("hostname").output().expect("this machine's name").stdout).unwrap().trim().to_string();
+    if std::net::ToSocketAddrs::to_socket_addrs(&format!("{name}:0")).is_ok() {
+        let built = refused(board(dir.path(), true).arg("--dev-sign-in").env("CORVID_HOST", &name));
+        assert!(built.contains("signs anyone in as any role") && built.contains(&name), "{built}");
+    } else {
+        eprintln!("skipped: `{name}`, this machine's name, has no address here");
+    }
+
     let url = "https://app.example.com";
     let sentence = corvid_runtime::sign_in::dev::refusal("127.0.0.1:0", Some(url)).unwrap();
     let served = refused(board(dir.path(), false).arg("--dev-sign-in").env("CORVID_PUBLIC_URL", url));

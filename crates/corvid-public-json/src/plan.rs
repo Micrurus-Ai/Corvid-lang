@@ -87,11 +87,6 @@ fn collect_decls<'a>(
     out: &mut Vec<&'a IrType>,
 ) {
     match ty {
-        Type::Option(inner) | Type::List(inner) | Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) => collect_decls(inner, types_by_id, seen, out),
-        Type::Map(key, value) | Type::Result(key, value) => {
-            collect_decls(key, types_by_id, seen, out);
-            collect_decls(value, types_by_id, seen, out);
-        }
         Type::Struct(id) | Type::ImportedStruct(ImportedStructType { def_id: id, .. }) => {
             let Some(decl) = types_by_id.get(id).copied() else { return };
             if !seen.insert(*id) {
@@ -102,7 +97,13 @@ fn collect_decls<'a>(
                 collect_decls(&field.ty, types_by_id, seen, out);
             }
         }
-        _ => {}
+        // The type in `Upload<Pdf>` names a format, which no value holds.
+        Type::Upload(_) => {}
+        other => {
+            for part in other.parts() {
+                collect_decls(part, types_by_id, seen, out);
+            }
+        }
     }
 }
 
@@ -161,7 +162,50 @@ fn collect_shapes(
                 }
             }
         }
-        _ => {}
+        // Held as themselves, with nothing allocated for a part.
+        Type::Int
+        | Type::Float
+        | Type::Decimal
+        | Type::Duration
+        | Type::Instant
+        | Type::TimeZone
+        | Type::ZonedTime
+        | Type::Currency
+        | Type::Locale
+        | Type::Bytes
+        | Type::Secret
+        | Type::String
+        | Type::Bool
+        | Type::Nothing
+        | Type::Tensor { .. }
+        | Type::Embedding(_)
+        | Type::JsonValue
+        | Type::JsonBuilder
+        | Type::DbHandle => {}
+        // No plan can carry these (`write_type` refuses each by name), so no
+        // decoder is asked to build one. Native code reads a `Conflict` and
+        // a `JsonError` as the records it makes of them.
+        Type::Conflict(..)
+        | Type::Response(_)
+        | Type::Page(_)
+        | Type::Ranked(_)
+        | Type::Upload(_)
+        | Type::Stream(_)
+        | Type::Partial(_)
+        | Type::ResumeToken(_)
+        | Type::Weak(..)
+        | Type::Function { .. }
+        | Type::RouteParams(_)
+        | Type::ModelOutputs(_)
+        | Type::TraceId
+        | Type::JsonError
+        | Type::Failure
+        | Type::FailureKind
+        | Type::RegexMatch
+        | Type::Segment
+        | Type::TextChunk
+        | Type::Refused
+        | Type::Unknown => {}
     }
 }
 
@@ -230,6 +274,12 @@ fn write_type(ty: &Type) -> Result<J, String> {
         Type::Tainted(inner) => json!({ "Tainted": write_type(inner)? }),
         Type::Uncertain(inner) => json!({ "Uncertain": write_type(inner)? }),
         Type::Grounded(inner) => json!({ "Grounded": write_type(inner)? }),
+        // A search result has no JSON form, so the decoder refuses one
+        // wherever it meets it, at its own place and by its own name. A
+        // plan carries it so a built job runner can be held to that
+        // refusal by the one decoder, before it reads the argument as the
+        // record native code makes of it.
+        Type::Ranked(item) => json!({ "Ranked": write_type(item)? }),
         Type::Map(key, value) => json!({ "Map": [write_type(key)?, write_type(value)?] }),
         Type::Result(ok, err) => json!({ "Result": [write_type(ok)?, write_type(err)?] }),
         Type::Struct(id) => json!({ "Struct": id.0 }),
@@ -277,6 +327,7 @@ fn read_type(json: &J) -> Result<Type, String> {
         "Tainted" => Type::Tainted(Box::new(read_type(body)?)),
         "Uncertain" => Type::Uncertain(Box::new(read_type(body)?)),
         "Grounded" => Type::Grounded(Box::new(read_type(body)?)),
+        "Ranked" => Type::Ranked(Box::new(read_type(body)?)),
         "Map" => {
             let (key, value) = pair(body)?;
             Type::Map(Box::new(key), Box::new(value))

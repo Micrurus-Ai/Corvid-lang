@@ -499,7 +499,8 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
             // JSON not a value of the parameter's type (a `Decimal`'s or a
             // time's exact text, a choice's variant) is held the same way,
             // as serve holds it.
-            let read = field_json(&field, given).and_then(|json| match unsafe { super::text_reads_as_its_type::why_text_is_not_the_plans_type(plan, plan_len, &json) } {
+            let why_not = |json: &Value| unsafe { super::text_reads_as_its_type::why_text_is_not_the_plans_type(plan, plan_len, json) };
+            let read = field_json(&field, given).and_then(|json| match why_not(&json) {
                 Some(why) => Err(why),
                 None => Ok(json),
             });
@@ -509,7 +510,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                     // Named as the JSON decoder names it, as `corvid serve` does.
                     let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
                     let type_name = corvid_public_json::text_type_name(&read_plan.root, &read_plan.types_by_id());
-                    REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, why.in_a_place_held_to(param.rule.as_ref()), &type_name, None));
+                    REFUSED.lock().unwrap().push(text_refused(&field, given, |json| why_not(json).is_none(), Sent::ActionForm, why.in_a_place_held_to(param.rule.as_ref()), &type_name, None));
                     return 0;
                 }
             };

@@ -59,6 +59,11 @@ pub struct PythonNeeds {
     pub files: Vec<ProjectFile>,
 }
 
+/// When a built program checks what it needs. One that starts no runtime
+/// is warned for now (`corvid_register_python_calls`).
+const PROGRAM_CHECKS: &str = "The program checks each of these when it starts, and refuses to start, by name, without one. A program that \
+     only calculates, and calls no Python, warns and runs; a release on or after 2027-06-30 will refuse to start it.";
+
 impl PythonNeeds {
     /// What `corvid build` prints, one line each: the Python, the plugin,
     /// each installed module and each of the program's files.
@@ -66,7 +71,7 @@ impl PythonNeeds {
         self.lines_where(
             &format!("  the Python plugin `lib/{}`, placed beside `bin/`", self.plugin),
             "placed beside the binary",
-            "The program checks each of these when it starts, and refuses to start, by name, without one.",
+            PROGRAM_CHECKS,
         )
     }
 
@@ -114,6 +119,11 @@ impl PythonNeeds {
         lines.push(checked.into());
         lines
     }
+}
+
+/// The warnings among the lines a program's start check `said`.
+fn warnings_in(said: &str) -> impl Iterator<Item = &str> {
+    said.lines().filter(|line| line.starts_with("warning: "))
 }
 
 /// The Python part of a build of a program that imports Python.
@@ -188,7 +198,9 @@ impl PythonBuild {
     /// check), with nothing in this machine's environment naming another
     /// Python, plugin or configuration. A program whose imports the bundle
     /// cannot serve is refused here, in the start check's words, not on
-    /// the machine it is copied to. Nothing for a build with no bundle.
+    /// the machine it is copied to. What the check only warns of, a module
+    /// missing for a program that calls none of its Python, the build says
+    /// too. Nothing for a build with no bundle.
     pub(crate) fn check_bundle(&self, binary: &Path) -> anyhow::Result<()> {
         if !self.bundles_python() {
             return Ok(());
@@ -201,10 +213,13 @@ impl PythonBuild {
         let checked = command
             .output()
             .map_err(|error| anyhow::anyhow!("start `{}` to check its bundled Python: {error}", binary.display()))?;
+        let said = String::from_utf8_lossy(&checked.stderr);
         if checked.status.success() {
+            for warning in warnings_in(&said) {
+                eprintln!("{warning}");
+            }
             return Ok(());
         }
-        let said = String::from_utf8_lossy(&checked.stderr);
         let why = said.split_once("cannot start: ").map_or(said.trim(), |(_, why)| why.trim());
         anyhow::bail!("the bundled Python cannot run this program: {why}")
     }
@@ -398,6 +413,13 @@ fn slashed(path: &Path) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_build_passes_on_what_the_start_check_warns_of() {
+        let warning = "warning: main.cor imports Python that is not ready on this machine: no module `numpy`.";
+        assert_eq!(warnings_in(&format!("{warning}\nanother line\n")).collect::<Vec<_>>(), [warning]);
+        assert_eq!(warnings_in("").count(), 0);
+    }
+
     const BAKERY: &str = "import python \"../python/forecast\" as forecast effects: pure:\n    fn next_week(sales: List<Float>) -> Result<Int, String>\n\nimport python \"statistics\" as stats effects: pure:\n    fn median(values: List<Float>) -> Float\n\nagent main() -> Float:\n    return stats.median([1.0, 2.0, 3.0])\n";
     const FORECAST: &str = "def next_week(sales):\n    return len(sales)\n";
 
@@ -517,7 +539,7 @@ mod tests {
                 "  the Python plugin `lib/libcorvid_python.so`, placed beside `bin/`".into(),
                 "  the installed module `statistics`".into(),
                 format!("  the file `python/forecast.py` (SHA-256 {sha}), placed beside the binary, and the modules it imports"),
-                "The program checks each of these when it starts, and refuses to start, by name, without one.".into(),
+                PROGRAM_CHECKS.into(),
             ]
         );
 

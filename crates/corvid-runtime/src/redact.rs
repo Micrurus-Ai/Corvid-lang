@@ -25,6 +25,10 @@
 //!   secret the program holds and has not read yet. It is a guess from a
 //!   name, and the only one made.
 //!
+//! A secret is found without the white space around it too. A signing key
+//! read from a file ends in a line break, and what quotes it often leaves
+//! that out: a line of a log, a program that tidied the value.
+//!
 //! A value shorter than [`MIN_SECRET_LEN`] characters is not treated as
 //! a secret: it is guessable in moments, so hiding it protects nothing,
 //! and replacing it wherever it appears (`FEATURE_KEY=1` and every `1`)
@@ -72,16 +76,25 @@ struct Matchers {
 }
 
 impl Matchers {
-    fn over<'a>(secrets: impl Iterator<Item = &'a String> + Clone) -> Option<Arc<Self>> {
-        secrets.clone().next()?;
-        let json: Vec<String> = secrets.clone().map(|secret| json_written_form(secret)).collect();
+    fn over<'a>(secrets: impl Iterator<Item = &'a String>) -> Option<Arc<Self>> {
+        // Each secret as it is, and without the white space around it. The
+        // longer is matched first, so a text that holds the whole of it is
+        // recorded as it always was, and an older trace still replays.
+        let texts: BTreeSet<&str> = secrets
+            .flat_map(|secret| [secret.as_str(), secret.trim()])
+            .filter(|text| text.chars().count() >= MIN_SECRET_LEN)
+            .collect();
+        if texts.is_empty() {
+            return None;
+        }
+        let json: Vec<String> = texts.iter().map(|text| json_written_form(text)).collect();
         let build = |patterns: &mut dyn Iterator<Item = &str>| {
             AhoCorasick::builder()
                 .match_kind(MatchKind::LeftmostLongest)
                 .build(patterns)
                 .expect("a set of secret texts builds a matcher")
         };
-        Some(Arc::new(Self { text: build(&mut secrets.map(String::as_str)), json: build(&mut json.iter().map(String::as_str)) }))
+        Some(Arc::new(Self { text: build(&mut texts.iter().copied()), json: build(&mut json.iter().map(String::as_str)) }))
     }
 }
 
@@ -364,6 +377,24 @@ mod tests {
             )
         );
         assert_eq!(set.redact_within("nothing here"), "nothing here");
+    }
+
+    /// A key kept with its last line break, as a key file has one, is
+    /// found where that is left out, and where it is not.
+    #[test]
+    fn a_secret_is_found_without_the_white_space_around_it() {
+        let hidden = crate::secret_arguments::REDACTED_SECRET;
+        let mut set = RedactionSet::empty();
+        set.add("-----FAKE KEY-----\nfake-body\n-----END FAKE KEY-----\n");
+        set.add("  fake-padded-key ");
+        assert_eq!(set.redact_within("key: -----FAKE KEY-----\nfake-body\n-----END FAKE KEY-----"), format!("key: {hidden}"));
+        assert_eq!(set.redact_within("[-----FAKE KEY-----\nfake-body\n-----END FAKE KEY-----\n]"), format!("[{hidden}]"), "the whole of it, as before");
+        assert_eq!(set.redact_within("with fake-padded-key."), format!("with {hidden}."));
+        // What is left once the white space goes may be too short to be a
+        // secret, and then hides nothing else.
+        let mut short = RedactionSet::empty();
+        short.add(format!("a{}", " ".repeat(MIN_SECRET_LEN)));
+        assert_eq!(short.redact_within("a b a"), "a b a");
     }
 
     #[test]

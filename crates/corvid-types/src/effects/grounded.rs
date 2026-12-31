@@ -14,7 +14,7 @@ use super::analyze::{find_agent, find_prompt, find_tool};
 use super::EffectRegistry;
 use corvid_ast::DimensionValue;
 use corvid_resolve::{Binding, LocalId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 // ---- Provenance analyzer for Grounded<T> ----
 
@@ -319,7 +319,7 @@ fn expr_is_grounded(
                         corvid_resolve::DeclKind::Tool => {
                             if let Some(tool) = find_tool(file, &entry.name) {
                                 // Check if the tool has a grounded effect.
-                                if tool_is_grounded(tool, registry) {
+                                if effect_row_is_grounded(tool.effect_row, registry) {
                                     return true;
                                 }
                             }
@@ -434,7 +434,7 @@ fn expr_is_grounded(
                         return expr_is_grounded(&arm.body, file, resolved, registry, imported, grounded);
                     }
                     let mut with_bound = grounded.clone();
-                    bind_pattern_locals(&arm.pattern, resolved, &mut with_bound);
+                    bind_pattern_locals(&arm.pattern, &resolved.bindings, &mut with_bound);
                     expr_is_grounded(&arm.body, file, resolved, registry, imported, &with_bound)
                 })
         }
@@ -443,10 +443,10 @@ fn expr_is_grounded(
 }
 
 /// Add every local `pattern` binds to `grounded`.
-fn bind_pattern_locals(pattern: &corvid_ast::Pattern, resolved: &corvid_resolve::Resolved, grounded: &mut HashSet<LocalId>) {
+pub(crate) fn bind_pattern_locals(pattern: &corvid_ast::Pattern, bindings: &HashMap<corvid_ast::Span, Binding>, grounded: &mut HashSet<LocalId>) {
     use corvid_ast::Pattern;
     let bind = |span: &corvid_ast::Span, grounded: &mut HashSet<LocalId>| {
-        if let Some(Binding::Local(id)) = resolved.bindings.get(span) {
+        if let Some(Binding::Local(id)) = bindings.get(span) {
             grounded.insert(*id);
         }
     };
@@ -455,17 +455,17 @@ fn bind_pattern_locals(pattern: &corvid_ast::Pattern, resolved: &corvid_resolve:
         Pattern::Name { name, .. } => bind(&name.span, grounded),
         Pattern::At { name, inner, .. } => {
             bind(&name.span, grounded);
-            bind_pattern_locals(inner, resolved, grounded);
+            bind_pattern_locals(inner, bindings, grounded);
         }
         Pattern::Variant { args, .. } => {
             for arg in args {
-                bind_pattern_locals(arg, resolved, grounded);
+                bind_pattern_locals(arg, bindings, grounded);
             }
         }
         Pattern::Record { fields, .. } => {
             for field in fields {
                 match &field.pattern {
-                    Some(inner) => bind_pattern_locals(inner, resolved, grounded),
+                    Some(inner) => bind_pattern_locals(inner, bindings, grounded),
                     None => bind(&field.name.span, grounded),
                 }
             }
@@ -495,10 +495,6 @@ pub fn effect_row_is_grounded(
                 })
                 .unwrap_or(false)
     })
-}
-
-fn tool_is_grounded(tool: &corvid_ast::ToolDecl, registry: &EffectRegistry) -> bool {
-    effect_row_is_grounded(&tool.effect_row, registry)
 }
 
 fn is_grounded_type_ref(ty: &corvid_ast::TypeRef) -> bool {

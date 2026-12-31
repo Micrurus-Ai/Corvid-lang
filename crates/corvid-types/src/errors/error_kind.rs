@@ -54,6 +54,11 @@ pub enum TypeErrorKind {
     /// nothing after it runs on that path.
     LocalMayHaveNoValue { name: String, path: String, before: String },
 
+    /// A body that says it returns a value has no `return`, so a call of it
+    /// is handed nothing. Often its last line is the answer, written without
+    /// `return` (`last_is_a_value`): a `match`, a call, a value.
+    BodyNeverAnswers { answer: String, last_is_a_value: bool },
+
     /// A name that held a value before an `if`, an `else` or a loop is
     /// given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
@@ -211,6 +216,11 @@ pub enum TypeErrorKind {
 
     /// `ask` answering with, or `choose` offering, a `Secret`.
     SecretShownToPerson { builtin: String, at: String },
+
+    /// A tool, or a function imported from Python, whose every answer
+    /// holds a `Secret`. Its answer arrives as JSON, which has no secret,
+    /// so every call fails.
+    SecretAnswered { function: String, at: String },
 
 
     /// A tool or agent referenced without `()`.
@@ -1039,6 +1049,7 @@ impl TypeErrorKind {
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } | Self::TypeOfTheSameName { .. } => "E0208",
             Self::LocalMayHaveNoValue { .. } => "E0275",
+            Self::BodyNeverAnswers { .. } => "E0276",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
             Self::UnknownField { .. } => "E0202",
@@ -1073,6 +1084,7 @@ impl TypeErrorKind {
             Self::SecretTableColumn { .. } => "E0601",
             Self::ReservedTypeName { .. } => "E0308",
             Self::SecretShownToPerson { .. } => "E0106",
+            Self::SecretAnswered { .. } => "E0120",
             Self::BareFunctionReference { .. } => "E0206",
             Self::InvalidTryPropagate { .. } => "E0213",
             Self::TryPropagateReturnMismatch { .. } => "E0214",
@@ -1290,6 +1302,9 @@ impl TypeErrorKind {
             Self::LocalMayHaveNoValue { name, path, .. } => {
                 format!("`{name}` may have no value here: {path}")
             }
+            Self::BodyNeverAnswers { answer, .. } => {
+                format!("this ends without returning the `{answer}` it says it returns")
+            }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
             }
@@ -1396,6 +1411,9 @@ impl TypeErrorKind {
             }
             Self::ReservedTypeName { name } => {
                 format!("`{name}` is a built-in type, so a program cannot declare its own `{name}`")
+            }
+            Self::SecretAnswered { function, at } => {
+                format!("`{function}` cannot answer with a `Secret`{at}: its answer arrives as JSON, which has no secret, so every call would fail")
             }
             Self::SecretShownToPerson { builtin, at } => match builtin.as_str() {
                 "ask" => format!("`ask` cannot answer with a `Secret`{at}: a person's answer is recorded in the trace"),
@@ -2104,6 +2122,12 @@ impl TypeErrorKind {
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
+            Self::BodyNeverAnswers { last_is_a_value: true, .. } => Some(
+                "write `return` before it: a value on a line of its own is worked out and dropped".into(),
+            ),
+            Self::BodyNeverAnswers { answer, .. } => Some(format!(
+                "end it with `return` and a `{answer}`, or write `-> Nothing` if it answers nothing"
+            )),
             Self::LocalMayHaveNoValue { name, before, .. } => Some(format!(
                 "give `{name}` a value before {before}, such as `{name} = ...` with the value it should have otherwise, so every path to this line gives it one"
             )),
@@ -2160,6 +2184,7 @@ impl TypeErrorKind {
                 "read a signing key with `secret(name)` from std/secrets, so it never reaches a trace; a key the program holds as bytes, such as `Bytes.from_hex(text)?`, works too".into(),
             ),
             Self::SecretAtBoundary { hint, .. } => Some(hint.clone()),
+            Self::SecretAnswered { .. } => Some(crate::secret_answers::WRITE_INSTEAD.to_string()),
             Self::ReservedTypeName { name } => Some(format!("give your type another name, such as `{name}Value`")),
             Self::SecretTableColumn { .. } => Some(
                 "to use the value again, give the table's database a data key, `encryption: key(secret(\"BILLING_DATA_KEY\"))`, and declare the column `Secret`; it is stored sealed to its row. To only check a value later, store its hash, `hash_password(value, owasp_2023())` from std/crypto, in a `String` column and check it with `value.verify_password(hash)`".into(),
@@ -2561,6 +2586,11 @@ impl TypeErrorKind {
                 None if receiver.starts_with("Result<") => format!(
                     "a `Result` may hold an error: take the value out first, with `?`, `value.unwrap_or(default).{method}()` or a `match`"
                 ),
+                // A number written with a point is a `Float` until its type
+                // says otherwise, and money is never one.
+                None if receiver == "Float" && crate::builtin_methods::builtin_method(&crate::types::Type::Decimal, method).is_some() => format!(
+                    "`{method}` is a method of `Decimal`, the type for money, and a number such as `12.5` is a `Float` unless its type is written: `amount: Decimal = 12.5`"
+                ),
                 None => "a record type gets methods with `extend`; the reference lists each type's builtin methods".into(),
             }),
             Self::DurationLiteralInvalid { .. } => Some(
@@ -2633,7 +2663,8 @@ impl TypeErrorKind {
             )),
             Self::AdversarialStageArity { stage, expected, .. } => Some(match stage.as_str() {
                 "propose" => format!(
-                    "the `propose` stage runs first; it must accept the same {expected} parameter(s) as the outer prompt"
+                    "the `propose` stage runs first; it must accept the same {} as the outer prompt",
+                    corvid_ast::counted(*expected, "parameter")
                 ),
                 "challenge" => "the `challenge` stage must accept exactly 1 parameter: the proposer's return value".into(),
                 "adjudicate" => "the `adjudicate` stage must accept exactly 2 parameters: the proposer's return value followed by the challenger's return value".into(),

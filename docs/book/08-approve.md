@@ -51,7 +51,7 @@ If you remove the `approve` line, the compiler fails:
 [E0101] error: dangerous tool `refund` called without a prior `approve`
     │ Help: add `approve Refund(arg1, arg2)` on the line before this call
 
-1 error(s) found.
+1 error found.
 ```
 
 The derived form fails the same way, naming the declaration that
@@ -304,7 +304,7 @@ Four things make the wait possible, and the compiler asks for each one by name i
 | `expires_ms:` | How long a request waits before it expires unapproved. `900000` is fifteen minutes. |
 | `risk:` | A label of your own for what kind of action this is, recorded with each request. |
 | `data:` | A label of your own for the kind of data it touches, recorded with each request. |
-| `max_cost_usd:` | The cost limit recorded with each request. `$0.0` for an action that spends nothing. |
+| `max_cost_usd:` | The cost limit recorded with each request and shown to the reviewer. `$0.0` for an action that spends nothing; the reviewer is then shown no limit. |
 | `irreversible:` | Whether the action can be undone, recorded with each request. |
 
 ### Try it on your own computer
@@ -420,7 +420,7 @@ Every step follows the same rules as one approval. Each takes the route's or act
 
 ### What comes before an approval is done once
 
-What a request does before an `approve` is done once, however many approvals it waits for. On `corvid serve`, every read and write of your tables, every tool call and every model call is recorded as it finishes, beside the held request. Each approval runs the request again from its start, and everything up to the step just approved is served from that record instead of being done again. A read of a table the request never writes still runs fresh: it is the request's check, so if the data changed since the reviewer looked, the reviewer is told, as above. So a row written before an `approve` is written once, a message is sent once, and a model is asked once and charged once. The answer a reviewer was shown is the one that is used. After the step just approved, the work runs, and it is recorded too: if it fails partway and the approval is approved again, only what did not finish runs again.
+What a request does before an `approve` is done once, however many approvals it waits for. On `corvid serve`, every read and write of your tables, every tool call and every model call is recorded as it finishes, beside the held request. Each approval runs the request again from its start, and everything up to the step just approved is served from that record instead of being done again. A read of a table the request never writes still runs fresh: it is the request's check, so if the data changed since the reviewer looked, the reviewer is told, as above. The same read after the `approve` is made then, so it gives the row as it is at that moment. So a row written before an `approve` is written once, a message is sent once, and a model is asked once and charged once. The answer a reviewer was shown is the one that is used. After the step just approved, the work runs, and it is recorded too: if it fails partway and the approval is approved again, only what did not finish runs again.
 
 The record is kept in the data directory with the held request, so it survives a restart. It is deleted when the last step is decided, or when the request is denied or expires. A request that joins one already waiting keeps no record of its own.
 

@@ -753,14 +753,19 @@ fn cookie_left_unmarked_here(ctx: &mut crate::sign_in::context::AuthContext) -> 
 fn check_dev_sign_in(table: &RouteTable) -> ! {
     let env = |key: &str| std::env::var(key).ok();
     let listen = env("CORVID_DEV_SIGN_IN_LISTEN").unwrap_or_default();
-    if let Some(reason) = crate::sign_in::dev::refusal(&listen, env("CORVID_PUBLIC_URL").as_deref()) {
+    // The address it was told, and the one it was given for it: a name can
+    // stand for another machine's address than it says.
+    let bound = env("CORVID_DEV_SIGN_IN_BOUND");
+    let public_url = env("CORVID_PUBLIC_URL");
+    let refused = crate::sign_in::dev::refusal(&listen, public_url.as_deref()).or_else(|| crate::sign_in::dev::refusal(bound.as_deref()?, None));
+    if let Some(reason) = refused {
         say!("{reason}");
         super::process_end::end_process(1)
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
         let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
         let kept = ctx.dev_sign_in.as_ref().and_then(|dev| dev.kept_after_stop());
-        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), kept));
+        println!("{}", crate::sign_in::dev::warning(&bound.unwrap_or(listen), kept));
     }
     super::process_end::end_process(0)
 }
@@ -1185,12 +1190,27 @@ pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>
 }
 
 /// The refusal of `field` of request text `sent`, refused for `why`, as
-/// `corvid serve` writes it: the first text sent under its name, and the
-/// type it holds. `shown_as` is what a page calls the field, which its
+/// `corvid serve` writes it: the text it is about (`refused_text`), and the
+/// type it holds. `is_its_type` says whether the public JSON of the field's
+/// texts is a value of the field's type. `shown_as` is what a page calls the field, which its
 /// entry's label says; `None` makes it from `field`.
-pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, why: Why, rule: &str, shown_as: Option<&str>) -> Refused {
-    let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
-    Refused::text_refused(sent, field, why, raw, rule, shown_as)
+pub(super) fn text_refused(
+    field: &QueryField,
+    given: &HashMap<String, Vec<String>>,
+    is_its_type: impl Fn(&Value) -> bool,
+    sent: Sent,
+    why: Why,
+    rule: &str,
+    shown_as: Option<&str>,
+) -> Refused {
+    let repeated = matches!(field.shape, QueryFieldShape::Repeated(_));
+    // One item is read as the list that holds it alone.
+    let reads = |text: &str| {
+        let alone = HashMap::from([(field.name.clone(), vec![text.to_string()])]);
+        field_json(field, &alone).is_ok_and(|value| is_its_type(&value))
+    };
+    let raw = given.get(&field.name).and_then(|texts| corvid_public_json::request_text::refused_text(texts, repeated, reads));
+    Refused::text_refused(sent, &field.name, why, raw, rule, shown_as)
 }
 
 /// One value read from the form-encoded `given` texts under `field`'s
@@ -1255,8 +1275,9 @@ pub(super) unsafe fn text_record(
         // refused at the field, as serve refuses it, so every such field
         // is listed and not only the first the whole record's decode
         // would meet.
+        let why_not = |value: &Value| declared.and_then(|declared| unsafe { super::text_reads_as_its_type::why_text_is_not_its_type(plan, plan_len, &declared.ty, value) });
         let read = field_json(field, given).and_then(|value| {
-            match declared.and_then(|declared| unsafe { super::text_reads_as_its_type::why_text_is_not_its_type(plan, plan_len, &declared.ty, &value) }) {
+            match why_not(&value) {
                 Some(why) => Err(why),
                 None => Ok(value),
             }
@@ -1265,7 +1286,7 @@ pub(super) unsafe fn text_record(
             Ok(value) => value,
             Err(why) => {
                 let why = why.in_a_place_held_to(declared.and_then(|declared| declared.refinement.as_ref()));
-                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.map(|declared| declared.shown_label()).as_deref()));
+                refused.push(text_refused(field, given, |value| why_not(value).is_none(), sent, why, &type_name, declared.map(|declared| declared.shown_label()).as_deref()));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
                 continue;
@@ -1467,8 +1488,20 @@ pub unsafe extern "C" fn corvid_route_answered(
         print_answer(&text);
         return 0;
     }
+    // An answer below that ends the process ends the run's trace first,
+    // with the result the generated code would have recorded after this
+    // call returned (`emit_trace_run_completed`), as `corvid serve` records
+    // it; the run's end is written once, so a later end adds nothing. The
+    // answer is claimed before, as every answer is: a request stopped at
+    // its limit first is answered and recorded as stopped, and once the
+    // answer is claimed the limit no longer stops the run.
+    let end_run = || {
+        super::request_deadline::answer_or_wait();
+        crate::native_trace::run_completed(&unsafe { super::typed_json::recorded_text(value, plan, plan_len, typeinfos) })
+    };
     // A media route's bytes, checked against the format it promised.
     if let Some(promised) = REQUEST.get().and_then(|request| request.table.routes[request.route].media) {
+        end_run();
         super::media_answer_exports::answer(promised, &answer);
     }
     // A route that returned a declared error is answered with its status,
@@ -1521,12 +1554,15 @@ pub unsafe extern "C" fn corvid_route_answered(
                     answer_text(500, format!("This page could not be shown: {why}."));
                 }
                 Ok(crate::page_answer::PageAnswer { status: 200, location: None }) => document,
-                Ok(crate::page_answer::PageAnswer { status, location }) => send_answer(crate::sign_in::answers::SignInAnswer {
+                Ok(crate::page_answer::PageAnswer { status, location }) => {
+                    end_run();
+                    send_answer(crate::sign_in::answers::SignInAnswer {
                     status,
                     location,
                     set_cookies: Vec::new(),
                     body: crate::sign_in::answers::SignInBody::Html(document),
-                }),
+                    })
+                }
             }
         }
         (_, answer) => answer.to_string(),

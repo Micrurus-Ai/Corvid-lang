@@ -1322,6 +1322,52 @@ async fn an_adversarial_pipeline_runs_alike_on_both_tiers() {
     assert_eq!(recorded(&native_trace), interpreted_record, "both tiers make the same calls and record the same verdict");
 }
 
+/// A stage of an `adversarial:` prompt is asked only with inputs that hold
+/// its rules, on both tiers: a proposal longer than the challenger takes
+/// stops the call before the challenger's model is asked. The interpreter
+/// once asked it anyway, past the size its `@budget` was counted by.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_adversarial_stage_is_held_to_its_inputs_rules_on_both_tiers() {
+    let program = "type Verdict:\n    contradiction: Bool\n    rationale: String\n\nprompt propose_answer(question: String) -> String:\n    \"\"\"Answer: {question}\"\"\"\n\nprompt critique(proposed: String where len_between(1, 5)) -> String:\n    \"\"\"Flaws in: {proposed}\"\"\"\n\nprompt weigh(proposed: String, flaws: String) -> Verdict:\n    \"\"\"Weigh {proposed} against {flaws}\"\"\"\n\nprompt verify(question: String) -> Verdict:\n    adversarial:\n        propose: propose_answer\n        challenge: critique\n        adjudicate: weigh\n    \"\"\"Verify\"\"\"\n\nagent main() -> String:\n    return verify(\"is it safe\").to_json()\n";
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let source = src.join("main.cor");
+    std::fs::write(&source, program).unwrap();
+    let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+    let asked = |trace: &std::path::Path| -> Vec<String> {
+        let calls = read_events_from_path(trace).unwrap().into_iter();
+        calls.filter_map(|event| if let TraceEvent::LlmCall { prompt, .. } = event { Some(prompt) } else { None }).collect()
+    };
+    let refusal = "`critique`";
+
+    let traces = tempfile::tempdir().unwrap();
+    let verdict = serde_json::json!({ "contradiction": false, "rationale": "fine" });
+    let adapter = MockAdapter::new("mock-1")
+        .reply("propose_answer", serde_json::json!("yes, always"))
+        .reply("critique", serde_json::json!("untested"))
+        .reply("weigh", verdict.clone());
+    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock-1").trace_to(traces.path()).build();
+    let refused = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the proposal is longer than the challenger takes").to_string();
+    assert!(refused.contains(refusal) && refused.contains("proposed"), "{refused}");
+    assert_eq!(asked(runtime.tracer().path()), ["propose_answer"]);
+
+    corvid_test_paths::linked_test_tools_staticlib();
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
+    let native_trace = traces.path().join("native.jsonl");
+    let replies = serde_json::json!({ "propose_answer": "yes, always", "critique": "untested", "weigh": verdict });
+    let output = Command::new(&binary)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains(refusal) && stderr.contains("proposed"), "{stderr}");
+    assert_eq!(asked(&native_trace), ["propose_answer"], "both tiers stop before the challenger is asked");
+}
+
 /// An `ensemble` asks its members at once and votes, on both tiers: each
 /// records the same selections and the same vote (members, answers,
 /// winner, agreement, weights), a `calibrated` prompt's recorded accuracy

@@ -168,7 +168,8 @@ async fn a_grounded_search_reranked_keeps_its_sources() {
 
 /// A reranker whose score is not finite gave an unusable reply, as a local
 /// ONNX model's non-finite answer is: `try ... else` runs the fallback,
-/// where the run used to stop. A finite score is unchanged. Native builds
+/// where the run used to stop, and the run that caught it replays. A
+/// finite score is unchanged. Native builds
 /// refuse `rerank` and `try ... else` by name for now, so this half runs on
 /// the interpreter only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -182,9 +183,18 @@ async fn a_score_that_is_not_finite_is_caught_by_try() {
     let path = dir.path().join("main.cor");
     std::fs::write(&path, &main).unwrap();
     let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
-    let runtime = corvid_runtime::Runtime::builder().build();
-    let caught = run_ir_with_runtime(&ir, Some("ranked"), vec![Value::String("where".into())], &runtime).await.expect("the fallback runs");
+    let traces = tempfile::tempdir().unwrap();
+    let traced = corvid_runtime::Runtime::builder().trace_to(traces.path()).build();
+    let caught = run_ir_with_runtime(&ir, Some("ranked"), vec![Value::String("where".into())], &traced).await.expect("the fallback runs");
     assert_eq!(caught, Value::String("[]".into()));
+    // The unusable reply is the call's recorded result, so the run that
+    // caught it replays and takes the fallback again.
+    let trace = traced.tracer().path().to_path_buf();
+    drop(traced);
+    let replay = corvid_runtime::Runtime::builder().replay_from(&trace).build();
+    let replayed = run_ir_with_runtime(&ir, Some("ranked"), vec![Value::String("where".into())], &replay).await.expect("the caught run replays");
+    assert_eq!(replayed, caught);
+    let runtime = corvid_runtime::Runtime::builder().build();
 
     let stopped = run_ir_with_runtime(&ir, Some("bare"), vec![Value::String("where".into())], &runtime).await.expect_err("without `try` the run stops");
     let message = stopped.to_string();

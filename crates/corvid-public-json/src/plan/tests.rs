@@ -228,3 +228,35 @@ fn an_embedding_reads_back_with_its_model() {
     let read = DecodePlan::from_text(&plan.to_text().expect("writes")).expect("reads");
     assert_eq!(read.root, embedding);
 }
+
+/// Every record a type can hold is reached, whatever holds it.
+#[test]
+fn a_record_inside_a_conflict_is_reached() {
+    let decls = decls();
+    let by_id: HashMap<DefId, &IrType> = decls.iter().map(|t| (t.id, t)).collect();
+    let conflict = Type::Conflict(Box::new(ORDER), corvid_types::ConflictCases::ALL);
+    let reached = |ty: &Type| reachable_types(ty, &by_id).iter().map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!(reached(&conflict), reached(&ORDER));
+    assert_eq!(reached(&Type::Upload(Box::new(ORDER))), [], "the type in `Upload<Pdf>` names a format");
+}
+
+/// A plan carries a search result, so a built job runner can be held to
+/// what the one decoder does with one: a list of them reads as `[]`, and
+/// an item is refused at its own place, by its own name.
+#[test]
+fn a_search_result_reads_back_and_its_item_is_refused_at_its_place() {
+    let decls = decls();
+    let by_id: HashMap<DefId, &IrType> = decls.iter().map(|t| (t.id, t)).collect();
+    let root = Type::List(Box::new(Type::Ranked(Box::new(Type::Struct(DefId(1))))));
+    let types: Vec<IrType> = reachable_types(&root, &by_id).into_iter().cloned().collect();
+    assert_eq!(types.iter().map(|t| t.id).collect::<Vec<_>>(), vec![DefId(1)], "the item's record is carried");
+    let plan = DecodePlan { root: root.clone(), types, shapes: BTreeMap::new(), owning_maps: vec![] };
+    let read = DecodePlan::from_text(&plan.to_text().expect("writes")).expect("reads");
+    assert_eq!(read.root, root);
+    let read_by_id = read.types_by_id();
+    let mut builder = Recording(Vec::new());
+    assert!(decode(&serde_json::json!([]), &read.root, &read_by_id, UnknownFields::Reject, &mut builder).is_ok(), "no item, nothing to refuse");
+    let refused = decode(&serde_json::json!([{"item": {"sku": "a", "count": 1}, "score": 0.5}]), &read.root, &read_by_id, UnknownFields::Reject, &mut builder)
+        .expect_err("a search result has no JSON form");
+    assert_eq!(refused.message(), "at `[0]`: expected a type with a JSON form (`Ranked<Line>` has none), found an object");
+}

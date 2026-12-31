@@ -55,6 +55,17 @@ pub enum TypeWarningKind {
     /// A parameter the function's body never reads. A name that starts
     /// with `_` says it is unused on purpose and is not warned about.
     UnusedParameter { function: String, parameter: String },
+    /// A function imported from one of the project's own Python files,
+    /// whose name is nowhere in that file, so every call to it fails when
+    /// it runs. A warning, not an error, because Python can make a name
+    /// while it runs, which the compiler does not see.
+    PythonFunctionNotInFile { function: String, file: String, nearest: Option<String> },
+    /// A tool, or a function imported from Python, whose answer can hold a
+    /// `Secret` and does not have to, such as `Option<Secret>`. An answer
+    /// without one works. An answer with one fails the call, because it
+    /// arrives as JSON, which has no secret. A warning for the period
+    /// `docs/stability.md` gives, then an error.
+    SecretMayBeAnswered { function: String, at: String },
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
     /// It compiles for the same period.
     LambdaKeywordDeprecated,
@@ -69,6 +80,17 @@ pub enum TypeWarningKind {
     /// `docs/stability.md` gives, then an error: a time limit is a
     /// consequential policy, so it is declared, never assumed.
     ServerSetsNoTimeLimit { server: String },
+    /// A body that says it returns a value returns one on some paths and can
+    /// reach its end on another, where a call of it is handed nothing. A
+    /// warning for the period `docs/stability.md` gives, then an error: a
+    /// program whose other path is never taken is correct, and compiled.
+    BodyMayNotAnswer { answer: String },
+    /// An action whose input holds a file. No server hands an action a
+    /// file yet, so a form, a client or an assistant cannot send one. A
+    /// warning, not an error, because the program itself can still call
+    /// the action, from a route that took the file, and a file that may be
+    /// left out can be.
+    ActionTakesAFile { action: String, input: String, at: String },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -127,8 +149,12 @@ impl TypeWarningKind {
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
             Self::ServerSetsNoTimeLimit { .. } => "W0704",
+            Self::BodyMayNotAnswer { .. } => "W0217",
+            Self::ActionTakesAFile { .. } => "W0705",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
+            Self::PythonFunctionNotInFile { .. } => "W0216",
+            Self::SecretMayBeAnswered { .. } => "W0218",
             Self::ReviewerRuleMissing { .. } => "W0102",
             Self::UntrustedMcpCallWithoutApproval { .. } => "W0103",
             Self::IrreversibleEffectWithoutTrust { .. } => "W0104",
@@ -142,7 +168,7 @@ impl TypeWarningKind {
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704", "W0217", "W0218"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -229,6 +255,9 @@ impl TypeWarningKind {
             Self::ServerSetsNoTimeLimit { server } => format!(
                 "server `{server}` sets no time limit for a request"
             ),
+            Self::BodyMayNotAnswer { answer } => format!(
+                "a path through this body ends here without returning the `{answer}` it says it returns, and a call that takes it stops the program"
+            ),
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
@@ -245,6 +274,15 @@ impl TypeWarningKind {
                     None => format!("nothing bounds how many digits after the point {amount} has"),
                 };
                 format!("{has}, and `format_currency` stops the program when an amount has more than {shows}")
+            }
+            Self::ActionTakesAFile { action, input, at } => format!(
+                "`{action}` cannot be sent a file from outside the program: its input `{input}` takes one{at}, and an action does not take a file on either server yet"
+            ),
+            Self::PythonFunctionNotInFile { function, file, .. } => {
+                format!("`{file}` has nothing named `{function}`, so a call to it fails when it runs")
+            }
+            Self::SecretMayBeAnswered { function, at } => {
+                format!("`{function}` can answer with a `Secret`{at}, and a call that does fails: its answer arrives as JSON, which has no secret")
             }
             Self::FloatArithmeticAlwaysStops { reason } => {
                 format!("this arithmetic stops the run every time it is reached: {reason}")
@@ -310,6 +348,9 @@ impl TypeWarningKind {
             Self::ServerSetsNoTimeLimit { .. } => Some(
                 "write `timeout: 30s` in the server, or `timeout: none` for no limit; a route or an action may write its own `timeout:` as its first line. `corvid upgrade` writes `timeout: 30s` for you. This compiles for now and stops compiling in a release on or after 2027-06-30".into(),
             ),
+            Self::BodyMayNotAnswer { answer } => Some(format!(
+                "end the body with `return` and a `{answer}`, so every path answers. This compiles for now and stops compiling in a release on or after 2027-06-30"
+            )),
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),
@@ -324,6 +365,17 @@ impl TypeWarningKind {
                     ),
                 })
             }
+            Self::ActionTakesAFile { .. } => Some(
+                "take the file in a route, with `body Upload<Format>` under `@upload(max_mb: N)`; the route may call this action with it".into(),
+            ),
+            Self::PythonFunctionNotInFile { nearest, .. } => Some(match nearest {
+                Some(nearest) => format!("did you mean `{nearest}`? The name after `fn` is the Python function's own"),
+                None => "write the function in that file, or correct the name after `fn`, which is the Python function's own".to_string(),
+            }),
+            Self::SecretMayBeAnswered { .. } => Some(format!(
+                "{}. This compiles for now and stops compiling in a release on or after 2027-06-30",
+                crate::secret_answers::WRITE_INSTEAD
+            )),
             Self::FloatArithmeticAlwaysStops { .. } => Some(
                 "check the divisor or the size first and say what the answer is then, such as `None` for \"no value yet\"".into(),
             ),

@@ -14,8 +14,10 @@ use corvid_ast::{Block, Expr, Stmt, WeakEffect};
 use corvid_resolve::Binding;
 
 impl<'a> Checker<'a> {
+    /// Check a body that answers a call: an agent's, a `calc`'s, a route's,
+    /// a fixture's or a mock's.
     pub(super) fn check_block(&mut self, b: &Block) {
-        self.check_block_then(b, |_| {});
+        self.check_block_then(b, |checker| checker.check_body_answers(b));
     }
 
     /// Check a body, then `after` as if it were the body's last lines: a
@@ -538,12 +540,12 @@ impl<'a> Checker<'a> {
                 if map_slot {
                     if let Some(op) = op {
                         let value_ty = self.check_expr_as(value, Some(&target_ty));
-                        use corvid_ast::BinaryOp::{Add, Div, Mul, Sub};
+                        use corvid_ast::BinaryOp::{Add, Div, Mod, Mul, Sub};
                         let op_ok = match (&target_ty, op) {
                             (Type::Int | Type::Float, _) => true,
                             // A `Decimal` grows as it does in a local, a
                             // field or a list item: exactly.
-                            (Type::Decimal, Add | Sub | Mul) => true,
+                            (Type::Decimal, Add | Sub | Mul | Mod) => true,
                             (Type::String | Type::List(_), Add) => true,
                             _ => false,
                         };
@@ -570,12 +572,16 @@ impl<'a> Checker<'a> {
                                 s.span(),
                             ));
                         }
-                        if !value_ty.is_assignable_to(&target_ty) {
+                        // An `Int` stands beside a `Decimal` as it is, in
+                        // every operator: `totals[k] *= boxes`.
+                        let taken = if matches!((&target_ty, value_ty.bare()), (Type::Decimal, Type::Int)) { Type::Int } else { target_ty };
+                        if !value_ty.is_assignable_to(&taken) {
                             self.errors.push(TypeError::new(
-                                self.mismatch(&target_ty, &value_ty, "assignment target".into()),
+                                self.mismatch(&taken, &value_ty, "assignment target".into()),
                                 value.span(),
                             ));
                         }
+                        self.record_if_grounded_coercion(&value_ty, &taken, value.span());
                         return;
                     }
                 }

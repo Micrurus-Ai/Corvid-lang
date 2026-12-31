@@ -51,11 +51,7 @@ pub(super) fn lower_rule_check(
         value
     };
     let counted = is_refcounted_type(value_ty);
-    let word = match builder.func.dfg.value_type(value) {
-        I8 => builder.ins().uextend(I64, value),
-        F64 => builder.ins().bitcast(I64, MemFlags::new(), value),
-        _ => value,
-    };
+    let word = crate::lowering::public_json::value_word(builder, value);
 
     let texts = corvid_types::refused_fields().len();
     let slot = builder.create_sized_stack_slot(clir::StackSlotData::new(

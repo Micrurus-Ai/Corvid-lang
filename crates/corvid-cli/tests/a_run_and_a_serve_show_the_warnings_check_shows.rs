@@ -44,7 +44,7 @@ fn text(bytes: &[u8]) -> String {
 /// and including the count.
 fn warnings_check_shows(dir: &Path) -> String {
     let checked = text(&corvid(dir, &["check", "main.cor"]).stderr);
-    let end = checked.find(" warning(s).\n").map(|at| at + " warning(s).\n".len());
+    let end = [" warning.\n", " warnings.\n"].iter().find_map(|end| checked.find(end).map(|at| at + end.len()));
     let shown = checked[..end.unwrap_or_else(|| panic!("`corvid check` shows a warning: {checked}"))].to_string();
     assert!(shown.contains("unused"), "the warning names the parameter: {shown}");
     shown
@@ -64,7 +64,7 @@ fn assert_run_shows_the_warnings(target: &str) {
     assert!(ran.status.success(), "a warning does not stop the run: {said}");
     assert_eq!(text(&ran.stdout).trim_end(), "1", "stdout is the program's output only: {said}");
     assert!(said.contains(&expected), "the run shows what check shows.\ncheck:\n{expected}\nrun:\n{said}");
-    assert_eq!(said.matches(" warning(s).").count(), 1, "the warnings are shown once: {said}");
+    assert_eq!(said.lines().filter(|line| line.ends_with(" warning.") || line.ends_with(" warnings.")).count(), 1, "the warnings are shown once: {said}");
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn a_run_that_stops_shows_the_warnings_beside_its_errors() {
     assert!(!ran.status.success(), "the error stops the run: {said}");
     assert!(text(&ran.stdout).is_empty(), "nothing on stdout: {said}");
     assert!(said.contains(&expected), "the run shows what check shows.\ncheck:\n{expected}\nrun:\n{said}");
-    assert!(said.contains("error(s) found."), "and its errors: {said}");
+    assert!(said.contains(" found."), "and its errors: {said}");
 }
 
 #[test]
@@ -110,5 +110,5 @@ fn a_serve_shows_the_warnings_once_and_still_listens() {
     child.stderr.take().expect("serve's stderr").read_to_string(&mut said).expect("read stderr");
     assert_eq!(answer.map(|(status, _, _)| status), Some(200), "the route answers: {said}");
     assert!(said.contains(&expected), "serve shows what check shows.\ncheck:\n{expected}\nserve:\n{said}");
-    assert_eq!(said.matches(" warning(s).").count(), 1, "the warnings are shown once: {said}");
+    assert_eq!(said.lines().filter(|line| line.ends_with(" warning.") || line.ends_with(" warnings.")).count(), 1, "the warnings are shown once: {said}");
 }

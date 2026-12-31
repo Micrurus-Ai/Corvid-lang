@@ -21,7 +21,10 @@
 //!   `approve` with other values (`409 approval_changed`), or no longer
 //!   reaches it, as before. A read of a table the request did write is
 //!   served, because run again it would see the request's own write and
-//!   take another path than the one the reviewer was shown.
+//!   take another path than the one the reviewer was shown. The fresh read
+//!   takes its place in the record: the same read after the `approve` is
+//!   the next one, made then, and a later step's run is served what this
+//!   run went on from.
 //! - **After it**, and on the first run, before any approval, calls run
 //!   and each result is written to the record as the call finishes, so a
 //!   run that stops partway and runs again repeats only what did not
@@ -115,6 +118,13 @@ impl HeldRecord {
         Ok(Looked::Record(label))
     }
 
+    /// The label of a call that is made whether or not the record holds it.
+    /// It is counted as [`Self::look_up`] counts one, so the next identical
+    /// call is the next, and not taken for this one.
+    pub fn place_of(&self, kind: &str, identity: &Value) -> String {
+        crate::runtime::call_label(&self.counts, kind, &fingerprint_form(identity)).label
+    }
+
     /// Whether this is an approval's run still before its last approved
     /// step, where every call is served from the record.
     pub fn before_last_step(&self) -> bool {
@@ -144,7 +154,7 @@ impl HeldRecord {
         Ok(())
     }
 
-    fn recorded_result(&self, label: &str) -> Result<Option<Value>, RuntimeError> {
+    pub(crate) fn recorded_result(&self, label: &str) -> Result<Option<Value>, RuntimeError> {
         let mut recorded = self.recorded.lock().unwrap();
         if recorded.is_none() {
             let read = self.store.recorded(&self.key).map_err(|error| RuntimeError::Other(format!("the approval's record could not be read: {error}")))?;
@@ -268,6 +278,21 @@ mod tests {
         let grant = Arc::new(GrantedApprover::steps(vec![], "next".into()));
         let approved = HeldRecord::approved_run(store, "k", grant);
         assert!(matches!(approved.look_up("tool", &json!({"tool": "charge", "args": [6]}), "`charge`").unwrap(), Looked::Record(_)));
+    }
+
+    /// A read made fresh before the approved step is counted, so the same
+    /// read after the step is not answered with what was read when asked.
+    #[test]
+    fn a_read_made_fresh_is_not_served_to_the_next_one() {
+        let store = Arc::new(RecordsInMemory::default());
+        let read = json!({"tool": "table:Account.get", "args": [1]});
+        let first = HeldRecord::first_run(store.clone(), "k");
+        let Looked::Record(asked) = first.look_up("table:Account.get", &read, "`Account.get`").unwrap() else { panic!("a first run records") };
+        first.record(&asked, &json!("open")).unwrap();
+
+        let approved = HeldRecord::approved_run(store, "k", Arc::new(GrantedApprover::steps(vec![], "next".into())));
+        assert_eq!(approved.place_of("table:Account.get", &read), asked, "it takes the place of the read made when asked");
+        assert!(matches!(approved.look_up("table:Account.get", &read, "`Account.get`").unwrap(), Looked::Record(ref next) if *next != asked));
     }
 
     #[test]

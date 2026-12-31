@@ -68,7 +68,7 @@ impl Runtime {
             };
             read(answer)
         };
-        let scores = match self.replay_source()? {
+        let answered = async { Ok(match self.replay_source()? {
             // In a durable job, scores an earlier attempt computed are
             // served from the job's journal, and the model is not run.
             None => {
@@ -83,7 +83,9 @@ impl Runtime {
                     fresh
                 }
             },
-        };
+        }) }
+        .await;
+        let scores = self.recording_an_unusable_reply(&label, started, answered)?;
         if scores.len() != texts.len() {
             return Err(failed(format!("{} scores for {} texts", scores.len(), texts.len())));
         }
@@ -94,6 +96,7 @@ impl Runtime {
                 model: label,
                 outputs: vec![serde_json::json!({ "scores": scores })],
                 latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                unusable: None,
             });
         }
         Ok(scores)

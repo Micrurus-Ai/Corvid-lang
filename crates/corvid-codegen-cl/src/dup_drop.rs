@@ -352,7 +352,7 @@ struct HoistPlan {
 /// Must cover every IR shape that can bind or reference a LocalId:
 /// params, Let.local_id, For.var_local, Dup.local_id, Drop.local_id,
 /// and any IrExprKind::Local's local_id inside nested expressions.
-fn next_local_id(agent: &IrAgent) -> u32 {
+pub(crate) fn next_local_id(agent: &IrAgent) -> u32 {
     let mut max_id: u32 = 0;
     for p in &agent.params {
         if p.local_id.0 > max_id {

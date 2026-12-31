@@ -206,6 +206,7 @@ pub(super) fn emit_entry_main(
         // is LIFO), so any refcount activity from the runtime settles
         // before the counter prints — that's the intended ordering.
         emit_runtime_start(&mut builder, module, runtime, uses_runtime, connector_specs, entry_agent.span)?;
+        super::build_mark::emit_server_checks(&mut builder, module, runtime);
         if let Some(tables) = start_tables {
             let tables = super::prompt::emit_string_const(&mut builder, module, runtime, tables, entry_agent.span)?;
             let check = module.declare_func_in_func(runtime.entry_check_tables, builder.func);
@@ -458,10 +459,25 @@ pub(super) fn emit_register_python_calls(
     runtime: &RuntimeFuncs,
     span: Span,
 ) -> Result<(), CodegenError> {
+    emit_python_calls_checked(builder, module, runtime, i64::from(runtime.python_checked_at_start), span)
+}
+
+/// The start check of a program that never starts its runtime: made as the
+/// calls are installed, and a missing module is a warning, not a refusal
+/// (`corvid_register_python_calls`).
+const PYTHON_CHECK_WARNS: i64 = 2;
+
+fn emit_python_calls_checked(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    check_at_start: i64,
+    span: Span,
+) -> Result<(), CodegenError> {
     if let Some(calls) = &runtime.python_calls {
         let text = super::prompt::emit_string_const(builder, module, runtime, calls, span)?;
         let program = super::prompt::emit_string_const(builder, module, runtime, &runtime.shown_program, span)?;
-        let checked = builder.ins().iconst(I64, i64::from(runtime.python_checked_at_start));
+        let checked = builder.ins().iconst(I64, check_at_start);
         let register_ref = module.declare_func_in_func(runtime.register_python_calls, builder.func);
         builder.ins().call(register_ref, &[text, program, checked]);
     }
@@ -486,7 +502,13 @@ pub(super) fn emit_runtime_start(
         let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
         builder.ins().call(register_ref, &[text]);
     }
-    emit_register_python_calls(builder, module, runtime, span)?;
+    // The runtime checks the program's Python as it starts. A program that
+    // starts none calls no Python either, so its check is asked for here.
+    if uses_runtime || !runtime.python_checked_at_start {
+        emit_register_python_calls(builder, module, runtime, span)?;
+    } else {
+        emit_python_calls_checked(builder, module, runtime, PYTHON_CHECK_WARNS, span)?;
+    }
     // What the build was made for, before the runtime is built.
     super::build_mark::emit_build_mark(builder, module, runtime);
     // The settings it was built with, before the runtime reads them.

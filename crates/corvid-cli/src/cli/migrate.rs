@@ -27,6 +27,16 @@ pub enum MigrateCommand {
         /// a database that is not empty.
         #[arg(long, value_name = "ENV_VAR")]
         scratch: Option<String>,
+        /// For a Postgres program with one database: plan in the program's
+        /// own database, inside a schema the plan creates and removes. It
+        /// all runs in a transaction that is rolled back, and a migration
+        /// that would reach outside that schema is refused.
+        #[arg(long, conflicts_with_all = ["scratch", "in_schema"])]
+        in_its_own_schema: bool,
+        /// As `--in-its-own-schema`, in an empty schema you made, for a
+        /// role that may not create one.
+        #[arg(long, value_name = "NAME", conflicts_with = "scratch")]
+        in_schema: Option<String>,
     },
     /// Report applied, pending, and drifted migrations.
     Status {

@@ -118,6 +118,10 @@ pub struct BuiltFor {
     /// The settings file the build put beside what it makes, which what it
     /// makes holds itself to when it starts.
     pub settings: CarriedSettings,
+    /// The entry program of a built server whose program has no routes
+    /// and no actions: it answers the server's ready and contract checks
+    /// where it starts, and never runs its entry agent for one.
+    pub answers_server_checks: bool,
 }
 
 /// The `corvid.toml` a build put beside a program, recorded in the
@@ -237,7 +241,7 @@ fn compile_object(
     let route_runner = match entry {
         ObjectEntry::RouteRunner(facts) => Some((
             route_runner::runner_routes(ir).map_err(|refused| {
-                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.join("; ")), span_zero())
+                CodegenError::not_supported(format!("the built server cannot serve these routes yet: {}", refused.iter().map(|refusal| refusal.reason.as_str()).collect::<Vec<_>>().join("; ")), span_zero())
             })?,
             facts,
         )),

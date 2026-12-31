@@ -33,10 +33,18 @@ export class LiveConnection {
   private readonly subscriptions = new Map<string, Subscription>();
   private readonly actions = new LiveActionCalls();
   callIfOpen(action: string, input: LiveInput): Promise<Response> | undefined {
+    const socket = this.actionSocket();
+    return socket && this.actions.send(socket, action, input);
+  }
+
+  /** Whether `callIfOpen` would send now. */
+  takesActions(): boolean {
+    return this.actionSocket() !== undefined;
+  }
+
+  private actionSocket(): WebSocket | undefined {
     const socket = this.socket;
-    if (socket?.readyState === WebSocket.OPEN && socket.protocol === liveActionsProtocol) {
-      return this.actions.send(socket, action, input);
-    }
+    return socket?.readyState === WebSocket.OPEN && socket.protocol === liveActionsProtocol ? socket : undefined;
   }
 
   private readonly url: URL;

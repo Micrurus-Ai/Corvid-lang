@@ -223,7 +223,9 @@ async fn eval_stops_at_assertion<'ir>(
 /// caller was refused the call for that reason, before the action ran. It
 /// fails, saying what happened, when the call was admitted and returned,
 /// was refused for the other reason, or stopped for anything else: an
-/// approval, an `Err` it returned, a crash.
+/// approval, an `Err` it returned, a crash. A refusal of another action,
+/// called to make this one's argument, says nothing about this one: it
+/// fails too, naming the action that was refused.
 async fn eval_refused_assertion<'ir>(
     interp: &mut Interpreter<'ir>,
     call: &'ir IrExpr,
@@ -246,6 +248,9 @@ async fn eval_refused_assertion<'ir>(
             )),
         },
         Err(error) => match (&error.kind, wanted) {
+            (InterpErrorKind::RefusedForTestCaller { .. }, _) if error.span != call.span => {
+                failed(format!("the call was never made, because an argument's own call was refused first: {}", in_a_report(&error)))
+            }
             (InterpErrorKind::RefusedForTestCaller { refusal: TestCallerRefusal::SignedOut, .. }, RefusalReason::SignedOut)
             | (InterpErrorKind::RefusedForTestCaller { refusal: TestCallerRefusal::Lacks { .. }, .. }, RefusalReason::Forbidden) => {
                 (TestAssertionStatus::Passed, None)
@@ -638,11 +643,15 @@ async fn eval_value_assertion<'ir>(
             // A comparison that failed says what it compared: "evaluated
             // to false" alone left the reader to add a print and run again.
             message: Some(match compared {
-                Some((left, right)) => format!(
-                    "assertion evaluated to false\n      left:  {}\n      right: {}",
-                    crate::repl_display::render_value(&left),
-                    crate::repl_display::render_value(&right)
-                ),
+                Some((left, right)) => {
+                    let (left, right) = (crate::repl_display::render_value(&left), crate::repl_display::render_value(&right));
+                    match corvid_runtime::shown_text::told_apart(&left, &right) {
+                        Some((left, right)) => format!(
+                            "assertion evaluated to false\n      left:  {left}\n      right: {right}\n      The two look the same. A character that cannot be seen, or that looks like a space, is written by its number."
+                        ),
+                        None => format!("assertion evaluated to false\n      left:  {left}\n      right: {right}"),
+                    }
+                }
                 None => "assertion evaluated to false".into(),
             }),
             measured: None,

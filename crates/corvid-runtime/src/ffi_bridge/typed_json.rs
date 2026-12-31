@@ -691,7 +691,7 @@ pub(super) unsafe fn write_answer(
                     ("tool", error.message())
                 };
                 let unusable = format!("unusable reply: {}", corvid_public_json::unusable_answer(kind, &name, &problem));
-                crate::ffi_bridge::outage::fail(
+                crate::ffi_bridge::outage::fail_shown(
                     crate::ffi_bridge::outage::shown_at(format!("corvid: {unusable}"), &name, place),
                     Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );
@@ -1055,12 +1055,19 @@ pub unsafe extern "C" fn corvid_json_encode_recorded(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> CorvidString {
+    crate::ffi_bridge::string_from_rust(unsafe { recorded_text(value, plan, plan_len, typeinfos) })
+}
+
+/// The text [`corvid_json_encode_recorded`] gives, for the runtime's own
+/// use: a run that ends as it answers records its result by it.
+///
+/// # Safety
+/// As for [`corvid_json_encode_typed`].
+pub(super) unsafe fn recorded_text(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> String {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Recorded), table_row: false };
-    let text = corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
-        .unwrap_or_else(|_| "null".to_string());
-    crate::ffi_bridge::string_from_rust(text)
+    corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader).unwrap_or_else(|_| "null".to_string())
 }
 
 /// One value a table write stores, as JSON for the runtime alone: public

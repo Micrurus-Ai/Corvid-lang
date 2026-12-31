@@ -12,7 +12,9 @@
 //! cannot run there, so a Postgres program names a scratch database with
 //! `--scratch ENV_VAR`: the planner refuses one that is not empty, applies
 //! the migrations inside a transaction, and rolls the transaction back,
-//! so the scratch database ends as it began.
+//! so the scratch database ends as it began. A person with one database
+//! plans in it instead, inside a schema of its own
+//! ([`crate::migrate_plan_schema`]).
 
 use crate::migrate_cmd::{migration_version, scan_migration_files};
 use crate::migrate_postgres;
@@ -45,7 +47,18 @@ pub(crate) fn program_schemas(text: &str, source: &Path) -> Result<Vec<TableSche
         .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))
 }
 
-pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>) -> Result<u8> {
+/// What a Postgres program's plan runs against.
+pub(crate) enum PlanAgainst {
+    /// `--scratch ENV_VAR`: an empty database.
+    Scratch(String),
+    /// `--in-its-own-schema` or `--in-schema NAME`: the program's own
+    /// database, inside a schema the plan alone uses.
+    Schema(crate::migrate_plan_schema::PlanningSchema),
+    /// Neither: right for SQLite, refused for Postgres.
+    Nothing,
+}
+
+pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, against: PlanAgainst) -> Result<u8> {
     let text = std::fs::read_to_string(source).with_context(|| format!("cannot read `{}`", source.display()))?;
     let schemas = program_schemas(&text, source)?;
     if schemas.is_empty() {
@@ -53,6 +66,13 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
         return Ok(0);
     }
     let databases = program_databases(&text, source)?;
+    if matches!(against, PlanAgainst::Schema(_)) && databases.len() > 1 {
+        bail!(
+            "`{}` keeps its tables in {} databases; planning in a schema of its own takes a program with one, so plan each database with `--scratch` for now",
+            source.display(),
+            databases.len()
+        );
+    }
     each_history(dir, &databases, &schemas, |dir, db, tables| {
         if tables.is_empty() {
             return Ok(0);
@@ -60,27 +80,38 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
         if databases.len() > 1 {
             println!("plan: database `{}`", db.name);
         }
-        plan_database(source, dir, dry_run, scratch, tables)
+        plan_database(source, dir, dry_run, &against, db, tables)
     })
 }
 
 /// Plan one database's tables into `dir`, its migration history.
-fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>, schemas: &[TableSchema]) -> Result<u8> {
+fn plan_database(
+    source: &Path,
+    dir: &Path,
+    dry_run: bool,
+    against: &PlanAgainst,
+    db: &corvid_driver::DeclaredDatabase,
+    schemas: &[TableSchema],
+) -> Result<u8> {
     let engine = schemas[0].engine;
-    match engine {
-        TableEngine::Sqlite => {
-            if scratch.is_some() {
-                bail!("`--scratch` names a Postgres scratch database, but `{}` keeps its tables on SQLite", source.display());
-            }
-            plan(source, dir, dry_run, schemas, &mut SqliteHistory::new()?)
+    match (engine, against) {
+        (TableEngine::Sqlite, PlanAgainst::Nothing) => plan(source, dir, dry_run, schemas, &mut SqliteHistory::new()?),
+        (TableEngine::Sqlite, PlanAgainst::Scratch(_)) => {
+            bail!("`--scratch` names a Postgres scratch database, but `{}` keeps its tables on SQLite", source.display())
         }
-        TableEngine::Postgres { .. } => {
-            let Some(variable) = scratch else {
-                bail!(
-                    "`{}` keeps its tables on Postgres; pass `--scratch ENV_VAR`, the environment variable holding an empty scratch database's connection string, to plan against",
-                    source.display()
-                );
-            };
+        (TableEngine::Sqlite, PlanAgainst::Schema(_)) => bail!(
+            "planning in a schema of its own is for a Postgres database, but `{}` keeps its tables on SQLite, which plans in memory with neither flag",
+            source.display()
+        ),
+        (TableEngine::Postgres { .. }, PlanAgainst::Nothing) => bail!(
+            "`{}` keeps its tables on Postgres; pass `--in-its-own-schema` to plan in the program's own database inside a schema the plan removes, or `--scratch ENV_VAR`, the environment variable holding an empty scratch database's connection string",
+            source.display()
+        ),
+        (TableEngine::Postgres { .. }, PlanAgainst::Schema(place)) => {
+            let url = corvid_runtime::tables::resolve_location(&db.location).map_err(|e| anyhow::anyhow!("{e}"))?;
+            crate::migrate_plan_schema::plan_in_a_schema(source, dir, dry_run, schemas, &url, place.clone())
+        }
+        (TableEngine::Postgres { .. }, PlanAgainst::Scratch(variable)) => {
             let url = std::env::var(variable)
                 .with_context(|| format!("the scratch database comes from `{variable}`, which is not set"))?;
             let mut client = migrate_postgres::connect(&url, engine)?;
@@ -93,7 +124,7 @@ fn plan_database(source: &Path, dir: &Path, dry_run: bool, scratch: Option<&str>
                 .get(0);
             if user_tables > 0 {
                 bail!(
-                    "the scratch database from `{variable}` is not empty ({user_tables} tables); the planner applies every migration to it, so name an empty database, never one that holds data"
+                    "the scratch database from `{variable}` is not empty ({user_tables} tables); the planner applies every migration to it, so name an empty database, never one that holds data, or plan in the program's own database with `--in-its-own-schema`"
                 );
             }
             // The transaction is never committed: dropping it rolls back
@@ -140,7 +171,7 @@ impl MigrationHistory for PostgresHistory<'_, '_> {
     }
 }
 
-fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], history: &mut dyn MigrationHistory) -> Result<u8> {
+pub(crate) fn plan(source: &Path, dir: &Path, dry_run: bool, schemas: &[TableSchema], history: &mut dyn MigrationHistory) -> Result<u8> {
     let migrations = scan_migration_files(dir)?;
     let Differences { created, changed, refusals, recorded_tables, indexed, sql, index_sql, .. } = compare(&migrations, schemas, history)?;
     if !refusals.is_empty() {

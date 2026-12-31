@@ -15,6 +15,18 @@ pub use super::arm_scheduler::wait;
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub use super::arm_scheduler::{before_model_call, before_tool_call};
 
+/// Whether this code runs on an arm, which can wait without blocking the
+/// others; see `arm_scheduler::on_an_arm`.
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
+pub(crate) use super::arm_scheduler::on_an_arm;
+
+/// Whether this code runs on an arm. Where there is no arm scheduler there
+/// are no arms.
+#[cfg(any(all(windows, target_arch = "aarch64"), target_family = "wasm"))]
+pub(crate) fn on_an_arm() -> bool {
+    false
+}
+
 /// Whether a tool call may go ahead. Where there is no arm scheduler there
 /// are no arms, so every call may.
 #[cfg(any(all(windows, target_arch = "aarch64"), target_family = "wasm"))]
