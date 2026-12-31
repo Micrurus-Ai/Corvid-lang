@@ -118,13 +118,18 @@ pub const ROUTE_FORM_BUTTON: &str = "Send";
 
 /// A form posted to a route that reads one (`route POST "/books" form
 /// Book`), refused for its values, comes back as an action's does: the
-/// route's form again at `target` (`POST /books`, the address it was
-/// posted to), holding what was typed, with each refused field marked.
+/// route's form again at `target` (`POST /books?shelf=3`, the address it
+/// was posted to, its query with it, since the route reads that too),
+/// holding what was typed, with each refused field marked. `None` when the
+/// query is what was refused: the form holds none of its fields.
 /// The heading names the record (`Book: one thing to fix`). `None` as for
 /// [`refused_form_page_among`]. The button is the one the form had when
 /// the post says which of the program's `forms` it is ([`posted_form`]),
 /// and [`ROUTE_FORM_BUTTON`] otherwise.
 pub fn refused_route_form_page_among(forms: &[IrForm], target: &str, record: &Type, posted: &str, json: &J, back: &str, types: &Types<'_>) -> Option<String> {
+    if json.get("error").and_then(J::as_str) == Some("invalid_query") {
+        return None;
+    }
     let name = types.get(record_id(record)?)?.name.clone();
     refused_page(forms, &name, FormTarget::Route(target), FormInput::Record(record), ROUTE_FORM_BUTTON, posted, json, back, types)
 }
@@ -227,6 +232,8 @@ mod tests {
         assert_eq!(found("book=&corvid_form=1", hold), Some(1));
         assert_eq!(found("corvid_form=3", hold), Some(3), "a form with no written label is still this address's form");
         assert_eq!(found("corvid_form=2", FormTarget::Route("POST /books")), Some(2));
+        assert_eq!(found("corvid_form=2", FormTarget::Route("POST /books?from=mail")), Some(2), "with a query it is the same route's");
+        assert_eq!(found("corvid_form=2", FormTarget::Route("POST /books/new?at=/books")), None);
         // Another address's form, however it is named.
         assert_eq!(found("corvid_form=2", hold), None);
         assert_eq!(found("corvid_form=1", FormTarget::Route("POST /books")), None);

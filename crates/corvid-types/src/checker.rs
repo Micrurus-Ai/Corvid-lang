@@ -1738,6 +1738,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod approval_steps;
+mod body_answers;
 mod branch_bindings;
 mod runtime_approvals;
 mod mcp_servers_declared;
