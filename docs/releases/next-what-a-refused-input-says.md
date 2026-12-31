@@ -57,6 +57,8 @@ The tables are written by a test from the code that refuses each value (`crates/
 | `Int`, sent `two` or left empty | `must be Int` | `` `two` is not a whole number; `` is not a whole number `` | `Write a whole number.` |
 | `Int`, sent `8.0` | `must be Int` | `` `8.0` is not a whole number `` | `Write a whole number, with no decimal point.` |
 | `Int`, sent a whole number too large to hold | `must be Int` | `` `9223372036854775808` is not a whole number this program can hold `` | `Write a whole number between -9223372036854775808 and 9223372036854775807.` |
+| `between(1, 6)` on an `Int`, sent a whole number too large to hold | `must be Int` | `` `18446744073709551615` is not a whole number this program can hold `` | `Write a number between 1 and 6.` |
+| `between(1, 6) else "Book 1 to 6 seats."` on an `Int`, sent a whole number too large to hold | `must be Int` | `` `18446744073709551615` is not a whole number this program can hold `` | `Book 1 to 6 seats.` |
 | `Float`, sent `two` | `must be Float` | `` `two` is not a number `` | `Write a number.` |
 | `Bool`, sent `yes` | `must be Bool` | `` `yes` is not `true` or `false` `` | `Write true or false.` |
 | `String`, sent a number | `must be String` | (cannot be sent so) | `Write text.` |

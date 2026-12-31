@@ -1946,7 +1946,8 @@ impl<'a> Lowerer<'a> {
                             let value = match &f.value {
                                 Some(v) => self.lower_expr(v),
                                 // Shorthand reads the local of the
-                                // same name.
+                                // same name, with the type the checker
+                                // gave that read.
                                 None => IrExpr {
                                     kind: match self.bindings.get(&f.name.span) {
                                         Some(Binding::Local(id)) => IrExprKind::Local {
@@ -1958,7 +1959,7 @@ impl<'a> Lowerer<'a> {
                                             name: f.name.name.clone(),
                                         },
                                     },
-                                    ty: Type::Unknown,
+                                    ty: self.remap_value_type(self.types.get(&f.name.span).cloned().unwrap_or(Type::Unknown)),
                                     span: f.name.span,
                                 },
                             };
