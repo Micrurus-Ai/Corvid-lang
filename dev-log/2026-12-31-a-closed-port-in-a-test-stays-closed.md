@@ -5,3 +5,5 @@
 Three test files now share `tests/support/closed_port.rs`, which takes a port and does not listen on it: every connection is refused, and no other test can be given it. A test holds that.
 
 Three helpers in `corvid-cli/tests` also give a port back, for a server the test then starts there. They are left: the server itself has to take the port, and one that cannot says so.
+
+**Tested.** On Linux: the three files (20 tests). `a_closed_port_is_given_to_no_server` fails with the port given back as before. **Not tested by hand:** Windows and macOS.
