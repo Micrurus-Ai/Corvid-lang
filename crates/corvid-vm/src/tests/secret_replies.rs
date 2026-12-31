@@ -34,6 +34,14 @@ type Checked:
     size: Int where between(1, 9)
     password: Option<Secret>
 
+type Renamed:
+    @json(key: "by-key")
+    by_key: Map<String, Int>
+    password: Option<Secret>
+
+type Scored:
+    answer: Uncertain<Secret>
+
 type Plain:
     name: String
     pages: Int
@@ -124,6 +132,11 @@ async fn a_secret_in_a_reply_is_written_nowhere() {
         ("Entry", json!({"tag": TEXT, "variant": "Closed"})),
         ("Conflict<Login>", json!({"variant": "Changed", "fields": [login]})),
         ("Conflict<Login>", json!(TEXT)),
+        ("Scored", json!({"answer": {"value": null, "confidence": 0.5, (TEXT): true}})),
+        ("List<Scored>", json!([{"answer": {"value": null, "confidence": 0.5, (TEXT): true}}])),
+        ("Scored", json!({"answer": {"value": TEXT, "confidence": 0.5}})),
+        ("Scored", json!({"answer": {"value": null, "confidence": TEXT}})),
+        ("Map<String, Map<String, Login>>", json!({"name": {(TEXT): {"name": 7}}})),
     ];
     for (returns, reply) in cases {
         let ran = ran(returns, reply.clone()).await;
@@ -135,13 +148,22 @@ async fn a_secret_in_a_reply_is_written_nowhere() {
     }
 }
 
+/// The place is named as far as the program's own types name it. A map's
+/// key and a field no type names are the tool's words, so it stops there.
 #[tokio::test]
 async fn the_failure_says_what_was_expected_and_where() {
-    let error = ran("Entry", json!({"variant": TEXT})).await.outcome.unwrap_err();
-    assert!(
-        error.ends_with("unusable reply: tool `fetch`: at `variant`: expected one of Closed, Open; what it sent is not shown, because `Entry` can hold a `Secret`"),
-        "{error}"
-    );
+    let not_shown = |returns: &str| format!("; what it sent is not shown, because `{returns}` can hold a `Secret`");
+    for (returns, reply, problem) in [
+        ("Entry", json!({"variant": TEXT}), "at `variant`: expected one of Closed, Open"),
+        ("List<Login>", json!([{"name": "ana", "password": TEXT}]), "at `[0].password`: expected a type with a JSON form (`Secret` has none)"),
+        ("Scored", json!({"answer": {"value": null, "confidence": 0.5, (TEXT): 1}}), "inside `answer`: expected an object with `value` and `confidence`"),
+        ("Renamed", json!({"by-key": {(TEXT): "five"}, "password": null}), "inside `[\"by-key\"]`: expected Int"),
+        ("Map<String, Login>", json!({(TEXT): {"name": 7}}), "expected String"),
+    ] {
+        let error = ran(returns, reply.clone()).await.outcome.unwrap_err();
+        let wanted = format!("unusable reply: tool `fetch`: {problem}{}", not_shown(returns));
+        assert!(error.ends_with(&wanted), "{returns} {reply}: {error}");
+    }
 }
 
 /// The decoder passes over a field the type does not name, so such a reply
