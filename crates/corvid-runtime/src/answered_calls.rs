@@ -697,6 +697,31 @@ mod tests {
         assert_eq!(calls.sweep(later + MINUTE).unwrap(), 1);
     }
 
+    /// A server down for longer than the declared time comes back with a
+    /// call that was running when it went down. Its first sweep, as a
+    /// server starting runs it, keeps that the call stopped part way, and
+    /// a retry is told so; nothing runs twice under the key.
+    #[test]
+    fn an_outage_longer_than_the_declared_time_runs_nothing_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        let hour = 60 * MINUTE;
+        {
+            let before = AnsweredCalls::open(Some(&path), MINUTE).unwrap();
+            assert_eq!(before.arrive("ana", "pay", "k1", "h1", Some("run-1"), 0).unwrap(), Arrival::First);
+            before.still_running(&ana(), MINUTE).unwrap();
+            // The server goes down here, with the call running.
+        }
+        let after = AnsweredCalls::open(Some(&path), MINUTE).unwrap();
+        assert_eq!(after.sweep(hour).unwrap(), 0, "the call is judged, not forgotten");
+        assert_eq!(
+            after.arrive("ana", "pay", "k1", "h1", None, hour + 1).unwrap(),
+            Arrival::Answered(stopped_part_way(Some("run-1"))),
+            "the retry is told the first call stopped part way"
+        );
+        assert_eq!(after.arrive("ana", "pay", "k2", "h1", None, hour + 1).unwrap(), Arrival::First, "a new key runs the action");
+    }
+
     /// One arrival, made at `asked`, as a test of calls arriving at once
     /// reads it: `First`, `StillRunning`, `WaitedOut` for a call told the
     /// store was busy after waiting its whole turn (a disk too slow for
