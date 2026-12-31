@@ -753,14 +753,19 @@ fn cookie_left_unmarked_here(ctx: &mut crate::sign_in::context::AuthContext) -> 
 fn check_dev_sign_in(table: &RouteTable) -> ! {
     let env = |key: &str| std::env::var(key).ok();
     let listen = env("CORVID_DEV_SIGN_IN_LISTEN").unwrap_or_default();
-    if let Some(reason) = crate::sign_in::dev::refusal(&listen, env("CORVID_PUBLIC_URL").as_deref()) {
+    // The address it was told, and the one it was given for it: a name can
+    // stand for another machine's address than it says.
+    let bound = env("CORVID_DEV_SIGN_IN_BOUND");
+    let public_url = env("CORVID_PUBLIC_URL");
+    let refused = crate::sign_in::dev::refusal(&listen, public_url.as_deref()).or_else(|| crate::sign_in::dev::refusal(bound.as_deref()?, None));
+    if let Some(reason) = refused {
         say!("{reason}");
         super::process_end::end_process(1)
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
         let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
         let kept = ctx.dev_sign_in.as_ref().and_then(|dev| dev.kept_after_stop());
-        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), kept));
+        println!("{}", crate::sign_in::dev::warning(&bound.unwrap_or(listen), kept));
     }
     super::process_end::end_process(0)
 }
