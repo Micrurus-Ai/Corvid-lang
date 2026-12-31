@@ -1,4 +1,4 @@
-# A role that only reads can start a server
+# The start check finds a key for a role that only reads
 
 ## What it is
 
