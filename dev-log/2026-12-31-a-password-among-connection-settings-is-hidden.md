@@ -7,3 +7,5 @@ The first half of readiness item 835. The runtime finds the password of each add
 It is in the file `corvid build` writes into a generated server, so a built server's own process follows it too.
 
 **Left open:** a credential in an address's path. Nothing in its shape says it is one.
+
+**Tested.** On Linux: the rule's own cases, the runtime's 32 redaction tests and 10 on hidden secrets, and the two tests that search a server's log, which build a server with this file in it. **Not tested:** a real PostgreSQL failing with an address written so.
