@@ -28,6 +28,7 @@
 
 mod error_stream;
 mod printed;
+mod process_end;
 
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
@@ -50,12 +51,13 @@ pub extern "C" fn corvid_python_abi() -> u32 {
 }
 
 /// Sends what Python writes to `sys.stderr` to `writer` from now on, and
-/// says whether it does. The writer gets UTF-8 text and its length, may be
+/// says whether it does. A process with a writer is a server, so Python is
+/// also held to what it may do to one ([`process_end`]). The writer gets UTF-8 text and its length, may be
 /// called from any thread Python code runs on, and must not call Python.
 #[no_mangle]
 pub extern "C" fn corvid_python_write_errors_to(writer: error_stream::ErrorWriter) -> bool {
     printed::start_python();
-    error_stream::write_through(writer).is_ok()
+    process_end::hold_in_a_server().and_then(|()| error_stream::write_through(writer)).is_ok()
 }
 
 /// Handles one JSON request; the reply must be released with
