@@ -127,15 +127,21 @@ pub fn connect_failure(error: &tokio_postgres::Error, tls: bool) -> String {
 pub(super) const NUL_IN_TEXT: &str =
     r#"a NUL character (the character with the number 0), which PostgreSQL does not take; take it out first, with `text.replace("\0", "")`"#;
 
+/// Whether PostgreSQL's failure is of a NUL character. It gives both codes
+/// for other characters too, such as an emoji for a database that is not
+/// kept in UTF-8, so the character is looked for as well.
+fn is_of_a_nul(code: &tokio_postgres::error::SqlState, message: &str, detail: Option<&str>) -> bool {
+    use tokio_postgres::error::SqlState;
+    (code == &SqlState::CHARACTER_NOT_IN_REPERTOIRE && message.ends_with(": 0x00"))
+        || (code == &SqlState::UNTRANSLATABLE_CHARACTER && detail.is_some_and(|detail| detail.contains(r"\u0000")))
+}
+
 /// A failed statement. The SQL is Corvid's own and every value is a
 /// bound parameter, so the message names the cause, never the values.
 fn statement_error(error: tokio_postgres::Error) -> RuntimeError {
     // Text a query compares with, or text inside a value stored as JSON:
     // a write to a text column is refused before it is sent, by its name.
-    use tokio_postgres::error::SqlState;
-    if error.as_db_error().is_some_and(|db| {
-        (db.code() == &SqlState::CHARACTER_NOT_IN_REPERTOIRE && db.message().contains("0x00")) || db.code() == &SqlState::UNTRANSLATABLE_CHARACTER
-    }) {
+    if error.as_db_error().is_some_and(|db| is_of_a_nul(db.code(), db.message(), db.detail())) {
         return RuntimeError::Other(format!("a text given to the database holds {NUL_IN_TEXT}"));
     }
     let detail = crate::library_error::message(&error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string()));
@@ -275,6 +281,17 @@ mod tls_tests {
 #[cfg(test)]
 mod nul_tests {
     use super::*;
+    use tokio_postgres::error::SqlState;
+
+    #[test]
+    fn only_a_nul_is_told_as_one() {
+        assert!(is_of_a_nul(&SqlState::CHARACTER_NOT_IN_REPERTOIRE, "invalid byte sequence for encoding \"UTF8\": 0x00", None));
+        assert!(is_of_a_nul(&SqlState::UNTRANSLATABLE_CHARACTER, "unsupported Unicode escape sequence", Some(r"\u0000 cannot be converted to text.")));
+        // Text a database kept in LATIN1 has no character for.
+        let emoji = "character with byte sequence 0xf0 0x9f 0x98 0x80 in encoding \"UTF8\" has no equivalent in encoding \"LATIN1\"";
+        assert!(!is_of_a_nul(&SqlState::UNTRANSLATABLE_CHARACTER, emoji, None));
+        assert!(!is_of_a_nul(&SqlState::CHARACTER_NOT_IN_REPERTOIRE, "invalid byte sequence for encoding \"UTF8\": 0xc3 0x28", None));
+    }
 
     /// A query that compares with such text, and a value stored as JSON that
     /// holds it, fail in words, on a real server.
