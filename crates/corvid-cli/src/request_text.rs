@@ -77,7 +77,14 @@ pub(crate) fn field_refused(
     why: Why,
     label: Option<&str>,
 ) -> Refused {
-    let raw = given.get(name).and_then(|texts| texts.first()).map(String::as_str);
+    // A list is refused for one of its items, and that is the one shown.
+    let item = match ty {
+        Type::List(item) => Some(item.as_ref()),
+        _ => None,
+    };
+    let raw = given.get(name).and_then(|texts| {
+        corvid_public_json::request_text::refused_text(texts, item.is_some(), |text| item.is_some_and(|item| coerce_str_to_value(text, item, types_by_id).is_ok()))
+    });
     Refused::text_refused(sent, name, why, raw, &corvid_public_json::text_type_name(ty, types_by_id), label)
 }
 
