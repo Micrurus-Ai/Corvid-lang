@@ -35,6 +35,7 @@ mod passwords;
 mod signatures;
 mod parameter_refinements;
 mod mock_targets;
+mod operations_as_tools;
 mod test_callers;
 mod refusal_pages;
 mod action_files;

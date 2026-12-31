@@ -1088,29 +1088,11 @@ impl<'a> CostAnalyzer<'a> {
         let bounded = |node: CostTreeNode| (node, true);
         match kind {
             corvid_resolve::DeclKind::Tool => {
-                if let Some(tool) = find_tool(self.file, name) {
-                    return Some(bounded(effect_node_for_decl(
-                        &tool.name.name,
-                        CostNodeKind::Tool,
-                        &tool.effect_row,
-                        tool.effect,
-                        self.registry,
-                        span,
-                    )));
-                }
-                // A connector `operation` also resolves as a Tool but
-                // lives inside `Decl::Connector` (slice 52g-3a), so
-                // `find_tool` misses it. Costing it here is what keeps
-                // `@budget` sound for connector-using programs.
-                let op = find_connector_operation(self.file, name)?;
-                let node = effect_node_for_decl(
-                    &op.name.name,
-                    CostNodeKind::Tool,
-                    &op.effect_row,
-                    op.effect,
-                    self.registry,
-                    span,
-                );
+                let tool = find_tool(self.file, name)?;
+                let node = effect_node_for_decl(name, CostNodeKind::Tool, tool.effect_row, tool.effect, self.registry, span);
+                let Some(op) = find_connector_operation(self.file, name) else {
+                    return Some(bounded(node));
+                };
                 // What the budget must cover is the number of REQUESTS the
                 // worst case actually sends, which is two independent
                 // multipliers.

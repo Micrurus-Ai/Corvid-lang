@@ -113,3 +113,25 @@ fn one_module_imported_by_two_files_is_one_declaration() {
     let found = errors(main, &[("web", module("web", "fetch", "read")), ("more", more)]);
     assert_eq!(found, Vec::<String>::new());
 }
+
+/// What an imported agent does through a connector's operation counts
+/// against the caller's own promise, as through a tool.
+#[test]
+fn an_imported_agent_that_calls_an_irreversible_operation_is_not_reversible() {
+    let lasting = "effect http_read:
+    cost: 1.0
+    reversible: false
+    trust: autonomous
+
+";
+    let web = module("web", "fetch", "read").replace(EFFECT, lasting);
+    let main = "import \"./web\" use read
+
+@reversible
+agent main(url: String) -> String:
+    return read(url)
+";
+    let found = errors(main, &[("web", web)]);
+    assert!(found.iter().any(|error| error.starts_with("[E0250]")), "{found:#?}");
+    assert_eq!(errors(main, &[("web", module("web", "fetch", "read"))]), Vec::<String>::new(), "one that can be undone is allowed");
+}

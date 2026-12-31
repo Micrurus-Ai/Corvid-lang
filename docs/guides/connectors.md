@@ -140,7 +140,7 @@ corvid connectors oauth rotate gmail --token-id inbox --out gmail-tokens.json
 
 No token or secret is taken as an argument, where other users of the
 computer could see it in the list of running programs, and none is
-printed. Without `--out` the command refuses before it asks the
+printed. Without `--out`, or when that file cannot be written, the command refuses before it asks the
 provider for anything. The older form, which took the tokens and the
 secret as `--access-token`, `--refresh-token` and `--client-secret` and
 printed the new pair, still works with a warning and will be removed.
