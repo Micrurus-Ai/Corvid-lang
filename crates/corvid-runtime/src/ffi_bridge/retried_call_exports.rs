@@ -57,7 +57,14 @@ pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw
         Ok(calls) => std::sync::Arc::new(calls),
         Err(problem) => refuse(action, problem.into()),
     };
-    match calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now_ms()) {
+    let now = now_ms();
+    // Answers past their declared time are forgotten first. The store is a
+    // file that outlives the server, so nothing else would: it would grow
+    // without end and keep an action's answer longer than the source says.
+    // A sweep that finds the store busy is left to the next call; the call
+    // itself is not held to it.
+    let _ = calls.sweep(now);
+    match calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now) {
         Ok(Admitted::First(call)) => {
             eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default());
             say_still_running(calls, call);
