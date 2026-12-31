@@ -25,7 +25,7 @@ impl DatabaseFile {
     /// an in-memory database (`:memory:`, or empty for a temporary one)
     /// and a `file:` address, which SQLite reads itself.
     pub(crate) fn of(location: &str) -> Option<Self> {
-        if location.is_empty() || location == ":memory:" || location.starts_with("file:") {
+        if starts_empty(location) || location.starts_with("file:") {
             return None;
         }
         let path = Path::new(location);
@@ -49,6 +49,13 @@ impl DatabaseFile {
     pub(crate) fn said(&self) -> String {
         said(&self.location, &self.full, self.read_from.as_deref(), self.exists())
     }
+}
+
+/// Whether `location` is a SQLite database that is made empty each time it is
+/// opened and is gone when it is closed: in memory (`:memory:`), or a
+/// temporary one (an empty location).
+pub(crate) fn starts_empty(location: &str) -> bool {
+    location.is_empty() || location == ":memory:"
 }
 
 fn said(location: &str, full: &Path, read_from: Option<&Path>, exists: bool) -> String {
