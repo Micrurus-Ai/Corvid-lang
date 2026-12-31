@@ -170,10 +170,11 @@ impl Board {
         self.rows("SELECT \"shelf\", \"title\", \"revision\" FROM \"Shelf\" ORDER BY \"shelf\"").await
     }
 
-    /// The operations `job`'s record in the database holds, as their
+    /// The operations `job`'s record in the database holds (kept under its
+    /// queue's identity and its number), as their
     /// labels name them (`table:Entry.add`), in label order.
     async fn recorded(&self, job: &Job) -> Vec<String> {
-        let labels = self.rows(&format!("SELECT \"label\" FROM \"{RECORDS}\" WHERE \"job\" = '{}' ORDER BY \"label\"", job.id)).await;
+        let labels = self.rows(&format!("SELECT \"label\" FROM \"{RECORDS}\" WHERE \"job\" LIKE '%/{}' ORDER BY \"label\"", job.id)).await;
         labels.iter().map(|label| label.split('/').nth(1).unwrap_or_default().to_string()).collect()
     }
 
@@ -498,4 +499,49 @@ async fn a_built_program_killed_after_its_write_leaves_a_row_the_retry_does_not_
     let finished = text(run_ir_with_runtime(&board.ir, None, vec![], &job.bind(runtime)).await.expect("the job runs again"));
     assert_eq!(finished, "entry 1");
     assert_eq!(board.entries().await, ["1 milk 1"]);
+}
+
+/// Two queues, each with a first job that writes the same row: both rows
+/// are written. A queue numbers its jobs from one, and the second queue's
+/// `job_1` once found the first one's record and wrote nothing, as after a
+/// queue's file was made again beside a database that was kept.
+#[tokio::test]
+async fn the_first_job_of_another_queue_makes_its_own_write() {
+    for database in TestDatabase::every_engine().await {
+        let board = Board::on(database, ADD).await;
+        for (queue, entry) in [(1, "entry 1 r1"), (2, "entry 2 r1")] {
+            let job = Job::new();
+            assert_eq!(job.id, "job_1", "each queue numbers its own jobs");
+            let attempts = Arc::new(AtomicUsize::new(1));
+            let said = run_ir_with_runtime(&board.ir, None, vec![], &job.bind(with_answer(Runtime::builder(), &attempts).build())).await.expect("the job runs");
+            assert_eq!(said, Value::String(entry.into()), "queue {queue}");
+        }
+        assert_eq!(board.rows("SELECT id, text FROM \"Entry\" ORDER BY id").await, ["1 milk", "2 milk"]);
+    }
+}
+
+/// A job stopped after its write by a release that recorded it under the
+/// job's number alone, and run again by this one: the row is still written
+/// once.
+#[tokio::test]
+async fn a_job_recorded_by_an_earlier_release_still_writes_once() {
+    let board = Board::sqlite(ADD).await;
+    let path = board.dir.path().join("queue.sqlite");
+    let job = Job::at(&path);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let first = run_ir_with_runtime(&board.ir, None, vec![], &job.bind(with_answer(Runtime::builder(), &attempts).build())).await;
+    assert!(first.is_err(), "the step after the write fails the first time");
+    // As the earlier release left both files: no identity, and its record
+    // under the number.
+    let Job { queue, id } = job;
+    drop(queue);
+    rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE queue_identity").unwrap();
+    let TestDatabase::Sqlite { path: rows, .. } = &board.database else { panic!("a SQLite board") };
+    let renamed = rusqlite::Connection::open(rows).unwrap().execute(&format!("UPDATE {RECORDS} SET job = ?1"), [&id]).unwrap();
+    assert_eq!(renamed, 1, "one write was recorded");
+
+    let job = Job { queue: Arc::new(DurableQueueRuntime::open(&path).unwrap()), id };
+    let said = run_ir_with_runtime(&board.ir, None, vec![], &job.bind(with_answer(Runtime::builder(), &attempts).build())).await.expect("the job resumes");
+    assert_eq!(said, Value::String("entry 1 r1".into()));
+    assert_eq!(board.rows("SELECT id, text FROM \"Entry\" ORDER BY id").await, ["1 milk"]);
 }
