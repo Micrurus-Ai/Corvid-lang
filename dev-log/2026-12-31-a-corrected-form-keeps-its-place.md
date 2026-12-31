@@ -16,7 +16,7 @@ Found in the reviews of #1484 and #1150.
 
 ## Tested
 
-@@GATE@@
+Nothing on this branch has been built or run on a server. The focus and the half-typed number were tried in Chrome on a page made for it. See `docs/proposals/a-page-with-no-form-left-says-done.md`.
 
 ## Not tested
 
