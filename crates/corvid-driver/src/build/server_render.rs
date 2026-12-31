@@ -432,6 +432,21 @@ macro_rules! say {{
     }};
 }}
 
+/// Each line `stream` holds until it ends, read as text whatever its bytes
+/// are. A line that is not UTF-8, as a program Python started may write, is
+/// a line like any other: `BufRead::lines` answers it with an error, and a
+/// reader that stopped there would lose every line after it.
+#[allow(dead_code)]
+fn each_line(stream: impl std::io::Read, mut read: impl FnMut(&str)) {{
+    use std::io::BufRead;
+    let mut stream = std::io::BufReader::new(stream);
+    let mut line = Vec::new();
+    while matches!(stream.read_until(b'\n', &mut line), Ok(taken) if taken > 0) {{
+        read(String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']));
+        line.clear();
+    }}
+}}
+
 fn log_said(line: &str) {{
     let line = library_error::address_passwords_redacted(line).unwrap_or_else(|| line.to_string());
     eprintln!("{{}}", environment_secrets_hidden(line));
