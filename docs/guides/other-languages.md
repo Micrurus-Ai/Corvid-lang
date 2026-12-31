@@ -95,6 +95,8 @@ client.buy(ticket, retry_key=key)
 
 The action runs once, and both calls get its answer. Make a new key for each thing the person asks for. An action that needs no sign-in, or that answers a stream, takes no key, so its method has no place for one.
 
+An action does not take a file yet, so an action that needs one has no method in either client, and the command that writes the client names it. Take the file in a route, with `body Upload<Format>`; the route can call the action.
+
 A parameter whose name is a word of TypeScript gets an underscore: `new` is written `new_` in the call, as `class` is `class_` in Python. So does an action named as a method the client already has, such as `client`. What is sent keeps the name in your program. A record keeps its name in `types.ts`, even `Page` or `Promise`; only one named as a type of TypeScript's own, such as `string`, is written `string_`.
 
 ## Let an assistant use your app
