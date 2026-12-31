@@ -611,6 +611,27 @@ fn freeze_held_runs(server: u32, deciding: &std::sync::atomic::AtomicBool, froze
 }
 
 #[cfg(unix)]
+/// While `calling`, freeze each process the server starts after `before`
+/// that has lived half a second, with the processes it starts: the runner
+/// of a slow call, which then cannot stop itself at its limit.
+fn freeze_new_runners(server: u32, before: &[u32], calling: &std::sync::atomic::AtomicBool, frozen: &std::sync::Mutex<Vec<u32>>) {
+    let mut first_seen = std::collections::HashMap::<u32, Instant>::new();
+    while calling.load(std::sync::atomic::Ordering::Acquire) {
+        for runner in children_of(server).into_iter().filter(|pid| !before.contains(pid)) {
+            let seen = *first_seen.entry(runner).or_insert_with(Instant::now);
+            if seen.elapsed() >= Duration::from_millis(500) && !frozen.lock().unwrap().contains(&runner) {
+                let family: Vec<u32> = std::iter::once(runner).chain(children_of(runner)).collect();
+                for pid in family {
+                    let _ = Command::new("kill").args(["-STOP", &pid.to_string()]).status();
+                    frozen.lock().unwrap().push(pid);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
 fn children_of(pid: u32) -> Vec<u32> {
     let out = Command::new("pgrep").args(["-P", &pid.to_string()]).output().unwrap();
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse().ok()).collect()
@@ -657,6 +678,36 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
         assert_eq!((told.status, &result["isError"], &result["content"][0]["text"], &result["structuredContent"]), (200, &json!(true), &json!(LATE), &failed()), "{server:?}: {told:?}");
         recorded("an assistant");
     }
+}
+
+/// A built server that stops a runner itself, because the runner did not
+/// stop at its limit, keeps the late answer for the call's key as the runner
+/// would have kept it. Before, nothing ended the key's claim, so a retry was
+/// told the first call was still running when it was already stopped. The
+/// runner is frozen so that it cannot stop itself, every time.
+#[cfg(unix)]
+#[test]
+fn a_runner_the_built_server_stops_leaves_its_late_answer_for_a_retry() {
+    let desk = Desk::open(Server::Built);
+    let keyed = serve_support::with(&desk.helper, ("Idempotency-Key", "frozen-1"));
+    let frozen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+    let calling = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let freezer = {
+        let (frozen, calling, server_pid) = (frozen.clone(), calling.clone(), desk.child.id());
+        let before = children_of(server_pid);
+        std::thread::spawn(move || freeze_new_runners(server_pid, &before, &calling, &frozen))
+    };
+    let answered = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
+    calling.store(false, std::sync::atomic::Ordering::Release);
+    freezer.join().unwrap();
+    let frozen = frozen.lock().unwrap().clone();
+    assert!(!frozen.is_empty(), "the call's run was never seen to freeze it");
+    for pid in frozen {
+        assert!(!alive(pid), "the frozen run {pid} was left running");
+    }
+    answered.is_late("a frozen action");
+    let again = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
+    assert_eq!((again.status, &again.body, again.header("idempotent-replayed")), (504, &failed(), Some("true")), "{again:?}");
 }
 
 #[test]

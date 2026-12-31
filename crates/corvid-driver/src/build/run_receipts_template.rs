@@ -360,7 +360,7 @@ mod runs {
                 Some(status) => (status, kept(out.stdout.trim().as_bytes())),
                 None => (500, failure("handler_failed", HANDLER_FAILED_DETAIL)),
             },
-            Err(HandlerError::TimedOut(_)) | Err(HandlerError::CallerLeft(_)) | Err(HandlerError::Spawn(_)) => (500, failure("handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL)),
+            Err(HandlerError::TimedOut { .. }) | Err(HandlerError::CallerLeft(_)) | Err(HandlerError::Spawn(_)) => (500, failure("handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL)),
         }
     }
 

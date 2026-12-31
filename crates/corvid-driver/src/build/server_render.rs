@@ -1427,7 +1427,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<BrowserEnvelope>(out.stdout.trim()).map(Some).map_err(|error| error.to_string()),
         Ok(out) if out.status_success => Ok(None),
         Ok(out) => Err(out.failure()),
-        Err(HandlerError::TimedOut(_)) => Err("the runner did not answer in time".to_string()),
+        Err(HandlerError::TimedOut {{ .. }}) => Err("the runner did not answer in time".to_string()),
         Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
@@ -2143,12 +2143,18 @@ async fn handle_app(
     // names it, whatever the answer.
     let run = match &output {{
         Ok(out) => out.run.clone(),
-        Err(HandlerError::TimedOut(run)) | Err(HandlerError::CallerLeft(run)) => run.clone(),
+        Err(HandlerError::TimedOut {{ run, .. }}) | Err(HandlerError::CallerLeft(run)) => run.clone(),
         Err(HandlerError::Spawn(_)) => None,
     }};
     let returned_error = output.as_ref().ok().and_then(|out| out.returned_error);
     let returned_refusal = output.as_ref().is_ok_and(|out| out.returned_refusal);
-    let keep = output.as_ref().ok().and_then(|out| out.keep.clone());
+    // A run the server stopped at its limit names its call too: its caller
+    // is answered late, and that answer is kept for its retries.
+    let keep = match &output {{
+        Ok(out) => out.keep.clone(),
+        Err(HandlerError::TimedOut {{ keep, .. }}) => keep.clone(),
+        Err(_) => None,
+    }};
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
@@ -2208,7 +2214,7 @@ async fn handle_app(
         }}
         // Past its limit: answered in the one shape of a failure, with
         // the sentence its run was ended with.
-        Err(HandlerError::TimedOut(_)) => {{
+        Err(HandlerError::TimedOut {{ .. }}) => {{
             let (code, detail) = limit.late();
             error_response(state, LATE_STATUS, &method_text, &path, code, &detail, request_id, started)
         }}
@@ -2831,7 +2837,7 @@ fn runner_response(state: AppState, method_text: String, path: String, request_i
             return complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started);
         }}
         Ok(out) => Err(out.failure()),
-        Err(HandlerError::TimedOut(_)) => {{
+        Err(HandlerError::TimedOut {{ .. }}) => {{
             let (code, detail) = WIDEST_LIMIT.late();
             return error_response(state, LATE_STATUS, &method_text, &path, code, &detail, request_id, started);
         }}
@@ -3316,8 +3322,11 @@ async fn fixed_path_refused(State(state): State<AppState>, method: Method, uri: 
 
 enum HandlerError {{
     Spawn(String),
-    /// The handler ran past its time; the run it announced, if any.
-    TimedOut(Option<String>),
+    /// The handler ran past its time and was stopped: the run it announced,
+    /// if any, and the call whose answer is kept for its retries, if it
+    /// named one, so the late answer its caller gets is kept as a runner
+    /// that stopped itself would have kept it.
+    TimedOut {{ run: Option<String>, keep: Option<String> }},
     /// The caller went away while a call it made was running, and the
     /// runner was stopped; the run it announced, if any. Nobody is
     /// answered.
@@ -3558,7 +3567,7 @@ fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio
     }};
     let timeout = limit.wait();
     if timeout.is_some_and(|timeout| timeout.is_zero()) {{
-        return Err(HandlerError::TimedOut(None));
+        return Err(HandlerError::TimedOut {{ run: None, keep: None }});
     }}
     let mut command = handler_command().map_err(|err| HandlerError::Spawn(err.to_string()))?;
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -3801,7 +3810,7 @@ fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio
                     if let Some(id) = activity.lock().unwrap().take() {{
                         end_activity(&id, &limit.late().1);
                     }}
-                    return Err(HandlerError::TimedOut(run));
+                    return Err(HandlerError::TimedOut {{ run, keep: keep.lock().unwrap().take() }});
                 }}
                 std::thread::sleep(Duration::from_millis(5));
             }}
