@@ -274,10 +274,16 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
         }
         // A local first bound in a nested block is known here by the type
         // that block ends with; the checker holds it the same on every
-        // path that binds it.
+        // path that binds it. Nothing outside this block bound it, so it
+        // is first bound here too: a later binding of another type renames
+        // its earlier bindings, in the nested block as well, and keeps the
+        // name's own local for a read after this block.
         for block_ended in ended {
             for (local, ty) in block_ended {
-                known.entry(local).or_insert(Known { ty, outer: false, across_a_loop: false });
+                if let std::collections::hash_map::Entry::Vacant(entry) = known.entry(local) {
+                    entry.insert(Known { ty, outer: false, across_a_loop: false });
+                    first_bound_here.insert(local);
+                }
             }
         }
         // A local a nested block gave another type, read after that block
