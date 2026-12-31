@@ -1792,8 +1792,42 @@ server board:
     // A built server answers retried calls once, as `corvid serve` does.
     assert!(!said.contains("retries answered for"), "a program that keeps answers for retries is served: {said}");
     assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
+    // What `corvid serve` runs is pointed to it.
+    let follow = said.split("[E1002]").find(|refusal| refusal.contains("action `follow`")).expect("follow is refused");
+    assert!(follow.contains("serve it with `corvid serve`, which runs it as written"), "{follow}");
     assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");
     assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");
+}
+
+/// Neither server takes a file in an action yet, so a program whose
+/// action does is refused by name, with the sentence the checker and the
+/// built server share, not with an internal error, and is not sent to
+/// `corvid serve`, which does not take it either.
+#[test]
+fn an_action_that_takes_a_file_is_refused_by_name() {
+    let source = r#"
+type Scan:
+    @upload(max_bytes: 32, mime: "text/csv")
+    sheet: Upload<Csv>
+
+action scan(new: Scan) -> Int requires anyone:
+    return new.sheet.size()
+
+traces: none
+
+server files:
+    timeout: 30s
+    route GET "/hooks" -> json String:
+        return "ok"
+"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = write_program(dir.path(), source);
+    let out = build_server(dir.path(), &path);
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "the build should refuse: {said}");
+    assert!(said.contains("an action does not take a file on either server yet; a route that takes `body Upload<Format>` does"), "{said}");
+    assert!(!said.contains("internal compiler error"), "{said}");
+    assert!(!said.contains("corvid serve"), "{said}");
 }
 
 /// A built server serves a `live` route that lets anyone watch. One that
