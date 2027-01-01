@@ -39,9 +39,9 @@ use super::{compile_to_ir_with_config_at_path, load_corvid_config_for, run_ir_wi
 ///
 /// The caller-supplied `base_builder` is expected to already carry
 /// the real LLM adapters, approver, and any tool registrations the
-/// host wants honored during the fresh run. This helper only layers
-/// `.trace_to(emit_dir)` on top; the runtime flushes the trace when
-/// dropped.
+/// host wants honored during the fresh run. This helper adds where the
+/// trace is written and the program it names; the runtime flushes the
+/// trace when dropped.
 ///
 /// Errors: trace load / schema check failure, missing
 /// `RunStarted` event, source compile failure, agent-name-not-found
@@ -115,8 +115,11 @@ pub async fn run_fresh_from_source_async(
         format!("failed to create promote emit directory `{}`", emit_dir.display())
     })?;
 
-    // Layer trace_to onto the caller's builder and build.
-    let runtime = base_builder.trace_to(emit_dir).build();
+    // The new trace takes the place of the one at `trace_path`, so it names
+    // its program by the way from there, not from `emit_dir`.
+    let trace_folder = trace_path.parent().unwrap_or_else(|| Path::new(""));
+    let named = super::source_for_trace(source_path, trace_folder);
+    let runtime = base_builder.trace_to(emit_dir).trace_source(Some(named)).build();
 
     let _run_result = run_ir_with_runtime(&ir, Some(&agent_name), args, &runtime).await;
 

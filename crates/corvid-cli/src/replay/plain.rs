@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use corvid_driver::{run_replay_from_source, ReplayMode};
 use corvid_trace_schema::TraceEvent;
 
@@ -42,25 +42,28 @@ pub(super) fn resolve_source_path(
     if let Some(source) = source {
         return Ok(source.to_path_buf());
     }
+    let Some(named) = source_named_in(trace, events) else {
+        anyhow::bail!(
+            "this trace does not name the program it is a run of, so say which: `corvid replay {} --source <FILE>`. A trace made by `corvid run` or `corvid serve` names it; this one was made another way or by an older Corvid.",
+            trace.display()
+        );
+    };
+    Ok(named)
+}
+
+/// The program a trace's header names, read from the trace file's
+/// directory when it is not absolute.
+pub(crate) fn source_named_in(trace: &Path, events: &[TraceEvent]) -> Option<PathBuf> {
     let recorded = events.iter().find_map(|event| match event {
         TraceEvent::SchemaHeader {
             source_path: Some(path),
             ..
         } => Some(path.as_str()),
         _ => None,
-    });
-    let Some(recorded) = recorded else {
-        anyhow::bail!(
-            "this trace does not name the program it is a run of, so say which: `corvid replay {} --source <FILE>`. A trace made by `corvid run` or `corvid serve` names it; this one was made another way or by an older Corvid.",
-            trace.display()
-        );
-    };
+    })?;
     let path = PathBuf::from(recorded);
     if path.is_absolute() {
-        return Ok(path);
+        return Some(path);
     }
-    let parent = trace
-        .parent()
-        .with_context(|| format!("trace `{}` has no parent directory", trace.display()))?;
-    Ok(parent.join(path))
+    Some(trace.parent()?.join(path))
 }
