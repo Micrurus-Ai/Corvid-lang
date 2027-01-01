@@ -106,10 +106,7 @@ impl<'a> Checker<'a> {
                     });
                     let is_declared = imported.is_some_and(|module| module.resolved.symbols.lookup_def(&name).is_some());
                     let variant_of = imported.and_then(|module| {
-                        module.file.decls.iter().find_map(|decl| match decl {
-                            Decl::Type(ty) if ty.variants.iter().any(|variant| variant.name.name == name) => Some(ty.name.name.clone()),
-                            _ => None,
-                        })
+                        super::sum_variants::sum_type_with_variant(module, &name).map(|(ty, _)| ty.name.name.clone())
                     });
                     let kind = if is_table {
                         TypeErrorKind::ImportedNameIsATable { module: module_label.clone(), name }

@@ -22,6 +22,15 @@ pub(super) struct VariantOf<'a> {
     pub module: Option<&'a ResolvedModule>,
 }
 
+/// The sum type `module` declares with a variant called `name`, public or
+/// not, and the variant's index.
+pub(super) fn sum_type_with_variant<'m>(module: &'m ResolvedModule, name: &str) -> Option<(&'m TypeDecl, usize)> {
+    module.file.decls.iter().find_map(|decl| match decl {
+        Decl::Type(ty) => ty.variants.iter().position(|variant| variant.name.name == name).map(|index| (ty, index)),
+        _ => None,
+    })
+}
+
 impl<'a> Checker<'a> {
     /// The declaration behind a record or sum type `ty`, and the module
     /// that declares it (`None` for this file).
@@ -94,10 +103,7 @@ impl<'a> Checker<'a> {
     /// variant called `name`, public or not, and the variant's index.
     pub(super) fn type_declaring_variant(&self, alias: &str, name: &str) -> Option<(&'a ResolvedModule, &'a TypeDecl, usize)> {
         let module = self.module_resolution?.modules.get(alias)?;
-        module.file.decls.iter().find_map(|decl| match decl {
-            Decl::Type(ty) => ty.variants.iter().position(|variant| variant.name.name == name).map(|index| (module, ty, index)),
-            _ => None,
-        })
+        sum_type_with_variant(module, name).map(|(ty, index)| (module, ty, index))
     }
 
     /// `lib.Red`: the variant `name` of a public sum type the module
