@@ -7,6 +7,8 @@
 //! recorded into every scope open, and the first budget passed, outermost
 //! first, stops the program (`observation_handles::record_llm_usage`).
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 /// Turns on stopping the program when a spend passes a budget. A native
 /// binary's `main` calls it; a library does not.
 #[no_mangle]
@@ -30,6 +32,7 @@ pub extern "C" fn corvid_budget_scope_begin(bound: f64) {
 /// `bound` must be a live Corvid string, as a compiled literal is.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_budget_scope_begin_text(bound: crate::abi::CorvidString) {
+    // SAFETY: the caller promises `bound` is a live Corvid string.
     crate::observation_handles::begin_budget_scope_exact(unsafe { compiled_amount(&bound) });
 }
 
@@ -38,6 +41,7 @@ pub unsafe extern "C" fn corvid_budget_scope_begin_text(bound: crate::abi::Corvi
 /// # Safety
 /// `text` must be a live Corvid string.
 pub(crate) unsafe fn compiled_amount(text: &crate::abi::CorvidString) -> corvid_decimal::Decimal {
+    // SAFETY: the caller promises `text` is a live Corvid string.
     let text = unsafe { super::borrow_corvid_string(text) };
     corvid_decimal::Decimal::parse(text)
         .unwrap_or_else(|error| panic!("a compiled `@budget` amount `{text}` is not an amount ({error}); this is a compiler bug"))

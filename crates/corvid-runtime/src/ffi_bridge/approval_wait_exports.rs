@@ -11,6 +11,8 @@
 //! A request with no verified caller has nobody to queue for. Its
 //! `approve` is refused, and it is answered `403 approval_required`.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -79,11 +81,14 @@ static HELD_ARGUMENTS: Mutex<Vec<HeldArgument>> = Mutex::new(Vec::new());
 /// per argument, in order, before the handler runs.
 ///
 /// # Safety
-/// `plan`, `plan_len` and `typeinfos` describe the type of `value`.
+/// `value` must be a live value, and `plan`, `plan_len` and `typeinfos`
+/// describe its type, as for `corvid_json_decode_typed`.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_hold_argument(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const std::ffi::c_void) -> i64 {
+    // SAFETY: the caller promises a live `value` and a plan of its type.
     let json = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("an argument of a request that can wait for approval has no public JSON form: {reason}")));
+    // SAFETY: as above.
     let upload = unsafe { super::typed_json::plan_reads_an_upload(plan, plan_len) };
     HELD_ARGUMENTS.lock().unwrap().push(HeldArgument { json, upload });
     0

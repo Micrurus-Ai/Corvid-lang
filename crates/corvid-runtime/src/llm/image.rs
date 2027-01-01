@@ -86,6 +86,23 @@ impl PromptImage {
         }
     }
 
+    /// Every image the arguments of a call hold, in order. An argument is
+    /// known for one by its shape, as a trace holds it.
+    pub fn each_in_arguments(args: &[serde_json::Value]) -> Vec<Self> {
+        args.iter()
+            .flat_map(|argument| match argument {
+                serde_json::Value::Array(items) => Self::each_in_arguments(items),
+                serde_json::Value::Object(fields) if fields.len() == 2 => serde_json::from_value(argument.clone()).into_iter().collect(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    /// The SHA-256 of the image's file, as `sha256sum` writes it.
+    pub fn sha256_hex(&self) -> Option<String> {
+        Some(corvid_models::sha256_hex(&STANDARD.decode(&self.data_base64).ok()?))
+    }
+
     /// What stands in the prompt's text for an argument that holds images:
     /// `[image]` for each, `null` for one that was left out, as any
     /// absent value reads, and `[]` for an empty list.

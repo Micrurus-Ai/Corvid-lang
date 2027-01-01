@@ -14,6 +14,8 @@
 //! says whether any thread is in one, so compiled code outside every rule
 //! tests one word and goes on.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -86,7 +88,10 @@ pub(crate) fn answering_when_spent<R>(answer: fn(&str) -> !, check: impl FnOnce(
 /// record code generation wrote (`StopPlace::at`).
 #[no_mangle]
 pub unsafe extern "C" fn corvid_rule_begin(slot: CorvidString, rule: CorvidString, place: i64) {
+    // SAFETY: the caller promises `slot` and `rule` are live Corvid strings.
     let (slot, rule) = unsafe { (borrow_corvid_string(&slot).to_string(), borrow_corvid_string(&rule).to_string()) };
+    // SAFETY: the caller promises `place` is 0 or a record code generation
+    // wrote.
     begin_at(slot, rule, unsafe { super::stop_place::StopPlace::at(place) });
 }
 

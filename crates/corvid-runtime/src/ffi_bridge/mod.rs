@@ -39,6 +39,8 @@
 //! runtimes mid-roadmap.
 
 #![allow(unsafe_code)]
+// Every file under the bridge says why each `unsafe` block is sound.
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use crate::abi::CorvidString;
 use crate::errors::RuntimeError;

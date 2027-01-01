@@ -14,6 +14,8 @@
 //! as the interpreter does. The cancel arrives as the line [`CANCEL_LINE`]
 //! on standard input, which the server keeps open after the call's body.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use crate::run_progress::{ProgressSnapshot, RunProgress};
 use crate::run_receipts::{progress_line, CANCEL_LINE, PROGRESS_LINE};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};

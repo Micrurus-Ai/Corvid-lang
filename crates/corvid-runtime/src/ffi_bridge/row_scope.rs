@@ -11,6 +11,8 @@
 //! it through [`crate::row_not_shown::record`], the one function the
 //! interpreter records a row with.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use crate::abi::CorvidString;
 use std::cell::RefCell;
 
@@ -39,6 +41,7 @@ pub(crate) fn in_row_scope() -> bool {
 /// `calc` must be a live Corvid String.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_row_scope_begin(position: i64, of: i64, calc: CorvidString) {
+    // SAFETY: the caller promises `calc` is a live Corvid string.
     let calc = unsafe { super::strings::borrow_corvid_string(&calc) }.to_string();
     let row = Row { position: usize::try_from(position).unwrap_or(0), of: usize::try_from(of).unwrap_or(0), calc };
     ROWS.with(|rows| rows.borrow_mut().push(row));

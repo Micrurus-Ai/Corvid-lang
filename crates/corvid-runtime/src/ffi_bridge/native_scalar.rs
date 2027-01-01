@@ -8,6 +8,8 @@
 //! operands through [`canonical`] and stop with [`runtime_trap`] the way
 //! the interpreter's `InterpErrorKind::Arithmetic` trap stops a run.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::strings::borrow_corvid_string;
 use crate::abi::CorvidString;
 use std::fmt::Display;
@@ -29,6 +31,7 @@ pub(super) unsafe fn canonical<T, E: Display>(
     what: &str,
     parse: impl FnOnce(&str) -> Result<T, E>,
 ) -> T {
+    // SAFETY: the caller promises `value` is a live Corvid string.
     let text = unsafe { borrow_corvid_string(value) };
     parse(text).unwrap_or_else(|error| {
         // Every native value of these types is canonical text written by
