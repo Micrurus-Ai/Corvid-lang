@@ -631,7 +631,8 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn check_approve(&mut self, action: &Expr) {
-        if let Expr::Call { callee, args, .. } = action {
+        if let Expr::Call { callee, args, span } = action {
+            self.call_being_checked = *span;
             if let Expr::FieldAccess { target, field, .. } = callee.as_ref() {
                 if let Some((_, signature)) = crate::effects::python_call_target(
                     callee, self.file, self.symbols, self.bindings,
