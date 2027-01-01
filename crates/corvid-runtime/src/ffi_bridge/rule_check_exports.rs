@@ -62,7 +62,9 @@ pub unsafe extern "C" fn corvid_rule_check(
         Some(calc) => {
             let not_compiled = || corvid_ast::calc_rule_not_compiled(&slot, &calc.name);
             let Some(id) = calc.def_id else { super::native_scalar::runtime_trap(&not_compiled()) };
-            match super::rule_entries::admits(id, &slot, &calc.name, value) {
+            // SAFETY: the caller promises `value` is a live value of the
+            // field's type, the type the rule is written on.
+            match unsafe { super::rule_entries::admits(id, &slot, &calc.name, value) } {
                 None => super::native_scalar::runtime_trap(&not_compiled()),
                 Some(true) => None,
                 Some(false) => Some(

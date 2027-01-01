@@ -40,7 +40,9 @@ pub(super) unsafe fn refused_within(
         return Ok(());
     }
     // SAFETY: the caller promises `value` is a live value of the plan's
-    // root type, and the plan is one `corvid_json_decode_typed` takes.
+    // root type, and the plan is one `corvid_json_decode_typed` takes;
+    // each field handed to the closure is a live value of its field's type,
+    // the type its rule is written on.
     unsafe {
         super::typed_json::each_calc_field(value, plan, plan_len, typeinfos, root, &mut |field, shown| {
             let slot = format!("{}.{}", field.owner, field.field.name);
@@ -120,7 +122,9 @@ unsafe fn refused_among(passed: &[PassedOverIn]) -> Result<AlsoRefused, String> 
             // is JSON, read again as the field's type.
             let (bits, found) = unsafe { super::typed_json::passed_over_value(&one.raw, &one.field.ty, group.plan as *const u8, group.plan_len, group.typeinfos as *const *const c_void) }
                 .map_err(|why| format!("the rules of a decoded value could not be checked: `{}` did not read again as its type: {why}", one.path))?;
-            match super::rule_entries::admits(calc, &slot, &rule.name, bits) {
+            // SAFETY: `bits` was just read as the field's type, the type its
+            // rule is written on.
+            match unsafe { super::rule_entries::admits(calc, &slot, &rule.name, bits) } {
                 None => return Err(not_compiled()),
                 Some(true) => {}
                 Some(false) => {
