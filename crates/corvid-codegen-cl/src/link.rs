@@ -36,6 +36,7 @@ pub fn link_binary(
         std::fs::create_dir_all(parent)
             .map_err(|e| CodegenError::io(format!("create {}: {e}", parent.display())))?;
     }
+    crate::replaced_program::make_way_for(output_path).map_err(CodegenError::io)?;
 
     let compiler = crate::host_compiler::host_compiler()?;
 
