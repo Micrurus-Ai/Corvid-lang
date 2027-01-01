@@ -890,9 +890,8 @@ impl<'a> Checker<'a> {
                 let ret = self.type_ref_to_type(&op.return_ty);
                 match &ret {
                     Type::Result(_ok, err) => match err.as_ref() {
-                        Type::Struct(enum_id) => {
-                            let enum_decl = self.types_by_id.get(enum_id).copied();
-                            match enum_decl {
+                        Type::Struct(_) | Type::ImportedStruct(_) => {
+                            match self.declared_type(err).map(|(decl, _)| decl) {
                                 Some(decl) if !decl.variants.is_empty() => {
                                     for mapping in &op.error_map {
                                         match decl
@@ -1632,15 +1631,10 @@ impl<'a> Checker<'a> {
                     query.span,
                 ));
             } else {
-                match param_type(self, &query.name) {
-                    Some(Type::Struct(id)) if self.types_by_id.get(&id).is_some_and(|d| d.variants.is_empty()) => {
-                        let fields: Vec<(String, corvid_ast::TypeRef)> = self.types_by_id[&id]
-                            .fields
-                            .iter()
-                            .map(|f| (f.name.name.clone(), f.ty.clone()))
-                            .collect();
-                        for (field, field_ty) in fields {
-                            let ty = self.type_ref_to_type(&field_ty);
+                match param_type(self, &query.name).and_then(|ty| self.declared_record(&ty)) {
+                    Some((record, module)) => {
+                        for (field, field_ty) in record.fields.iter().map(|f| (&f.name.name, &f.ty)) {
+                            let ty = self.field_type_in(field_ty, module);
                             // The shape a route reads its query through, so
                             // a value goes out as a route would read it in.
                             let plain = |ty: &Type| self.has_plain_variants(ty);
@@ -1652,7 +1646,10 @@ impl<'a> Checker<'a> {
                                         self.type_name(&ty),
                                         crate::text_parameters::TEXT_TYPES
                                     ),
-                                    field_ty.span(),
+                                    // An imported record's field is in
+                                    // another file; this is where the
+                                    // operation sends it.
+                                    if module.is_some() { query.span } else { field_ty.span() },
                                 ));
                             }
                         }
@@ -1976,11 +1973,8 @@ impl<'a> Checker<'a> {
             }));
             return;
         };
-        let decl = match err.as_ref() {
-            Type::Struct(id) => self.types_by_id.get(id).copied(),
-            _ => None,
-        };
-        let Some(found) = decl.and_then(|d| d.variants.iter().find(|v| v.name.name == variant.name)) else {
+        let declared = self.declared_type(&err);
+        let Some((found, module)) = declared.and_then(|(decl, module)| Some((decl.variants.iter().find(|v| v.name.name == variant.name)?, module))) else {
             self.errors.push(invalid(format!(
                 "operation `{operation}` maps failures to `{}`, which is not a variant of its error type `{}`",
                 variant.name,
@@ -1988,8 +1982,7 @@ impl<'a> Checker<'a> {
             )));
             return;
         };
-        let fields: Vec<Type> = found.fields.iter().map(|f| f.ty.clone()).collect::<Vec<_>>()
-            .iter().map(|ty| self.type_ref_to_type(ty)).collect();
+        let fields: Vec<Type> = found.fields.iter().map(|f| self.field_type_in(&f.ty, module)).collect();
         if !(fields.is_empty() || fields == [Type::String]) {
             self.errors.push(invalid(format!(
                 "`{}` receives failures, so it has no fields or one `String` field for the reason",
@@ -2105,15 +2098,10 @@ impl<'a> Checker<'a> {
                     body.param.name, body.param.name
                 ))),
                 corvid_ast::BodyEncoding::Form => {}
-                corvid_ast::BodyEncoding::Multipart => match ty {
-                    Type::Struct(id) if self.types_by_id.get(&id).is_some_and(|d| d.variants.is_empty()) => {
-                        let fields: Vec<(String, corvid_ast::TypeRef)> = self.types_by_id[&id]
-                            .fields
-                            .iter()
-                            .map(|f| (f.name.name.clone(), f.ty.clone()))
-                            .collect();
-                        for (field, field_ty) in fields {
-                            let ty = self.type_ref_to_type(&field_ty);
+                corvid_ast::BodyEncoding::Multipart => match self.declared_record(&ty) {
+                    Some((record, module)) => {
+                        for (field, field_ty) in record.fields.iter().map(|f| (&f.name.name, &f.ty)) {
+                            let ty = self.field_type_in(field_ty, module);
                             let ok = match &ty {
                                 Type::Option(inner) | Type::List(inner) => is_multipart_value(inner),
                                 other => is_multipart_value(other),
@@ -2126,10 +2114,10 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
-                    other => self.errors.push(invalid(format!(
+                    None => self.errors.push(invalid(format!(
                         "operation `{operation}` sends `{}` as multipart, so it is a record whose fields become the parts, not `{}`",
                         body.param.name,
-                        self.type_name(&other)
+                        self.type_name(&ty)
                     ))),
                 },
             }

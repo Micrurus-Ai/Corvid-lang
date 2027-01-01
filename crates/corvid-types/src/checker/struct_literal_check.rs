@@ -134,17 +134,22 @@ impl<'a> Checker<'a> {
                 return Type::Unknown;
             }
         };
-        if self.symbols.get(def_id).kind != DeclKind::Type {
-            self.errors.push(TypeError::new(
-                invalid("the name resolves to a declaration that is not a type"),
-                name.span,
-            ));
-            return Type::Unknown;
-        }
-        let def_id = match self.expand_possible_alias(def_id, name.span) {
-            Type::Struct(id) => id,
-            Type::Unknown => return Type::Unknown,
-            other => {
+        let record_ty = match self.symbols.get(def_id).kind {
+            DeclKind::Type => self.expand_possible_alias(def_id, name.span),
+            // A name brought in with `use`, which another file declares.
+            DeclKind::ImportedUse => self.imported_use_type_to_type(&name.name, name.span),
+            _ => {
+                self.errors.push(TypeError::new(
+                    invalid("the name resolves to a declaration that is not a type"),
+                    name.span,
+                ));
+                return Type::Unknown;
+            }
+        };
+        let (ty_decl, module) = match (self.declared_type(&record_ty), &record_ty) {
+            (Some(declared), _) => declared,
+            (None, Type::Unknown) => return Type::Unknown,
+            (None, other) => {
                 self.errors.push(TypeError::new(
                     invalid(&format!(
                         "`{}` is not a record type (it aliases `{}`)",
@@ -156,7 +161,6 @@ impl<'a> Checker<'a> {
                 return Type::Unknown;
             }
         };
-        let ty_decl = *self.types_by_id.get(&def_id).expect("type DefId not indexed");
         if !ty_decl.variants.is_empty() {
             self.errors.push(TypeError::new(
                 invalid("sum types are constructed with `Variant(...)`, not `{ ... }`"),
@@ -197,7 +201,7 @@ impl<'a> Checker<'a> {
                 }
                 continue;
             };
-            let field_ty = self.type_ref_to_type(&field_tr.clone());
+            let field_ty = self.field_type_in(field_tr, module);
             if let (Some(value), Some(declared)) = (&f.value, ty_decl.fields.iter().find(|d| d.name.name == f.name.name)) {
                 self.check_constant_refinement(&name.name, declared, value);
             }
@@ -236,12 +240,12 @@ impl<'a> Checker<'a> {
                 // its fields are copied into a new, plain record, which
                 // drops their sources, so it is recorded as the coercion
                 // it is, and a `@grounded_pure` agent is refused it.
-                let grounded_base = matches!(&spread_ty, Type::Grounded(inner) if matches!(&**inner, Type::Struct(id) if *id == def_id));
+                let grounded_base = matches!(&spread_ty, Type::Grounded(inner) if **inner == record_ty);
                 if grounded_base {
-                    self.record_if_grounded_coercion(&spread_ty, &Type::Struct(def_id), s.span());
+                    self.record_if_grounded_coercion(&spread_ty, &record_ty, s.span());
                 }
                 let matches = grounded_base
-                    || matches!(&spread_ty, Type::Struct(id) if *id == def_id)
+                    || spread_ty == record_ty
                     || matches!(spread_ty, Type::Unknown);
                 if !matches {
                     self.errors.push(TypeError::new(
@@ -257,10 +261,7 @@ impl<'a> Checker<'a> {
             None => {
                 // A table row may leave out `revision`; it is then 0,
                 // a row never stored (B09).
-                let is_table = self
-                    .types_by_id
-                    .get(&def_id)
-                    .is_some_and(|decl| crate::table_decl(self.file, decl.span).is_some());
+                let is_table = module.is_none() && crate::table_decl(self.file, ty_decl.span).is_some();
                 let missing: Vec<&str> = decl_fields
                     .iter()
                     .map(|(n, _)| n.as_str())
@@ -279,7 +280,7 @@ impl<'a> Checker<'a> {
             }
         }
 
-        Type::Struct(def_id)
+        record_ty
     }
 }
 
