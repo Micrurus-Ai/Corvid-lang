@@ -320,6 +320,40 @@ pub fn returned_error_detail(json: &serde_json::Value) -> String {
     said
 }
 
+/// What a request that ran gave back, for a person to read: the value it
+/// returned in words, or the error it returned. An approval's pages showed
+/// the JSON, `{"ok":"Given back","tag":"ok"}`, and a request that was
+/// approved and then returned an error did not say that it had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GaveBack {
+    /// Nothing to say: the request returned nothing.
+    Nothing,
+    Value(String),
+    Error(String),
+}
+
+impl GaveBack {
+    /// `result` is what the request returned, as its public JSON. A
+    /// `Result` is read by its case; any other value is said as it is.
+    pub fn of(result: &serde_json::Value) -> Self {
+        let case = |name: &str| result.as_object().filter(|fields| fields.len() == 2 && result["tag"] == name).and_then(|fields| fields.get(name));
+        if case("err").is_some() {
+            return Self::Error(returned_error_detail(result));
+        }
+        let said = in_words(case("ok").unwrap_or(result));
+        if said.is_empty() { Self::Nothing } else { Self::Value(said) }
+    }
+
+    /// The sentence that follows "it ran": empty when nothing came back.
+    pub fn sentence(&self) -> String {
+        match self {
+            Self::Nothing => String::new(),
+            Self::Value(said) => format!("It returned: {said}"),
+            Self::Error(said) => format!("It returned an error: {said}"),
+        }
+    }
+}
+
 fn in_words(error: &serde_json::Value) -> String {
     use serde_json::Value;
     let label = crate::readable_label::readable_label;
@@ -511,8 +545,9 @@ pub fn approval_page(view: &serde_json::Value, may_decide: bool) -> String {
     }
     // What it returned, when the server kept it for this reader. A page a
     // route answered is not shown here: it is the program's markup.
-    if text("result_kind") != "page" && !text("result").is_empty() {
-        detail.push_str(&format!(" It returned: {}", text("result")));
+    let gave_back = if text("result_kind") == "page" { GaveBack::Nothing } else { GaveBack::of(&view["result"]) };
+    if gave_back != GaveBack::Nothing {
+        detail.push_str(&format!(" {}", gave_back.sentence()));
     } else if view.get("result_too_large").is_some() {
         detail.push_str(" What it returned was too large to keep.");
     }
@@ -892,6 +927,27 @@ mod tests {
 
     /// A person is told a returned error in words, whatever its type: the
     /// JSON a program reads was once shown to them.
+    #[test]
+    fn what_an_approved_request_gave_back_is_said_in_words() {
+        use serde_json::json;
+        let page = |result: serde_json::Value| approval_page(&json!({"action": "GiveBack", "status": "approved", "ran": "yes", "result": result}), false);
+        for (result, said) in [
+            (json!({"tag": "ok", "ok": "Rucksack was given back"}), "has run. It returned: Rucksack was given back"),
+            (json!({"tag": "err", "err": "Item 3 was already given back"}), "has run. It returned an error: Item 3 was already given back"),
+            (json!({"tag": "err", "err": {"tag": "variant", "type": "GiveBackError", "variant": "AlreadyGone", "fields": []}}), "It returned an error: Already gone."),
+            (json!({"id": 7, "customer_name": "Ana"}), "It returned: Customer name: Ana; Id: 7"),
+            (json!("Ticket 7 refunded"), "It returned: Ticket 7 refunded"),
+        ] {
+            let page = page(result.clone());
+            assert!(page.contains(said) && !page.contains("&quot;tag&quot;"), "{result}: {page}");
+        }
+        for nothing in [serde_json::Value::Null, json!({"tag": "ok", "ok": null})] {
+            assert!(!page(nothing.clone()).contains("It returned"), "{nothing}");
+        }
+        // A record of the program's own that has a `tag` is a record.
+        assert_eq!(GaveBack::of(&json!({"tag": "ok", "note": "x"})), GaveBack::Value("Note: x; Tag: ok".into()));
+    }
+
     #[test]
     fn a_returned_error_is_said_in_words() {
         let said = |error: serde_json::Value| returned_error_detail(&serde_json::json!({ "tag": "err", "err": error }));
