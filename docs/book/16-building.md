@@ -78,6 +78,8 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 
 To run the server on another machine, copy `target/server/main_server` and the whole `target/bin/` folder, keeping them where they are under `target/`: the server finds its route runner from where its own file is.
 
+**A program that calls Python needs `target/lib/` too.** It holds Corvid's Python plugin, and the server does not start without it. The other machine also needs Python itself: see [which Python a built program uses](../guides/ffi-python.md#which-python-a-built-program-uses).
+
 **Copy `migrations/` too,** into the folder you start the server in. A program with tables on SQLite reads it at each start, to check that it holds every change the program declares, and does not start without it. Bring the database there up to date with `corvid migrate up`, on that machine or against that database, before the server starts.
 
 ### Starting it

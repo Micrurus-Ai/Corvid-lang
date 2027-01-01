@@ -337,7 +337,18 @@ type LendError:
     | Banned
 ```
 
-A route or an action that returns `Err(NotFound)` is answered `404`,
+The same error is written with `choice`, which lists its options without
+a bar. An option that carries data names it, as `Lent` does here:
+
+```corvid
+choice DeskError:
+    @status(404)
+    Missing
+    @status(409)
+    Lent(to: String)
+```
+
+For `LendError`, a route or an action that returns `Err(NotFound)` is answered `404`,
 `Err(CatalogueDown)` `503`, and `Err(Banned)`, which names none, `422`.
 The body is the same `{"tag": "err", ...}` in every case. OpenAPI lists
 each status, and the generated clients read each as the typed `Err`,
