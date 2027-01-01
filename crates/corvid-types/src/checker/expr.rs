@@ -96,7 +96,9 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Call { callee, args, span } => {
+                let outer = std::mem::replace(&mut self.call_being_checked, *span);
                 let result = self.check_call(callee, args, *span, expected);
+                self.call_being_checked = outer;
                 e.browser_state_initializer().and_then(|initial| self.types.get(&initial.span()))
                     .filter(|ty| matches!(ty, Type::List(_))).cloned().unwrap_or(result)
             }
