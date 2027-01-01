@@ -1,4 +1,9 @@
+//! What a built program records in its trace: the values compiled code
+//! passes for a run's start and end, read back into the JSON the
+//! interpreter records.
+
 #![allow(unsafe_code)]
+#![deny(clippy::undocumented_unsafe_blocks)]
 
 use crate::abi::CorvidString;
 use crate::ffi_bridge::{borrow_corvid_string, bridge};
@@ -41,22 +46,36 @@ pub(crate) unsafe fn decode_trace_values(
     type_tags
         .chars()
         .enumerate()
+        // SAFETY: `idx` is below `count`, and the caller promises `count`
+        // 8-byte slots at `values_ptr`, each holding a value of its tag.
         .map(|(idx, tag)| unsafe { decode_slot_json(base.add(idx * 8), tag) })
         .collect()
 }
 
+/// The JSON value of one slot, read by its tag.
+///
+/// # Safety
+/// `slot_ptr` must point at an 8-byte slot holding a live value of the
+/// kind `tag` names: a word for `i` and `b`, a `Float` for `f`, a string
+/// descriptor for `s` and `j`.
 unsafe fn decode_slot_json(slot_ptr: *const u8, tag: char) -> Value {
     match tag {
+        // SAFETY: the caller promises an 8-byte slot holding a word.
         'i' => Value::from(unsafe { *(slot_ptr as *const i64) }),
+        // SAFETY: as above.
         'b' => Value::from(unsafe { *(slot_ptr as *const i64) != 0 }),
         'f' => {
+            // SAFETY: the caller promises an 8-byte slot holding a `Float`.
             let value = unsafe { *(slot_ptr as *const f64) };
             serde_json::Number::from_f64(value)
                 .map(Value::Number)
                 .unwrap_or_else(|| Value::String(value.to_string()))
         }
         's' => {
+            // SAFETY: the caller promises an 8-byte slot holding a live
+            // string's descriptor.
             let descriptor = unsafe { *(slot_ptr as *const i64) };
+            // SAFETY: as above.
             Value::String(unsafe { borrow_descriptor_string(descriptor) })
         }
         'j' => {
@@ -65,7 +84,10 @@ unsafe fn decode_slot_json(slot_ptr: *const u8, tag: char) -> Value {
             // and stored the String descriptor pointer in the slot.
             // Parse it back into the JSON value the interpreter
             // records.
+            // SAFETY: the caller promises an 8-byte slot holding a live
+            // string's descriptor.
             let descriptor = unsafe { *(slot_ptr as *const i64) };
+            // SAFETY: as above.
             let json_text = unsafe { borrow_descriptor_string(descriptor) };
             serde_json::from_str::<Value>(&json_text).unwrap_or_else(|err| {
                 panic!(
@@ -77,8 +99,15 @@ unsafe fn decode_slot_json(slot_ptr: *const u8, tag: char) -> Value {
     }
 }
 
+/// A copy of the text of the string whose descriptor is `descriptor`.
+///
+/// # Safety
+/// `descriptor` must be a live string's descriptor pointer.
 unsafe fn borrow_descriptor_string(descriptor: i64) -> String {
+    // SAFETY: `CorvidString` is `#[repr(transparent)]` over the descriptor
+    // pointer, and has no destructor, so nothing is released.
     let corvid: CorvidString = unsafe { std::mem::transmute((descriptor as usize) as *const u8) };
+    // SAFETY: the caller promises a live string.
     unsafe { borrow_corvid_string(&corvid) }.to_owned()
 }
 
@@ -90,6 +119,13 @@ fn emit(event: TraceEvent) {
     }
 }
 
+/// A native run starts: its agent's name and arguments, as the
+/// interpreter records them.
+///
+/// # Safety
+/// `agent` and `arg_types` must be live Corvid strings, and `args_ptr` hold
+/// `argc` 8-byte slots, one for each tag in `arg_types`, as
+/// [`decode_trace_values`] reads them.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_trace_run_started(
     agent: CorvidString,
@@ -97,8 +133,11 @@ pub unsafe extern "C" fn corvid_trace_run_started(
     argc: i64,
     args_ptr: i64,
 ) {
+    // SAFETY: the caller promises `agent` and `arg_types` are live strings.
     let agent_name = unsafe { borrow_corvid_string(&agent) }.to_owned();
+    // SAFETY: as above.
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };
+    // SAFETY: the caller promises `argc` slots at `args_ptr`, one per tag.
     let args = unsafe { decode_trace_values(arg_tags, argc, args_ptr) };
     let runtime = runtime();
     runtime
@@ -141,6 +180,7 @@ pub(crate) fn run_stopped(stopped: &str) {
 /// `text` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_trace_run_completed_json(text: CorvidString) {
+    // SAFETY: the caller promises `text` is a live Corvid string.
     let text = unsafe { borrow_corvid_string(&text) };
     let result: Value = serde_json::from_str(text)
         .unwrap_or_else(|err| panic!("internal compiler error: a run's result is not JSON: {err}"));
@@ -230,6 +270,7 @@ mod tests {
     #[test]
     fn decode_trace_values_handles_scalar_tags() {
         let ints = [7_i64, 1_i64];
+        // SAFETY: two 8-byte words, one per tag.
         let values = unsafe { decode_trace_values("ib", 2, ints.as_ptr() as usize as i64) };
         assert_eq!(values, vec![json!(7), json!(true)]);
     }
@@ -237,6 +278,7 @@ mod tests {
     #[test]
     fn decode_trace_values_handles_float_bits() {
         let floats = [3.5_f64];
+        // SAFETY: one 8-byte `Float`, for its one tag.
         let values =
             unsafe { decode_trace_values("f", 1, floats.as_ptr() as usize as i64) };
         assert_eq!(values, vec![json!(3.5)]);
@@ -247,6 +289,8 @@ mod tests {
         // A `j` slot holds a String descriptor of public JSON text, as
         // native code writes it; the decoder parses it back into the
         // JSON value.
+        // SAFETY: the slot holds the descriptor of a string just made, which
+        // the test releases once, after it is read.
         unsafe {
             let json_desc = make_string(r#"{"id":"r-001"}"#);
             let slot: i64 = json_desc as usize as i64;

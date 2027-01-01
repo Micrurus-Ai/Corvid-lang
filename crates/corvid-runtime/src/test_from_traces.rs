@@ -4,8 +4,8 @@ use crate::replay::{
     SubstitutionDivergence,
 };
 use crate::tracing::fresh_run_id;
-use corvid_trace_schema::{read_events_from_path, validate_supported_schema, TraceEvent};
-use std::collections::VecDeque;
+use corvid_trace_schema::{large_values::values_dir, read_events_from_path, validate_supported_schema, TraceEvent};
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -468,8 +468,32 @@ fn rewrite_trace_atomically(original: &Path, replacement: &Path) -> io::Result<(
         fresh_run_id()
     ));
     std::fs::copy(replacement, &temp)?;
+    // What the new trace keeps beside it is there before the trace that
+    // refers to it, and what only the old one referred to goes after.
+    let (new_values, values) = (values_dir(replacement), values_dir(original));
+    let wanted = file_names_in(&new_values)?;
+    if !wanted.is_empty() {
+        std::fs::create_dir_all(&values)?;
+    }
+    for name in &wanted {
+        std::fs::copy(new_values.join(name), values.join(name))?;
+    }
     std::fs::rename(&temp, original)?;
+    for name in file_names_in(&values)?.difference(&wanted) {
+        std::fs::remove_file(values.join(name))?;
+    }
+    if wanted.is_empty() && values.is_dir() {
+        std::fs::remove_dir(&values)?;
+    }
     Ok(())
+}
+
+/// The names of what `dir` holds; none when there is no such directory.
+fn file_names_in(dir: &Path) -> io::Result<BTreeSet<std::ffi::OsString>> {
+    if !dir.is_dir() {
+        return Ok(BTreeSet::new());
+    }
+    std::fs::read_dir(dir)?.map(|entry| Ok(entry?.file_name())).collect()
 }
 
 fn differential_divergences(report: &ReplayDifferentialReport) -> Vec<Divergence> {
@@ -628,6 +652,24 @@ impl Promoter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_trace_has_its_own_large_values_and_not_the_old_ones() {
+        let (golden, fresh) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (original, replacement) = (golden.path().join("golden.jsonl"), fresh.path().join("run.jsonl"));
+        for (trace, value) in [(&original, "old"), (&replacement, "new")] {
+            std::fs::write(trace, value).unwrap();
+            std::fs::create_dir(values_dir(trace)).unwrap();
+            std::fs::write(values_dir(trace).join(value), value).unwrap();
+        }
+        rewrite_trace_atomically(&original, &replacement).unwrap();
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), "new");
+        assert_eq!(file_names_in(&values_dir(&original)).unwrap(), BTreeSet::from(["new".into()]));
+
+        std::fs::remove_dir_all(values_dir(&replacement)).unwrap();
+        rewrite_trace_atomically(&original, &replacement).unwrap();
+        assert!(!values_dir(&original).exists(), "a trace with no large value has no folder for them");
+    }
 
     fn minimal_trace(dir: &Path) -> PathBuf {
         let path = dir.join("trace.jsonl");

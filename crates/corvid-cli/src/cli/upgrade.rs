@@ -59,10 +59,7 @@ pub enum UpgradeCommand {
     /// recommendations list with severity buckets + per-pattern
     /// citations of the source line that triggered the finding.
     ///
-    /// v1.0 implementation is deterministic Rust (same shape as
-    /// `corvid claim audit`, `corvid beta synthesize-feedback <report>`,
-    /// `corvid deploy tailor <app>`). A later version adds LLM-driven
-    /// refinement anchored to the same deterministic signals.
+    /// No model is asked: the same source always gives the same list.
     Assist {
         /// Source file or project directory to audit.
         path: PathBuf,

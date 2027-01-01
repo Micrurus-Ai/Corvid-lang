@@ -44,6 +44,7 @@ mod plain;
 use differential::differential_replay_live;
 use mutation::mutate_replay_live;
 use plain::plain_replay_live;
+pub(crate) use plain::source_named_in;
 
 /// Exit code returned when a replay runs cleanly but surfaces
 /// divergences (differential mode: any `LlmDivergence`; mutation

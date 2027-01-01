@@ -11,6 +11,8 @@
 //! lives in 33S2 alongside the runtime wiring, since both need
 //! the actual `HttpClient::send` call site to plug into.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 #![allow(unsafe_code)]
 
 use crate::errors::RuntimeError;

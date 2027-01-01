@@ -643,6 +643,20 @@ fn freeze_held_runs(server: u32, deciding: &std::sync::atomic::AtomicBool, froze
     }
 }
 
+/// What `read` gives as soon as it gives something. A busy machine can take
+/// seconds to start a built server's runner, so a test waits for what it
+/// needs and never for a time that is usually enough.
+fn soon<T>(read: impl Fn() -> Option<T>) -> Option<T> {
+    let started = Instant::now();
+    loop {
+        let found = read();
+        if found.is_some() || started.elapsed() > Duration::from_secs(60) {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Whether the store of kept answers holds `key`, which a call keeps before
 /// it does anything else.
 fn key_is_held(store: &std::path::Path, key: &str) -> bool {
@@ -653,7 +667,7 @@ fn key_is_held(store: &std::path::Path, key: &str) -> bool {
 }
 
 #[cfg(unix)]
-/// While `calling`, freeze each process the server starts after `before`,
+/// While `calling`, freeze the process the server starts after `before`,
 /// with the processes it starts, once `started` says the call has begun:
 /// the runner of a slow call, which then cannot stop itself at its limit.
 /// A runner frozen before it kept the call's key has run nothing under it,
@@ -672,6 +686,13 @@ fn freeze_new_runners(server: u32, before: &[u32], started: impl Fn() -> bool, c
                     frozen.lock().unwrap().push(pid);
                 }
             }
+        }
+        // Only the call's own runner. The server starts short runs of its own
+        // once it has stopped that one, to end the activity entry and to keep
+        // the answer, and it waits for them: on a busy machine one was alive
+        // long enough to be frozen too, and the call was never answered.
+        if !frozen.lock().unwrap().is_empty() {
+            return;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -749,11 +770,9 @@ fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
         std::thread::scope(|scope| {
             let (desk, keyed) = (&desk, serve_support::with(&desk.helper, ("Idempotency-Key", "long-1")));
             let call = scope.spawn(move || desk.send("POST", "/actions/patient", r#"{"card":1}"#, &keyed));
-            std::thread::sleep(Duration::from_millis(1_000));
-            let first = seen("long-1");
-            std::thread::sleep(Duration::from_millis(800));
-            let second = seen("long-1");
-            assert!(first.is_some() && second > first, "{server:?}: a call that still runs says so: {first:?} then {second:?}");
+            let first = soon(|| seen("long-1"));
+            let second = soon(|| seen("long-1").filter(|at| Some(*at) > first));
+            assert!(first.is_some() && second.is_some(), "{server:?}: a call that still runs says so: {first:?} then {second:?}");
             assert_eq!(call.join().unwrap().status, 200, "{server:?}");
         });
 
@@ -765,10 +784,10 @@ fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         write!(stream, "{head}\r\n{body}").unwrap();
-        std::thread::sleep(Duration::from_millis(1_000));
-        assert!(seen("left-1").is_some(), "{server:?}: the call said it runs before its caller left");
+        assert!(soon(|| seen("left-1")).is_some(), "{server:?}: the call said it runs before its caller left");
         drop(stream);
-        std::thread::sleep(Duration::from_millis(800));
+        let kept = || -> Option<i64> { rusqlite::Connection::open(&store).ok()?.query_row("select status from answered_calls where key = 'left-1'", [], |row| row.get(0)).ok().flatten() };
+        assert!(soon(kept).is_some(), "{server:?}: the server never kept an answer for the call it stopped");
         let after = seen("left-1");
         std::thread::sleep(Duration::from_millis(1_000));
         assert_eq!(seen("left-1"), after, "{server:?}: a call whose caller left says no more that it runs");

@@ -12,6 +12,8 @@
 //! ([`DeclaredSchemas::start_refusal`]). They are read at each start, so a
 //! migration written after the build counts.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use crate::abi::CorvidString;
 use crate::tables::{DeclaredSchemas, DeclaredTable, TablePresence};
 
@@ -45,6 +47,7 @@ pub(super) fn started_as() -> Option<String> {
 /// `tables` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_entry_check_tables(tables: CorvidString) -> i64 {
+    // SAFETY: the caller promises `tables` is a live Corvid string.
     let tables: EntryTables = match serde_json::from_str(unsafe { tables.as_str() }) {
         Ok(tables) => tables,
         Err(error) => {
@@ -74,6 +77,7 @@ static LIBRARY_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// `tables` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_library_start_tables(tables: CorvidString) -> i64 {
+    // SAFETY: the caller promises `tables` is a live Corvid string.
     match serde_json::from_str::<EntryTables>(unsafe { tables.as_str() }) {
         Ok(tables) => {
             let _ = LIBRARY_TABLES.set(tables);

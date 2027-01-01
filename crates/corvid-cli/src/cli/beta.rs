@@ -16,13 +16,8 @@ pub enum BetaCommand {
     /// DOCS / UX / etc.) with file:line citations back to the source
     /// reports.
     ///
-    /// Each finding is grounded — the synthesizer cites the file
-    /// and line it was extracted from, and the test corpus pins
-    /// the no-fabrication property (when a report doesn't mention
-    /// a theme, the synthesis MUST NOT claim it does). The v1.0
-    /// implementation is deterministic Rust (mirrors `corvid claim
-    /// audit`); a later version adds LLM-driven
-    /// thematic clustering on top of the same grounded base.
+    /// Each finding names the file and line it was taken from, and nothing
+    /// is added that no report says. No model is asked.
     SynthesizeFeedback {
         /// Paths to trial-report markdown files. Provide one or more.
         /// Each file is parsed for `### P<n>` / `### Minor` finding
