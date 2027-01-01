@@ -778,6 +778,9 @@ struct Checker<'a> {
     /// of lexical scope at the call site). Reset at every agent
     /// boundary via `check_agent`'s prev-swap pattern.
     approvals_seen_in_agent: Vec<Approval>,
+    /// The call whose values are being checked, where one given too few has
+    /// no value to underline ([`Self::place_of_a_wrong_count`]).
+    call_being_checked: Span,
 
     /// Monotonic per-effect epochs used to prove `Weak::upgrade(...)`
     /// stays ahead of invalidating effects.
@@ -1303,6 +1306,7 @@ impl<'a> Checker<'a> {
             bound_lambda_params: HashMap::new(),
             approvals: Vec::new(),
             approvals_seen_in_agent: Vec::new(),
+            call_being_checked: Span::new(0, 0),
             effect_frontier: EffectFrontier::default(),
             weak_refresh: HashMap::new(),
             has_identity: file
