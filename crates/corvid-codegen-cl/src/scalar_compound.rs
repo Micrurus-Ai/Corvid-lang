@@ -128,7 +128,7 @@ fn rewrite_block(block: &mut IrBlock, wrapping: bool, types: &[IrType], next: &m
 }
 
 /// The type of `field` on the record type `owner`.
-fn field_type(types: &[IrType], owner: &Type, field: &str) -> Option<Type> {
+pub(crate) fn field_type(types: &[IrType], owner: &Type, field: &str) -> Option<Type> {
     let Type::Struct(id) = owner else { return None };
     types.iter().find(|ty| ty.id == *id)?.fields.iter().find(|f| f.name == field).map(|f| f.ty.clone())
 }

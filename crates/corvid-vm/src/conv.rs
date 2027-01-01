@@ -262,7 +262,7 @@ pub fn json_to_value(
         // Some tools/LLMs return `null` for any "absent" value. Honour it
         // for `Nothing` returns; reject elsewhere.
         (_, J::Null) => Err(ConvError::TypeMismatch {
-            expected: type_label(expected),
+            expected: type_label(expected, types_by_id),
             got: "null".into(),
         }),
         (Type::List(elem_ty), J::Array(items)) => {
@@ -290,7 +290,7 @@ pub fn json_to_value(
             }
             Some("none") => Ok(Value::OptionNone),
             _ => Err(ConvError::TypeMismatch {
-                expected: type_label(expected),
+                expected: type_label(expected, types_by_id),
                 got: "object".into(),
             }),
         },
@@ -311,7 +311,7 @@ pub fn json_to_value(
                     Ok(Value::ResultErr(BoxedValue::new(json_to_value(raw, err_ty, types_by_id)?)))
                 }
                 _ => Err(ConvError::TypeMismatch {
-                    expected: type_label(expected),
+                    expected: type_label(expected, types_by_id),
                     got: "object".into(),
                 }),
             }
@@ -451,7 +451,7 @@ pub fn json_to_value(
             got: "JSON payload — builders cannot be reconstructed from JSON".into(),
         }),
         (expected, got) => Err(ConvError::TypeMismatch {
-            expected: type_label(expected),
+            expected: type_label(expected, types_by_id),
             got: json_kind(&got).into(),
         }),
     }
@@ -574,72 +574,9 @@ fn json_to_value_loose(json: serde_json::Value) -> Value {
     }
 }
 
-fn type_label(t: &Type) -> String {
-    match t {
-        Type::Int => "Int".into(),
-        Type::Float => "Float".into(),
-        Type::String => "String".into(),
-        Type::Bool => "Bool".into(),
-        Type::Nothing => "Nothing".into(),
-        Type::Map(_, _) => "Map".into(),
-        Type::Tensor { .. } => "Tensor".into(),
-        Type::Struct(_) => "struct".into(),
-        Type::ImportedStruct(imported) => imported.name.clone(),
-        Type::List(elem) => format!("List<{}>", type_label(elem)),
-        Type::Stream(inner) => format!("Stream<{}>", type_label(inner)),
-        Type::Result(ok, err) => format!("Result<{}, {}>", type_label(ok), type_label(err)),
-        Type::Option(inner) => format!("Option<{}>", type_label(inner)),
-        Type::Weak(inner, effects) => {
-            if effects.is_any() {
-                format!("Weak<{}>", type_label(inner))
-            } else {
-                let effect_names: Vec<&'static str> = effects
-                    .effects()
-                    .into_iter()
-                    .map(|effect| match effect {
-                        corvid_ast::WeakEffect::ToolCall => "tool_call",
-                        corvid_ast::WeakEffect::Llm => "llm",
-                        corvid_ast::WeakEffect::Approve => "approve",
-                        corvid_ast::WeakEffect::Human => "human",
-                    })
-                    .collect();
-                format!("Weak<{}, {{{}}}>", type_label(inner), effect_names.join(", "))
-            }
-        }
-        Type::Tainted(inner) | Type::Uncertain(inner) | Type::Grounded(inner) => format!("Grounded<{}>", type_label(inner)),
-        Type::Partial(inner) => format!("Partial<{}>", type_label(inner)),
-        Type::ResumeToken(inner) => format!("ResumeToken<{}>", type_label(inner)),
-        Type::Upload(inner) => format!("Upload<{}>", type_label(inner)),
-        Type::Page(inner) => format!("Page<{}>", type_label(inner)),
-        Type::Response(inner) => format!("Response<{}>", type_label(inner)),
-        Type::Conflict(row, _) => format!("Conflict<{}>", type_label(row)),
-        Type::Ranked(item) => format!("Ranked<{}>", type_label(item)),
-        Type::TraceId => "TraceId".into(),
-        Type::DbHandle => "DbHandle".into(),
-        Type::JsonValue => "JsonValue".into(),
-        Type::JsonBuilder => "JsonBuilder".into(),
-        Type::JsonError => "JsonError".into(),
-        Type::Failure => "Failure".into(),
-        Type::FailureKind => "FailureKind".into(),
-        Type::RegexMatch => "RegexMatch".into(),
-        Type::Segment => "Segment".into(),
-        Type::TextChunk => "TextChunk".into(),
-        Type::Refused => "Refused".into(),
-        Type::ModelOutputs(outputs) => outputs.type_name().into(),
-        Type::Embedding(of) => format!("Embedding<{}>", of.model).into(),
-        Type::Decimal => "Decimal".into(),
-        Type::Duration => "Duration".into(),
-        Type::Instant => "Instant".into(),
-        Type::TimeZone => "TimeZone".into(),
-        Type::ZonedTime => "ZonedTime".into(),
-        Type::Currency => "Currency".into(),
-        Type::Locale => "Locale".into(),
-        Type::Bytes => "Bytes".into(),
-        Type::Secret => "Secret".into(),
-        Type::RouteParams(_) => "route path params".into(),
-        Type::Function { .. } => "function".into(),
-        Type::Unknown => "<unknown>".into(),
-    }
+/// `ty` as the program writes it, for a message.
+fn type_label(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> String {
+    corvid_ir::type_name_among(types_by_id.values().copied(), ty)
 }
 
 fn resume_token_from_json(
@@ -751,7 +688,7 @@ fn partial_from_json(
         other => {
             return Err(ConvError::TypeMismatch {
                 expected: "Partial<struct>".into(),
-                got: type_label(other),
+                got: type_label(other, types_by_id),
             })
         }
     };

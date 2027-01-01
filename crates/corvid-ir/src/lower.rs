@@ -41,9 +41,9 @@ pub fn lower_from_source(file: &File, resolved: &Resolved, checked: &Checked, so
 }
 
 /// Lower with cross-file module metadata. This is the file-backed
-/// counterpart to [`lower`]: it preserves successful `alias.Type`
-/// resolutions as `Type::ImportedStruct` in IR signatures instead
-/// of degrading them to `Unknown` after typechecking.
+/// counterpart to [`lower`]: a type another file declares is lowered
+/// as the declaration it names in the one merged table of types, as
+/// `Type::Struct`, whichever file names it.
 pub fn lower_with_modules(
     file: &File,
     resolved: &Resolved,
@@ -461,28 +461,27 @@ impl<'a> Lowerer<'a> {
     ///   (`current_module == None`), so root-file local structs are
     ///   unchanged.
     /// - `Type::ImportedStruct` — the root-file resolvers emit the
-    ///   original per-module id; translate via `imported_def_ids`.
+    ///   original per-module id; translated via `imported_def_ids`, it is
+    ///   a `Type::Struct` like any other.
     ///
     /// Consumers that read the struct *name* are unaffected.
     fn remap_struct_type(&self, ty: Type) -> Type {
         match ty {
             Type::Struct(id) => Type::Struct(self.remap_def_id(id)),
-            Type::ImportedStruct(mut imported) => {
+            Type::ImportedStruct(imported) => {
                 let Some(remapped) = self.imported_def_ids.get(&ImportedDefKey {
                     module_path: imported.module_path.clone(),
                     def_id: imported.def_id,
                 }) else {
                     return Type::ImportedStruct(imported);
                 };
-                // Inside an imported module, a type from another module is
-                // simply a record in the merged IR type table. The root
-                // file keeps `ImportedStruct` so its signatures still name
-                // the module the type came from.
-                if self.current_module.is_some() {
-                    return Type::Struct(*remapped);
-                }
-                imported.def_id = *remapped;
-                Type::ImportedStruct(imported)
+                // A type from another file is simply a declaration in the
+                // merged IR type table, in the root file as in a module.
+                // The root file kept `ImportedStruct` once, and each reader
+                // of the program that named only `Struct` was silently
+                // wrong about it: an imported error's `@status` was not
+                // answered, and a live page over an imported choice failed.
+                Type::Struct(*remapped)
             }
             other => other,
         }

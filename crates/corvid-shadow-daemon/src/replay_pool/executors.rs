@@ -315,8 +315,9 @@ impl ShadowReplayExecutor for NativeShadowExecutor {
         // its local models placed beside it again (the build cache is
         // shared), and started with the project's recorded answers and
         // `corvid.toml`. It sits in the build cache, so without these it
-        // would find none of them.
-        let project_env = corvid_driver::prepare_built_program(&self.source_path, &self.ir, &self.binary_path)
+        // would find none of them. Its Python is not placed: a replay
+        // calls none, and this daemon is built without Python support.
+        let project_env = corvid_driver::prepare_built_program(&self.source_path, &self.ir, &self.binary_path, corvid_driver::BuiltProgramStart::Replay)
             .map_err(|error| match error {
                 corvid_driver::PrepareBuiltProgramError::Answers(message) => ShadowExecutorError::ModelAnswers(message),
                 corvid_driver::PrepareBuiltProgramError::Models(message) | corvid_driver::PrepareBuiltProgramError::Python(message) => ShadowExecutorError::Io(message),

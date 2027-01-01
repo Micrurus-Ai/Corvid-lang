@@ -176,7 +176,7 @@ pub use law::{
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
     answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, build_or_get_cached_native_for_tests, interpreter_runtime, load_run_environment, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_showing_engine, run_with_target, source_for_trace, trace_dir_for,
-    CachedNativeBinary, PrepareBuiltProgramError, RunError, RunTarget,
+    BuiltProgramStart, CachedNativeBinary, PrepareBuiltProgramError, RunError, RunTarget,
 };
 pub use scaffold::{
     find_std_source, refresh_vendored_std, scaffold_new, scaffold_new_in,
