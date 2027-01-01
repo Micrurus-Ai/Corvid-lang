@@ -9,6 +9,8 @@
 //! `errno`. Each outermost direct call starts with no failure recorded, so
 //! the answer is always about the latest call on this thread.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::outage::{LibraryFailure, LibraryStop};
 use crate::catalog::CorvidCallStatus;
 use std::cell::RefCell;
@@ -49,19 +51,27 @@ fn status_of(stop: &LibraryStop) -> CorvidCallStatus {
 pub unsafe extern "C" fn corvid_last_failure(status: *mut CorvidCallStatus, message: *mut *mut c_char) -> i32 {
     let Some(failure) = LAST.with(|last| last.borrow_mut().take()) else {
         if !status.is_null() {
+            // SAFETY: `status` is non-null here, and the caller promises it points to
+            // writable memory.
             unsafe { status.write(CorvidCallStatus::Ok) };
         }
         if !message.is_null() {
+            // SAFETY: `message` is non-null here, and the caller promises it points to
+            // writable memory.
             unsafe { message.write(std::ptr::null_mut()) };
         }
         return 0;
     };
     if !status.is_null() {
+        // SAFETY: `status` is non-null here, and the caller promises it points to
+        // writable memory.
         unsafe { status.write(status_of(&failure.stop)) };
     }
     if !message.is_null() {
         let text = failure.message.strip_prefix("corvid: ").unwrap_or(&failure.message).replace('\0', " ");
         let text = CString::new(text).expect("NUL bytes were replaced");
+        // SAFETY: `message` is non-null here, and the caller promises it points to
+        // writable memory.
         unsafe { message.write(text.into_raw()) };
     }
     1

@@ -123,7 +123,9 @@ test replayed_regression from_trace "traces/golden.trace":
 
 An `eval` is statements plus assertions; `corvid eval` runs them with
 model-quality tooling on top (`--golden-traces`, `--swap-model`,
-`--max-spend` are CLI flags, not language syntax):
+`--max-spend` are CLI flags, not language syntax). An eval has a
+database of its own, as a test has, under `corvid eval` and `corvid test`
+alike:
 
 ```corvid
 agent always_refund() -> Bool:

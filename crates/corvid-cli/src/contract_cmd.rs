@@ -424,6 +424,13 @@ fn refused(refusal: &corvid_abi::sdk_gen::SdkRefusal) -> u8 {
     1
 }
 
+/// Say which actions the client just written cannot send a file to.
+fn say_what_takes_a_file(contract: &corvid_abi::app_contract::ApplicationContract) {
+    for said in corvid_abi::action_files::actions_without_their_file(contract) {
+        eprintln!("note: {said}");
+    }
+}
+
 /// A generated client is several files in a directory. `--out
 /// client.ts` used to make a directory called `client.ts`; a name that
 /// reads as a file is refused with what to pass instead. An existing
@@ -471,6 +478,7 @@ pub fn run_ts_client(file: Option<&Path>, out_dir: &Path) -> Result<u8> {
         contract.prompts.len(),
         contract.types.len(),
     );
+    say_what_takes_a_file(&contract);
     Ok(0)
 }
 
@@ -525,6 +533,9 @@ pub fn run_generate_sdk(
             _ => "typed models track the contract; the transport is a scaffold to extend.",
         }
     );
+    if matches!(lang, SdkLanguage::TypeScript | SdkLanguage::Python) {
+        say_what_takes_a_file(&contract);
+    }
     Ok(0)
 }
 
@@ -581,6 +592,7 @@ pub fn run_generate_frontend(file: Option<&Path>, framework: &str, out_dir: &Pat
         files.len(),
         out_dir.join("README.md").display(),
     );
+    say_what_takes_a_file(&contract);
     Ok(0)
 }
 

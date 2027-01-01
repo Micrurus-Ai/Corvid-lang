@@ -19,6 +19,7 @@
 
 use crate::sdk_gen::TypeName;
 use crate::ts_names::{self, property, quote, TypeNames};
+use crate::action_files::{file_input, no_method, FileInput};
 use crate::app_contract::{ApplicationContract, ContractType};
 
 /// A generated source file: a repo-relative-ish filename plus its
@@ -379,6 +380,10 @@ fn emit_api(contract: &ApplicationContract) -> String {
     // agents and prompts get no method: no server answers a call to one,
     // and serving one would open what no source declared callable.
     for action in &contract.actions {
+        if file_input(action, contract) == FileInput::Required {
+            out.push_str(&format!("  // {}\n\n", no_method(action)));
+            continue;
+        }
         out.push_str(&action_method(action, &ts_names::action_method(contract, &action.callable.name), names));
     }
 
@@ -537,7 +542,13 @@ fn http_routes(contract: &ApplicationContract, names: &TypeNames) -> HttpRoutes 
 fn action_method(action: &crate::app_contract::ContractAction, name: &str, names: &TypeNames) -> String {
     let c = &action.callable;
     let named = ts_names::parameters(c.inputs.iter().map(|p| p.name.as_str()));
-    let params: Vec<String> = named.iter().zip(&c.inputs).map(|(name, p)| format!("{name}: {}", ts_type(&p.type_name, names))).collect();
+    let mut params: Vec<String> = named.iter().zip(&c.inputs).map(|(name, p)| format!("{name}: {}", ts_type(&p.type_name, names))).collect();
+    // Only an action the server answers once takes a retry key, so a key
+    // sent to any other does not compile, where the server would refuse it.
+    let keyed = action.retry_key.as_ref().map(|_| ts_names::free("call".to_string(), |name| named.iter().any(|one| one == name)));
+    if let Some(call) = &keyed {
+        params.push(format!("{call}?: import(\"@corvid-lang/client\").ActionCall"));
+    }
     let input = match (&action.input_type, named.first()) {
         (Some(_), Some(only)) => only.clone(),
         _ => {
@@ -567,8 +578,11 @@ fn action_method(action: &crate::app_contract::ContractAction, name: &str, names
     // A returned `Err` is answered with the contract's status; passing it
     // lets the client read that answer as the typed `Err`, not throw it.
     let returned_error = ts_statuses(action.returned_error_status, action.returned_error_status_by_case.as_ref())
-        .map(|statuses| format!(", {statuses}"))
-        .unwrap_or_default();
+        .map(|statuses| format!(", {statuses}"));
+    let returned_error = match (returned_error, keyed) {
+        (statuses, None) => statuses.unwrap_or_default(),
+        (statuses, Some(call)) => format!("{}, {call}", statuses.unwrap_or_else(|| ", undefined".to_string())),
+    };
     format!(
         "  /** Calls the `{orig}` action.{deprecated}*/\n  {name}({params}): Promise<{ret}> {{\n    return this.client.action<{result}>(\"{orig}\", {input}{returned_error}){cast};\n  }}\n\n"
     )
@@ -900,6 +914,20 @@ action rename(card: Int, title: String) -> String requires anyone:
         assert!(api.contains("rename(card: number, title: string): Promise<string>"), "{api}");
         assert!(api.contains("this.client.action<string>(\"rename\", { card, title })"), "{api}");
         assert!(!api.contains("ApprovalPending"), "no action here can wait for approval: {api}");
+    }
+
+    /// An action whose retried call is answered once takes a retry key, and
+    /// no other does: the server refuses a key it cannot honour.
+    #[test]
+    fn only_an_action_that_takes_a_retry_key_has_a_place_for_one() {
+        let api = files_api(&contract_for(crate::sdk_gen::tests::RETRIED));
+        let call = "import(\"@corvid-lang/client\").ActionCall";
+        assert!(api.contains(&format!("move_card(card: number, call?: {call}): Promise<string>")), "{api}");
+        assert!(api.contains("this.client.action<string>(\"move_card\", { card }, undefined, call)"), "{api}");
+        assert!(api.contains(&format!("dial(call: string, retry_key: string, call_?: {call})")), "{api}");
+        assert!(api.contains("(\"dial\", { call, retry_key }, 422, call_)"), "{api}");
+        assert!(api.contains("ping(): Promise<string>"), "{api}");
+        assert!(api.contains("count(from: number): RouteStream<number>"), "{api}");
     }
 
     /// A caller writes another name where TypeScript takes the word, and

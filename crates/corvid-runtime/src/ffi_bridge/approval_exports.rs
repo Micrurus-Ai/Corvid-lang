@@ -1,14 +1,26 @@
-﻿use super::*;
+//! An `approve` statement and a `cites ... strictly` check in a built program: each
+//! asks the runtime the interpreter asks, so both engines decide alike.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+use super::*;
+
+/// Whether `response` cites `context`, as a prompt's `cites <param>
+/// strictly` asks. When it does not, the prompt's failure is held where a
+/// `try ... else` takes it, and otherwise the program stops.
+///
+/// # Safety
+/// The three strings must be live Corvid strings, borrowed for the call.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_citation_check(
     prompt_name: CorvidString,
     context: CorvidString,
     response: CorvidString,
 ) -> bool {
-    let prompt_name_ref = unsafe { borrow_corvid_string(&prompt_name) };
-    let context_ref = unsafe { borrow_corvid_string(&context) };
-    let response_ref = unsafe { borrow_corvid_string(&response) };
+    // SAFETY: the caller promises three live Corvid strings, which it
+    // keeps alive for the call.
+    let (prompt_name_ref, context_ref, response_ref) =
+        unsafe { (borrow_corvid_string(&prompt_name), borrow_corvid_string(&context), borrow_corvid_string(&response)) };
     if crate::citation::citation_verified(context_ref, response_ref) {
         return true;
     }
@@ -22,6 +34,14 @@ pub unsafe extern "C" fn corvid_citation_check(
     false
 }
 
+/// An `approve` statement: true when the approval passed. One that did
+/// not is answered to a served request's caller, held for a library's
+/// host, or said, as on the interpreter.
+///
+/// # Safety
+/// `label`, `arg_types` and `by` must be live Corvid strings, borrowed for
+/// the call, and `args_ptr` must hold `argc` 8-byte slots, one for each
+/// tag in `arg_types`, as `native_trace::decode_trace_values` reads them.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_approve_sync(
     label: CorvidString,
@@ -30,10 +50,15 @@ pub unsafe extern "C" fn corvid_approve_sync(
     args_ptr: i64,
     by: CorvidString,
 ) -> bool {
+    // SAFETY: the caller promises `label` is a live Corvid string.
     let label = unsafe { read_corvid_string(label) };
     // The role its `approve` names with `by`; the empty string names none.
+    // SAFETY: the caller promises `by` is a live Corvid string.
     let by = Some(unsafe { read_corvid_string(by) }).filter(|role| !role.is_empty());
+    // SAFETY: the caller promises `arg_types` is a live Corvid string.
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };
+    // SAFETY: the caller promises `argc` slots at `args_ptr`, one for each
+    // tag.
     let args = unsafe { crate::native_trace::decode_trace_values(arg_tags, argc, args_ptr) };
     let state = bridge();
     let runtime = state.corvid_runtime();
@@ -68,7 +93,7 @@ pub unsafe extern "C" fn corvid_approve_sync(
         Ok(()) => true,
         // Inside a call a library's host made, the refusal is held and the
         // agent unwinds to the host, which reads it as
-        // `CORVID_CALL_APPROVAL_REQUIRED` (library failures LF-1).
+        // `CORVID_CALL_APPROVAL_REQUIRED`.
         Err(e) if super::library_lock::in_catalog_call() => {
             super::outage::fail_stop(
                 format!("corvid: approval `{label}` failed: {e}"),

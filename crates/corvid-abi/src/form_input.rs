@@ -16,6 +16,7 @@ use corvid_ast::{Measured, Refinement};
 use corvid_public_json::refusal_words::{Kind, Why};
 use corvid_public_json::text_scalar;
 
+use crate::action_files::holds_a_file;
 use crate::app_contract::{ApplicationContract, ContractBounds};
 use crate::sdk_gen::TypeName;
 use crate::ts_names::{quote, read_property};
@@ -40,7 +41,7 @@ const LARGEST_EXACT: i64 = 9_007_199_254_740_991;
 /// file: an action's input is sent as JSON, which has no file.
 pub(crate) fn form_input(key: &str, ty: &str, label: Option<&str>, bounds: &ContractBounds, contract: &ApplicationContract) -> Option<FormInput> {
     let ty = TypeName::parse(ty);
-    if holds_a_file(&ty, contract, &mut Vec::new()) {
+    if holds_a_file(&ty, contract) {
         return None;
     }
     let read = read_property("v", key);
@@ -150,19 +151,6 @@ fn cases(ty: &TypeName, contract: &ApplicationContract) -> Option<Vec<String>> {
     let declared = contract.types.iter().find(|declared| ty.args.is_empty() && declared.name == ty.head)?;
     let plain = !declared.variants.is_empty() && declared.variants.iter().all(|case| case.fields.is_empty());
     plain.then(|| declared.variants.iter().map(|case| quote(&case.name)).collect())
-}
-
-fn holds_a_file(ty: &TypeName, contract: &ApplicationContract, seen: &mut Vec<String>) -> bool {
-    if ty.head == "Upload" || ty.args.iter().any(|arg| holds_a_file(arg, contract, seen)) {
-        return true;
-    }
-    if seen.contains(&ty.head) {
-        return false;
-    }
-    seen.push(ty.head.clone());
-    let Some(declared) = contract.types.iter().find(|declared| declared.name == ty.head) else { return false };
-    let fields = declared.fields.iter().chain(declared.variants.iter().flat_map(|case| &case.fields));
-    fields.into_iter().any(|field| field.upload.is_some() || holds_a_file(&TypeName::parse(&field.type_name), contract, seen))
 }
 
 #[cfg(test)]

@@ -66,6 +66,7 @@ pub async fn run_evals_at_path_with_options(
             return Ok(report);
         }
     };
+    crate::test_runner::keep_from_the_applications_database(&source, path, runtime);
     let eval_ir = evals_as_tests(&ir);
     let evals = run_all_tests_with_options(&eval_ir, runtime, options).await;
     let trace = collect_trace_report(path, &evals);

@@ -16,6 +16,7 @@ import { CorvidError } from "./errors.js";
 import { callOnLivePage } from "./live-actions.js";
 import { connectionForPage, type LiveConnection, type LiveObserver } from "./live-connection.js";
 import { type RouteEvent, type RouteFailure, type RouteStream } from "./events.js";
+import { jsonText } from "./json-text.js";
 import { type Page, paginate } from "./pagination.js";
 import { isReturnedError, multipartFile, prepareRoute, type ReturnedErrorStatus, type RouteShape } from "./route-request.js";
 export type { ReturnedErrorStatus, RouteShape } from "./route-request.js";
@@ -29,6 +30,18 @@ export interface ApprovalPending {
   readonly kind: "approval_pending";
   readonly approvalId: string;
   readonly poll: string;
+}
+
+/** What one call of an action carries beside its input. */
+export interface ActionCall {
+  /**
+   * Names this attempt, so that the action runs once however often the
+   * call is sent: 1 to 255 visible characters, such as
+   * `crypto.randomUUID()`. Make one for each thing the person asked for,
+   * and give the same one when you send that call again; both calls get
+   * the first one's answer.
+   */
+  retryKey?: string;
 }
 
 export interface CorvidClientOptions {
@@ -73,15 +86,22 @@ export class CorvidClient {
    * conflict, or each status a case of the error names, from the
    * application contract), which resolves to that
    * `Err`, as the action returned it. Every other non-2xx answer throws
-   * `CorvidError`.
+   * `CorvidError`. `options.retryKey` is for an action whose contract has a
+   * `retry_key`; the server refuses a key for any other.
    */
-  async action<T>(name: string, input: unknown, returnedErrorStatus?: ReturnedErrorStatus): Promise<T | ApprovalPending> {
-    const call = this.usePageTransport ? callOnLivePage(this.baseUrl, name, { json: input ?? {} }) : undefined;
+  async action<T>(name: string, input: unknown, returnedErrorStatus?: ReturnedErrorStatus, options: ActionCall = {}): Promise<T | ApprovalPending> {
+    const { retryKey } = options;
+    const body = jsonText(input ?? {});
+    // A page's live connection has no place for a key, so a call with one is
+    // a request of its own. An empty key is sent too, and the server refuses
+    // it: the caller must not believe the call is protected when it is not.
+    const key: Record<string, string> = retryKey === undefined ? {} : { "Idempotency-Key": retryKey };
+    const call = this.usePageTransport && retryKey === undefined ? callOnLivePage(this.baseUrl, name, { json: input ?? {} }) : undefined;
     const res = await (call ?? this.doFetch(`${this.baseUrl}/actions/${encodeURIComponent(name)}`, {
       method: "POST",
       credentials: "include",
-      headers: withCsrf("POST", { "content-type": "application/json", ...this.headers }),
-      body: JSON.stringify(input ?? {}),
+      headers: withCsrf("POST", { "content-type": "application/json", ...this.headers, ...key }),
+      body,
     }));
     if (res.status === 202) return pendingApproval(res);
     return this.parse<T>(res, returnedErrorStatus);
@@ -101,7 +121,7 @@ export class CorvidClient {
       credentials: "include",
       headers: withCsrf(method, body === undefined ? { ...this.headers } : { "content-type": "application/json", ...this.headers }),
       signal,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : jsonText(body),
     });
     return this.parse<T>(res, returnedErrorStatus);
   }
@@ -158,7 +178,7 @@ export class CorvidClient {
   actionStream<Item>(name: string, input: unknown): RouteStream<Item> {
     const headers = { accept: "text/event-stream", "content-type": "application/json", ...this.headers };
     const url = `/actions/${encodeURIComponent(name)}`;
-    return this.eventStream<Item>(url, { method: "POST", headers: withCsrf("POST", headers), body: JSON.stringify(input ?? {}) });
+    return this.eventStream<Item>(url, { method: "POST", headers: withCsrf("POST", headers), body: jsonText(input ?? {}) });
   }
 
   private async *readRouteEvents<Item>(path: string, init: RequestInit): AsyncGenerator<RouteEvent<Item>> {
