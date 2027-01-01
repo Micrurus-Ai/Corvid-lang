@@ -110,4 +110,9 @@ fn a_built_server_given_recorded_answers_says_it_answers_from_them() {
     std::fs::create_dir_all(&answers).unwrap();
     let built_says = model_line(clean(&mut serve_support::built_server(built.path())).env("CORVID_RECORDED_ANSWERS_DIR", &answers));
     assert_eq!(built_says, format!("  model calls answered from recorded answers ({})", answers.display()));
+
+    // Left behind when the server was copied, which is said at start.
+    std::fs::remove_dir(&answers).unwrap();
+    let built_says = model_line(clean(&mut serve_support::built_server(built.path())).env("CORVID_RECORDED_ANSWERS_DIR", &answers));
+    assert!(built_says.contains("there is no such folder, so no question has a recorded answer"), "{built_says}");
 }
