@@ -315,6 +315,15 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What a route reads from its request (`path`, `query`, `body`,
+    /// `actor`) is bound: it holds one value for the whole body, as a
+    /// parameter does. Called for each place the body reads it.
+    pub(super) fn note_amount_request_value(&mut self, local: LocalId) {
+        if self.amounts.named.insert(local) {
+            *self.amounts.writes.entry(local).or_default() += 1;
+        }
+    }
+
     /// `x = value`, a binding or an assignment, where `x` is `local`.
     pub(super) fn note_amount_binding(&mut self, local: LocalId, value: &Expr, ty: &Type) {
         *self.amounts.writes.entry(local).or_default() += 1;

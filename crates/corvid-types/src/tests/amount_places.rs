@@ -159,6 +159,39 @@ fn a_local_has_what_every_value_written_to_it_can_have() {
     not_known("agent main(amounts: List<Decimal>) -> String:\n    shown = \"\"\n    for a in amounts:\n        shown = shown + a.format_currency(\"USD\", \"en-US\")\n    return shown\n");
 }
 
+/// What a route reads from its request is one value for the whole body, so
+/// the line the warning itself says to write is not warned about there.
+#[test]
+fn a_requests_currency_fits_an_amount_rounded_to_its_own_places() {
+    let route = |line: &str| {
+        format!(
+            "type Asked:
+    amount: Decimal
+    currency: Currency
+    other: Currency
+
+traces: none
+
+server shop:
+    timeout: 30s
+    route GET \"/shown\" query Asked -> json String:
+        return {line}
+    route POST \"/shown\" body Asked -> json String:
+        return {}
+",
+            line.replace("query.", "body.")
+        )
+    };
+    fits(&route("query.amount.round_half_even(query.currency.minor_digits()).format_currency(query.currency, \"pl-PL\")"));
+    for line in [
+        "query.amount.format_currency(query.currency, \"pl-PL\")",
+        "query.amount.round_half_even(query.other.minor_digits()).format_currency(query.currency, \"pl-PL\")",
+    ] {
+        let (never, unbounded) = said(&route(line));
+        assert!(never.is_empty() && unbounded.len() == 2, "{line}: {never:?} {unbounded:?}");
+    }
+}
+
 #[test]
 fn a_currency_chosen_at_run_time_fits_an_amount_rounded_to_its_own_places() {
     fits("agent main(i: Invoice, currency: Currency) -> String:\n    return i.loose.round_half_even(currency.minor_digits()).format_currency(currency, \"en-US\")\n");

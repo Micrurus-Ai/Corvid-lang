@@ -1220,6 +1220,7 @@ impl<'a> Checker<'a> {
         for span in spans {
             if let Some(Binding::Local(local_id)) = self.bindings.get(&span).cloned() {
                 self.local_types.insert(local_id, ty.clone());
+                self.note_amount_request_value(local_id);
             }
         }
     }
