@@ -195,7 +195,7 @@ impl<'a> Checker<'a> {
         ty
     }
 
-    fn imported_use_type_to_type(&mut self, name: &str, span: corvid_ast::Span) -> Type {
+    pub(super) fn imported_use_type_to_type(&mut self, name: &str, span: corvid_ast::Span) -> Type {
         let Some(modules) = self.module_resolution else {
             return Type::Unknown;
         };

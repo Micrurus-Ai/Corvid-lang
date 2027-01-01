@@ -59,6 +59,11 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// [`Self::declared_type`], for a record alone.
+    pub(super) fn declared_record(&self, ty: &Type) -> Option<(&'a TypeDecl, Option<&'a corvid_resolve::ResolvedModule>)> {
+        self.declared_type(ty).filter(|(decl, _)| decl.variants.is_empty() && decl.alias.is_none())
+    }
+
     /// The declaration of a record or sum type, and its module when it
     /// was imported.
     pub(super) fn declared_type(&self, ty: &Type) -> Option<(&'a TypeDecl, Option<&'a corvid_resolve::ResolvedModule>)> {

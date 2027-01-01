@@ -1962,13 +1962,20 @@ impl<'a> Lowerer<'a> {
             } => {
                 // The checker recorded the (alias-expanded) struct
                 // type on this expression's span.
-                let def_id = match self.types.get(&e.span()) {
-                    Some(Type::Struct(id)) => self.remap_def_id(*id),
+                let written = self.types.get(&e.span());
+                let def_id = match written.map(|ty| self.remap_struct_type(ty.clone())) {
+                    Some(Type::Struct(id)) => id,
                     _ => corvid_types::UNRESOLVED_DEF_ID,
+                };
+                // A record from another file goes by the name it has there,
+                // whatever `use ... as` calls it here.
+                let type_name = match written {
+                    Some(Type::ImportedStruct(imported)) => imported.name.clone(),
+                    _ => name.name.clone(),
                 };
                 IrExprKind::StructLiteral {
                     def_id,
-                    type_name: name.name.clone(),
+                    type_name,
                     fields: fields
                         .iter()
                         .map(|f| {

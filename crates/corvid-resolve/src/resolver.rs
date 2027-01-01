@@ -193,7 +193,7 @@ pub fn imported_variants(file: &File, module_file: &dyn Fn(&corvid_ast::ImportDe
 pub fn resolve_with_imported_variants(file: &File, imported: &[ImportedVariant]) -> Resolved {
     let mut r = Resolver::new();
     r.collect_decls(file);
-    r.declare_imported_variants(imported);
+    r.declare_imported_variants(file, imported);
     r.collect_methods(file);
     r.collect_approval_labels(file);
     r.resolve_file(file);
@@ -285,8 +285,21 @@ impl Resolver {
     /// file already has, by its own declaration or through another
     /// imported type, is an error at the `use` that names both sides:
     /// which `Red` a bare `Red` meant would otherwise depend on order.
-    fn declare_imported_variants(&mut self, imported: &[ImportedVariant]) {
+    fn declare_imported_variants(&mut self, file: &File, imported: &[ImportedVariant]) {
         for variant in imported {
+            // `use Fail, Down`, where `Down` is a variant of `Fail`: the two
+            // names are one, which the checker says at the name to take out
+            // (`ImportedNameIsAVariant`).
+            let named_beside_its_type = file.decls.iter().any(|decl| match decl {
+                Decl::Import(import) => {
+                    import.use_items.iter().any(|item| item.span == variant.span)
+                        && import.use_items.iter().any(|item| item.alias.is_none() && item.name.name == variant.variant)
+                }
+                _ => false,
+            });
+            if named_beside_its_type {
+                continue;
+            }
             match self.symbols.declare(&variant.variant, DeclKind::Variant, variant.span) {
                 Ok(id) => {
                     self.imported_variants
