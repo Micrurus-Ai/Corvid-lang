@@ -33,6 +33,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. | Yes |
 | `E0063` | `ParseErrorKind::TestCallerLine` | A test's `caller:` line written in a way it cannot be read: a field written twice, one a caller does not have, a field a signed-in person needs missing, a value that is not a string or a list of strings, a second `caller:` line, the line below setup or an assertion, or the line in an `eval`. `problem` says which, and what to write. | No |
 | `E0064` | `ParseErrorKind::RefusalWithoutPage` | `return status 422` with no page after the number: a route refuses a request with a page that says why. | Yes |
+| `E0065` | `ParseErrorKind::AnotherLanguage` | A line written as another language writes it, such as `let x = 1` or `class Point:`. `wrote` is what was found, and `write` says how Corvid writes it. | No |
 
 ## E01xx: Effects, approval and secrets
 
@@ -180,6 +181,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0345` | `connector name` | Two files of the program declare connectors of one name, connector operations of one name, or a connector operation and a tool of one name; a connector operation runs by its name across the program. | Yes |
 | `E0346` | `ResolveErrorKind::PatternNameOutsideItsArm` | A name that a `match` arm's pattern binds is read outside that arm: after the `match`, or in another arm. Such a name belongs to its arm: the pattern gives it a value only when that arm is the one that runs, and two arms may bind one name with two types (`Ok(v)` and `Err(v)`). Its guard and its result read it; nothing else does. `bound` is where the pattern binds it. The value wanted after the `match` is the `match`'s own: `result = match r:` with each arm ending in what it gives. | No |
 | `E0347` | `ResolveErrorKind::PatternNameAlreadyBound` | A `match` arm's pattern binds a name that already has a value where the `match` is written: a name of the body, a parameter, a loop variable, a lambda's parameter or a name an enclosing arm's pattern binds. A pattern's name is new and belongs to its arm, and Corvid has no `let` to say that a name is new, so reusing one would leave `count = count + 1` unable to say which `count` it writes. `first` is where the name was bound before, and `twice_in_pattern` says that was earlier in this same pattern (`Pair(n, n)`). The pattern takes another name. | No |
+| `E0348` | `TypeErrorKind::ImportedNameIsAVariant` | `import "./kinds" use Fail, Down` where `Down` is a variant of `Fail`. A variant comes with its type and is never named in a `use` list; `type_is_used` says the type is in the list already. | Yes |
 
 ## E04xx: JSON and records
 

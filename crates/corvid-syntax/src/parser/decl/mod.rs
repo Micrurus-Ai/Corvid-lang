@@ -305,13 +305,18 @@ impl<'a> Parser<'a> {
                 agent.retired = retired;
                 Ok(Decl::Agent(agent))
             }
-            other => Err(ParseError {
-                kind: ParseErrorKind::UnexpectedToken {
-                    got: describe_token(other),
-                    expected: what_starts_a_declaration(other),
-                },
-                span: self.peek_span(),
-            }),
+            other => {
+                if let Some((wrote, write)) = crate::another_language::declaration(other, self.peek_ahead(1)) {
+                    return Err(crate::another_language::told(&wrote, write, self.peek_span()));
+                }
+                Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: describe_token(other),
+                        expected: what_starts_a_declaration(other),
+                    },
+                    span: self.peek_span(),
+                })
+            }
         }
     }
 
@@ -810,6 +815,9 @@ impl<'a> Parser<'a> {
             }
         }
         let close_span = self.peek_span();
+        if matches!(self.peek(), TokKind::Assign) {
+            return Err(crate::another_language::told("a value for a parameter to have when none is given", "each call gives every value, and `Option<Int>` is the type of one that may be `None`", close_span));
+        }
         if !matches!(self.peek(), TokKind::RParen) {
             return Err(ParseError {
                 kind: ParseErrorKind::UnclosedParen,
