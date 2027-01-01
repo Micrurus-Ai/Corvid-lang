@@ -601,6 +601,7 @@ fn lower_stmt(
             // The role that decides the step (`approve X(...) by "role"`),
             // or the empty string, which names none.
             let by_val = emit_string_const(builder, module, runtime, by.as_deref().unwrap_or(""), *span)?;
+            let place = crate::lowering::runtime_call::emit_stop_place(builder, module, runtime, *span)?;
             let approve_fref = module.declare_func_in_func(runtime.approve_sync, builder.func);
             let call = builder.ins().call(
                 approve_fref,
@@ -610,6 +611,7 @@ fn lower_stmt(
                     trace_payload.count,
                     trace_payload.values_ptr,
                     by_val,
+                    place,
                 ],
             );
             let results: Vec<ClValue> = builder.inst_results(call).iter().copied().collect();
@@ -622,8 +624,10 @@ fn lower_stmt(
 
             // In a library the runtime holds a refusal, and the test the
             // expansion put after this statement unwinds to the host, which
-            // reads it as the call's status (library failures LF-1). A
-            // binary stops here, as it always has.
+            // reads it as the call's status (library failures LF-1). In a
+            // binary the runtime has ended the program on a refusal; a held
+            // request's run that stops at a step nobody granted is the one
+            // that comes back, having said so to the server, and ends here.
             if !runtime.outage_plan.holds() {
                 let denied = builder.ins().icmp_imm(IntCC::Equal, results[0], 0);
                 let deny_block = builder.create_block();

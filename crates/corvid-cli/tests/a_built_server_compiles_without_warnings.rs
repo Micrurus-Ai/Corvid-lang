@@ -17,6 +17,9 @@ fn the_project_board_builds_as_a_server_without_a_warning() {
         .args(["build", "main.cor", "--target=server"])
         .current_dir(dir.path())
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
+        // CI asks Cargo for colour, and a coloured line does not begin with
+        // `warning`: this test saw none of them there.
+        .env("CARGO_TERM_COLOR", "never")
         .output()
         .expect("run corvid build");
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

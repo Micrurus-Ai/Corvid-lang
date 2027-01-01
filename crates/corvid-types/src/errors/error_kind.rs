@@ -2564,7 +2564,7 @@ impl TypeErrorKind {
                     .into(),
             ),
             Self::TableQueryNotTranslatable { .. } => Some(
-                "a query runs in the database, so its parts are limited to what SQL can do: filter with comparisons of a column and an agent value, order by one column, take a count; combine further in the agent after the query".into(),
+                "a query runs in the database, and Corvid can hand it these parts for now: a comparison of one column with a value the agent holds, an order by one column, and a count. Do the rest in the agent after the query, such as comparing two columns: `Stock.all().filter(s -> s.left <= s.low_at)`".into(),
             ),
             Self::AtomicBlockRefused { .. } => Some(
                 "an `atomic:` block holds only what the database can undo: table operations, queries and pure code. Do anything else (a tool, a model call, an approval) before or after the block, and finish the block before returning".into(),

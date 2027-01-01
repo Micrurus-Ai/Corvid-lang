@@ -1102,6 +1102,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     approve_sig.params.push(AbiParam::new(I64));
     // The role its `approve` names with `by`, or the empty string.
     approve_sig.params.push(AbiParam::new(I64));
+    // Where the `approve` is written, or 0.
+    approve_sig.params.push(AbiParam::new(I64));
     approve_sig.returns.push(AbiParam::new(I8));
     let approve_sync_id = module
         .declare_function(APPROVE_SYNC_SYMBOL, Linkage::Import, &approve_sig)

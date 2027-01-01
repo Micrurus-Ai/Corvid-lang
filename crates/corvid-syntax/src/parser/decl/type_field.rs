@@ -47,6 +47,7 @@ impl<'a> Parser<'a> {
 
         let mut fields = Vec::new();
         let mut variants = Vec::new();
+        let mut bar_told = false;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
@@ -56,7 +57,7 @@ impl<'a> Parser<'a> {
             // `| Name(field: Type, ...)`, optionally preceded by
             // `@status(code)` / `@ui(...)` variant attributes (51e).
             if choice || matches!(self.peek(), TokKind::Pipe) || self.variant_attrs_precede_pipe() {
-                match self.parse_sum_variant(choice) {
+                match self.parse_sum_variant(choice, &mut bar_told) {
                     Ok(v) => variants.push(v),
                     Err(e) => {
                         self.errors.push(e);
@@ -142,7 +143,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_sum_variant(&mut self, choice: bool) -> Result<corvid_ast::SumVariant, ParseError> {
+    fn parse_sum_variant(&mut self, choice: bool, bar_told: &mut bool) -> Result<corvid_ast::SumVariant, ParseError> {
         let start = self.peek_span();
         let mut status = None;
         let mut status_span = None;
@@ -218,8 +219,20 @@ impl<'a> Parser<'a> {
             }
             self.skip_newlines();
         }
+        let bar = self.peek_span();
         if !choice {
             self.expect(TokKind::Pipe, "`|` before a sum-type variant")?;
+        } else if matches!(self.peek(), TokKind::Pipe) {
+            // Told once for the whole choice, and read as if it were not
+            // there, so the options are still declared.
+            self.bump();
+            if !std::mem::replace(bar_told, true) {
+                self.errors.push(crate::another_language::told(
+                    "`|` before an option of a `choice`",
+                    "each option stands on a line of its own, such as `Red` or `Mixed(name: String)`",
+                    bar,
+                ));
+            }
         }
         let (name, name_span) = self.expect_ident()?;
         let mut fields = Vec::new();
@@ -236,8 +249,21 @@ impl<'a> Parser<'a> {
                         span: fstart,
                     });
                 }
-                let (fname, fname_span) = self.expect_ident()?;
-                self.expect(TokKind::Colon, "`:` between variant field name and type")?;
+                // `Banned(String)`: a type where the value's name goes. It
+                // is told so, and the option is still declared.
+                let only_a_type = matches!(self.peek(), TokKind::Ident(word) if word.starts_with(char::is_uppercase)) && !matches!(self.peek_ahead(1), TokKind::Colon);
+                let (fname, fname_span) = if only_a_type {
+                    self.errors.push(crate::another_language::told(
+                        "a value of an option with no name",
+                        &format!("each has a name and its type, such as `{name}(reason: String)`"),
+                        fstart,
+                    ));
+                    (format!("value_{}", fields.len() + 1), fstart)
+                } else {
+                    let named = self.expect_ident()?;
+                    self.expect(TokKind::Colon, "`:` between variant field name and type")?;
+                    named
+                };
                 let ty = self.parse_type_ref()?;
                 // A payload field takes a refinement as a record field
                 // does: `ColumnFull(limit: Int where between(1, 50))`.
