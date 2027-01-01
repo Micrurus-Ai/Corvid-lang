@@ -37,6 +37,7 @@ pub struct Waiting {
 }
 
 use crate::approval_decisions::call_text;
+use crate::browser_answers::GaveBack;
 
 /// Each request waiting in `tenant`, as the page shows it to the person
 /// `reader` (their actor id): who asked, by the name they signed in with
@@ -197,15 +198,23 @@ pub fn decision_page(success: bool, reason: &str, json: &serde_json::Value, deci
             ),
         );
     }
+    let gave_back = GaveBack::of(&json["result"]);
     let (heading, detail) = if success && text("status") == "not_needed" {
         // The request ran without reaching what was to be approved.
-        ("No approval was needed".to_string(), format!("{}. It returned: {}", text("detail"), text("result")))
+        ("No approval was needed".to_string(), format!("{}. {}", text("detail"), gave_back.sentence()).trim_end().to_string())
     } else if success && json.get("next_approval").is_some() {
         // A step of a request with several approvals: approved, and the
         // request now waits for its next step, listed on this page.
         (decided.to_string(), text("detail"))
     } else if success {
-        (decided.to_string(), text("result"))
+        // Approved, and what the request then did: a request that returned
+        // an error did not do what was approved.
+        let said = match &gave_back {
+            GaveBack::Nothing => String::new(),
+            GaveBack::Value(said) => said.clone(),
+            GaveBack::Error(_) => format!("The request ran. {}", gave_back.sentence()),
+        };
+        (decided.to_string(), said)
     } else {
         let said = [text("detail"), text("error")].into_iter().find(|said| !said.is_empty());
         ("This was not decided".to_string(), said.unwrap_or_else(|| reason.to_string()))
@@ -315,6 +324,13 @@ mod tests {
 
     #[test]
     fn the_decision_page_says_what_the_endpoint_said() {
+        for (result, said) in [
+            (serde_json::json!({"tag": "ok", "ok": "Rucksack was given back"}), "<p>Rucksack was given back</p>"),
+            (serde_json::json!({"tag": "err", "err": "Item 3 was already given back"}), "<p>The request ran. It returned an error: Item 3 was already given back</p>"),
+        ] {
+            let html = decision_page(true, "OK", &serde_json::json!({"status": "approved", "result": result}), "Approved");
+            assert!(html.contains("<h1>Approved</h1>") && html.contains(said), "{html}");
+        }
         let html = decision_page(true, "OK", &serde_json::json!({"status": "approved", "result": "Ticket 7 refunded"}), "Approved");
         assert!(html.contains("<h1>Approved</h1>") && html.contains("Ticket 7 refunded") && html.contains("href=\"/__approvals\""), "{html}");
         // The server's own pages say they are English, for a screen reader.
