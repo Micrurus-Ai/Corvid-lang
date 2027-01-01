@@ -1014,12 +1014,13 @@ impl Resolver {
         if self.route_path_names.iter().any(|named| named == name) {
             return Some(format!("a value in the address is read from `path`: `path.{name}`"));
         }
-        // The body's words alone, so a route that declares one is still
-        // told the name it has.
-        let bound = |word: &str| self.route_values.iter().any(|(bound, _)| *bound == word);
+        // Only in a route that reads neither: one that reads either is told
+        // below the name of what it reads, which is most likely what was
+        // meant.
+        let reads_nothing = self.in_route && !self.route_values.iter().any(|(bound, _)| matches!(*bound, "body" | "query"));
         let declared_with = match name {
-            "body" if self.in_route && !bound("body") => Some(("body", "sends")),
-            "query" if self.in_route && !bound("query") => Some(("query", "has in its address after the `?`")),
+            "body" if reads_nothing => Some(("body", "sends")),
+            "query" if reads_nothing => Some(("query", "has in its address after the `?`")),
             _ => None,
         };
         if let Some((word, where_from)) = declared_with {
