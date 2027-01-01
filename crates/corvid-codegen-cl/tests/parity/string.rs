@@ -121,3 +121,19 @@ fn a_list_of_strings_joins_with_its_separator() {
         true,
     );
 }
+
+/// A character written by its number is that character when the program
+/// runs: one nobody can see, one outside the first 65,536, and the first
+/// of all, which ends a C string.
+#[test]
+fn a_character_written_by_its_number_is_the_same_on_both_engines() {
+    let said = super::scalar_harness::assert_parity_text(
+        r#"agent main() -> String:
+    money = "12\u{a0}345,60\u{a0}zł"
+    bread = """a\u{1F35E}b"""
+    nul = "a\u{0}b"
+    return money + "|" + bread + "|" + bread.length().to_string() + "|" + nul.length().to_string() + "|" + (nul == "a\0b").to_string()
+"#,
+    );
+    assert_eq!(said, "12\u{a0}345,60\u{a0}zł|a\u{1F35E}b|3|3|true");
+}

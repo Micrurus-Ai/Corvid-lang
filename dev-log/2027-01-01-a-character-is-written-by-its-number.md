@@ -8,4 +8,4 @@ No program that compiled reads differently: `\u` was an error.
 
 The grammar page said that a text in `"""` is raw. It never was; the page now says so.
 
-**Tested.** On Linux: the lexer, both kinds of text, what a message shows read back, seven numbers that are no character, and that each escape the help lists is one a text can hold. **Not tested:** the editor's colouring of the new escape.
+**Tested.** On Linux: the lexer, both kinds of text, what a message shows read back, seven numbers that are no character, and that each escape the help lists is one a text can hold; one program with three numbered characters, the same on the interpreter and as a built binary. **Not tested:** the editor's colouring of the new escape.
