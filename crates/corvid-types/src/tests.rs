@@ -32,6 +32,7 @@ mod bytes;
 mod hmac;
 mod secrets;
 mod secret_answers;
+mod shared_stream;
 mod comparison_literals;
 mod passwords;
 mod signatures;

@@ -394,6 +394,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0901` | `TypeWarningKind::StreamReturnWithoutYield` | An agent declared `Stream<T>` but never actually yielded. | Yes |
 | `W0902` | `TypeWarningKind::ScheduleNotExecutable` | A `schedule` declaration fires only under the governed-cron scheduler runner (`corvid schedule run`), never during a plain `corvid run` — which executes `main` once. Without this note, a reviewer writing `schedule "0 9 * * *" zone "America/New_York" -> ...` and testing via `corvid run` would expect the cron to fire and have no signal about which command starts it (the original gap surfaced in self-trial round 4 against a job-coordinator project, before the runner shipped). | Yes |
+| `W0903` | `TypeWarningKind::StreamReadByTwoArms` | Two arms of a `parallel:` block read one stream, which gives each item once: timing decides which arm gets it. A warning, not an error, because arms that share the work of one stream may be meant. | Yes |
 
 ## Retired codes
 
