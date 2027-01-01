@@ -120,6 +120,9 @@ fn a_fault_in_the_program_still_stops_the_run() {
     let not_json = SHOP.replace("return 2.5", "return object()");
     let a_set = SHOP.replace("return 2.5", "return {2.5}");
     let not_a_number = SHOP.replace("return 2.5", "return __import__('decimal').Decimal('NaN')");
+    let a_float_that_is_none = SHOP.replace("return 2.5", "return float('nan')");
+    let far_too_large = SHOP.replace("return 2.5", "return 10 ** 400");
+    let half_a_character = SHOP.replace("return 2.5", "return chr(0xD800)");
     let broken_file = format!("import no_such_module_anywhere\n{SHOP}");
     let stops = SHOP.replace("return 2.5", "raise SystemExit(3)");
     for (shop, expected) in [
@@ -128,6 +131,9 @@ fn a_fault_in_the_program_still_stops_the_run() {
         (not_json, "the function returned a value of Python's type `object`, which Corvid cannot read"),
         (a_set, "the function returned a value of Python's type `set`, which Corvid cannot read; return a list"),
         (not_a_number, "the function returned the amount NaN, which is not a number"),
+        (a_float_that_is_none, "the function returned a float that is not a number (NaN) or is infinite"),
+        (far_too_large, "the function returned a whole number too large for Corvid"),
+        (half_a_character, "the function returned text that is not valid Unicode: it holds half of a character"),
         (broken_file, "no_such_module_anywhere"),
         (stops, "SystemExit"),
     ] {
