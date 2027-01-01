@@ -144,7 +144,21 @@ th { color: var(--faint); font-size: .75rem; font-weight: 500; }
    sideways when the table is wider than the page: the page itself never
    does. A button in a cell keeps its words on one line, since the table
    may be as wide as it needs. */
-[data-corvid-table] { margin: 0 0 1.5rem; overflow-x: auto; }
+/* An edge with more of the table past it is shaded, and one with nothing
+   past it is not. The shades stay with the region (`scroll`); the covers
+   in front of them move with the table (`local`), and hide a shade when
+   the table's own end is there. */
+[data-corvid-table] {
+  --behind: var(--page);
+  background:
+    linear-gradient(to right, var(--behind) 1rem, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--behind) 1rem, transparent) right / 2rem 100% no-repeat local,
+    linear-gradient(to right, var(--ring), transparent) left / .75rem 100% no-repeat scroll,
+    linear-gradient(to left, var(--ring), transparent) right / .75rem 100% no-repeat scroll;
+  margin: 0 0 1.5rem;
+  overflow-x: auto;
+}
+section section [data-corvid-table], dialog [data-corvid-table] { --behind: var(--surface); }
 [data-corvid-table] > table { margin: 0; }
 [data-corvid-table]:focus-visible { outline-offset: -2px; }
 td button, th button { white-space: nowrap; }

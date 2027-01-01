@@ -69,7 +69,7 @@ impl Resolver {
     /// bound, so the arm is checked as written and the one fault is said
     /// once.
     pub(super) fn bind_arm_pattern_name(&mut self, name: &Ident) {
-        let held = self.scopes.iter().rev().find_map(|scope| scope.lookup(&name.name));
+        let held = self.local_named(&name.name);
         if let Some(held) = held {
             let twice_in_pattern = self.scopes.last().is_some_and(|arm| arm.lookup(&name.name).is_some());
             self.errors.push(ResolveError {

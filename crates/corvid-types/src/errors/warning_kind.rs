@@ -127,6 +127,11 @@ pub enum TypeWarningKind {
     /// error: who may do what cannot be undone is an access decision, so it
     /// is declared, never assumed.
     IrreversibleEffectWithoutTrust { effect: String },
+    /// A text outside a prompt with a name of its body in braces, such as
+    /// `"hi {name}"`. The braces are written out as they are: only a
+    /// prompt's text holds values. A warning, not an error, because such a
+    /// text may be meant.
+    NameInBracesIsText { written: String, read: String, joined: Option<String> },
 }
 
 impl TypeWarningKind {
@@ -158,6 +163,7 @@ impl TypeWarningKind {
             Self::ReviewerRuleMissing { .. } => "W0102",
             Self::UntrustedMcpCallWithoutApproval { .. } => "W0103",
             Self::IrreversibleEffectWithoutTrust { .. } => "W0104",
+            Self::NameInBracesIsText { .. } => "W0219",
         }
     }
 }
@@ -252,6 +258,9 @@ impl TypeWarningKind {
             Self::IrreversibleEffectWithoutTrust { effect } => format!(
                 "the effect `{effect}` cannot be undone (`reversible: false`) and does not say who may perform it, so any tool or agent that uses it runs it with nobody asked"
             ),
+            Self::NameInBracesIsText { written, .. } => format!(
+                "`{{{written}}}` is written out as it is here, braces and all: only a prompt's text holds values in braces"
+            ),
             Self::ServerSetsNoTimeLimit { server } => format!(
                 "server `{server}` sets no time limit for a request"
             ),
@@ -345,6 +354,12 @@ impl TypeWarningKind {
             Self::IrreversibleEffectWithoutTrust { effect } => Some(format!(
                 "add one line to `effect {effect}`: `trust: human_required` (a person approves each call, with `approve`), `trust: supervisor_required` (a supervisor approves), or `trust: autonomous` (it runs with nobody asked). This compiles for now and stops compiling in a release on or after 2027-06-25"
             )),
+            Self::NameInBracesIsText { read, joined, .. } => Some(match joined {
+                Some(joined) => format!("to put the value there, write `{joined}`"),
+                None => format!(
+                    "to put the value there, end the text before it and join the two with `+`, as in `\"...\" + {read}`; a value that is not a `String` is joined as `{read}.to_string()`"
+                ),
+            }),
             Self::ServerSetsNoTimeLimit { .. } => Some(
                 "write `timeout: 30s` in the server, or `timeout: none` for no limit; a route or an action may write its own `timeout:` as its first line. `corvid upgrade` writes `timeout: 30s` for you. This compiles for now and stops compiling in a release on or after 2027-06-30".into(),
             ),

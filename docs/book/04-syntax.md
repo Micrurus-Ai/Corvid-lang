@@ -241,6 +241,12 @@ not run.
 For example, `divisor != 0 and total / divisor > 2` checks the divisor
 before dividing. With a zero divisor, the expression returns `false`.
 
+Join text with `+`, and turn a value that is not text into it with
+`.to_string()`: `"hi " + name + ", " + count.to_string() + " books"`. A name in
+braces is its value only in a prompt. Elsewhere `"hi {name}"` is those
+characters, and `corvid check` warns when `name` is a name you could have
+meant (`W0219`). To write such a text on purpose, split it: `"hi {" + "name}"`.
+
 To choose one of two values by a condition, write `a if condition else b`
 (compiled in CI):
 

@@ -558,7 +558,7 @@ impl<'a> Checker<'a> {
         }
         let missing: Option<String> = match scrut_ty {
             Type::Struct(_) | Type::ImportedStruct(_) => {
-                let Some((ty_decl, _)) = self.type_decl_of(scrut_ty) else {
+                let Some((ty_decl, _)) = self.declared_type(scrut_ty) else {
                     return;
                 };
                 if ty_decl.variants.is_empty() {

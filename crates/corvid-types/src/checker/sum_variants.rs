@@ -32,24 +32,6 @@ pub(super) fn sum_type_with_variant<'m>(module: &'m ResolvedModule, name: &str) 
 }
 
 impl<'a> Checker<'a> {
-    /// The declaration behind a record or sum type `ty`, and the module
-    /// that declares it (`None` for this file).
-    pub(super) fn type_decl_of(&self, ty: &Type) -> Option<(&'a TypeDecl, Option<&'a ResolvedModule>)> {
-        match ty {
-            Type::Struct(id) => self.types_by_id.get(id).copied().map(|decl| (decl, None)),
-            Type::ImportedStruct(imported) => {
-                let module = self.module_resolution?.lookup_by_path(std::path::Path::new(&imported.module_path))?;
-                module.file.decls.iter().find_map(|decl| match decl {
-                    Decl::Type(ty) if module.resolved.symbols.lookup_def(&ty.name.name) == Some(imported.def_id) => {
-                        Some((ty, Some(module)))
-                    }
-                    _ => None,
-                })
-            }
-            _ => None,
-        }
-    }
-
     /// The variant `variant_id` names: one of this file's, or one an
     /// imported sum type brings.
     pub(super) fn variant_of(&mut self, variant_id: DefId) -> Option<VariantOf<'a>> {
@@ -62,7 +44,7 @@ impl<'a> Checker<'a> {
         let target = modules.lookup_imported_use(&imported.type_name)?;
         let module = modules.lookup_by_path(&target.module_path)?;
         let owner = self.imported_named_type(module, target.export.def_id, &target.export.name);
-        let (decl, _) = self.type_decl_of(&owner)?;
+        let (decl, _) = self.declared_type(&owner)?;
         Some(VariantOf { owner, variant: decl.variants.get(imported.index as usize)?, module: Some(module) })
     }
 
@@ -89,7 +71,7 @@ impl<'a> Checker<'a> {
             }
             _ => return None,
         };
-        let (decl, _) = self.type_decl_of(&ty)?;
+        let (decl, _) = self.declared_type(&ty)?;
         let variant = decl.variants.iter().find(|variant| variant.name.name == name.name)?;
         let write = if variant.fields.is_empty() { name.name.clone() } else { format!("{}(...)", name.name) };
         self.errors.push(TypeError::new(

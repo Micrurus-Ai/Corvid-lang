@@ -438,11 +438,7 @@ pub(crate) unsafe fn plan_declared(plan: *const u8, plan_len: i64) -> (Vec<corvi
     // SAFETY: `plan` and `plan_len` are a decode plan as
     // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
-    let id = match &plan.root {
-        corvid_types::Type::Struct(id) => Some(*id),
-        corvid_types::Type::ImportedStruct(record) => Some(record.def_id),
-        _ => None,
-    };
+    let id = corvid_ir::declared_type_id(&plan.root);
     let fields = id.and_then(|id| plan.types.iter().find(|ty| ty.id == id)).map(|ty| ty.fields.clone()).unwrap_or_default();
     (fields, plan.root.display_name())
 }
@@ -457,11 +453,7 @@ pub(crate) unsafe fn plan_record_name(plan: *const u8, plan_len: i64) -> Option<
     // SAFETY: `plan` and `plan_len` are a decode plan as
     // `corvid_json_decode_typed` takes it, as this function requires.
     let plan = unsafe { cached_plan(plan, plan_len) };
-    let id = match &plan.root {
-        corvid_types::Type::Struct(id) => *id,
-        corvid_types::Type::ImportedStruct(record) => record.def_id,
-        _ => return None,
-    };
+    let id = corvid_ir::declared_type_id(&plan.root)?;
     plan.types.iter().find(|ty| ty.id == id).map(|ty| ty.name.clone())
 }
 

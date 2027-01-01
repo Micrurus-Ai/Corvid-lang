@@ -581,11 +581,7 @@ fn runner_live(ir: &IrFile, route: &IrRoute) -> Result<RunnerLive, String> {
 /// The fields of a record read from form-encoded text, a query or a form
 /// body, with how each is written.
 fn record_fields(ir: &IrFile, ty: &Type, plain: &dyn Fn(&Type) -> bool, source: &str, written_as: &str) -> Result<Vec<(String, QueryFieldShape)>, String> {
-    let id = match ty {
-        Type::Struct(id) => *id,
-        Type::ImportedStruct(imported) => imported.def_id,
-        _ => return Err(format!("its {source} is not a record")),
-    };
+    let id = corvid_ir::declared_type_id(ty).ok_or_else(|| format!("its {source} is not a record"))?;
     let record = ir.types.iter().find(|ty| ty.id == id).ok_or_else(|| format!("its {source} type is missing"))?;
     record
         .fields

@@ -152,11 +152,7 @@ pub fn of_returned_error(declared_return: &Type, cases: &CasesOf<'_>) -> Option<
 /// has no record, and a refusal names each by its parameter.
 pub fn input_of(ir: &corvid_ir::IrFile, handler: &str) -> Vec<InputField> {
     let fields = |ty: &Type| {
-        let id = match bare(ty) {
-            Type::Struct(id) => *id,
-            Type::ImportedStruct(imported) => imported.def_id,
-            _ => return Vec::new(),
-        };
+        let Some(id) = corvid_ir::declared_type_id(bare(ty)) else { return Vec::new() };
         ir.types.iter().find(|declared| declared.id == id).map(|record| record.fields.iter().map(InputField::of).collect()).unwrap_or_default()
     };
     let route = ir.servers.iter().flat_map(|server| &server.routes).find(|route| route.handler_agent == handler);
