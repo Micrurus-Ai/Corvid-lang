@@ -108,8 +108,9 @@ prompt debate(q: String) -> Verdict:
         adjudicate: judge
     """Debate {q}"""
 
-agent main(q: String) -> String:
-    return debate(q).why
+agent main() -> String:
+    verdict = debate("Is tea better?")
+    return verdict.contradiction.to_string() + ": " + verdict.why
 "#;
 
 /// `program` with the types declared in its own file, and imported.
@@ -210,11 +211,29 @@ fn a_multipart_body_is_an_imported_record() {
 }
 
 #[test]
-fn an_adjudicator_answers_with_an_imported_record() {
+fn an_adjudicator_answers_with_an_imported_record_on_both_engines() {
+    let replies = serde_json::json!({
+        "argue_for": ["It wakes you."],
+        "argue_against": ["Coffee wakes you more."],
+        "judge": [{ "contradiction": true, "why": "coffee has more caffeine" }],
+    });
     for (way, source) in both_ways(DEBATE, "Verdict") {
         let project = project(&source);
-        let checked = corvid(project.path(), &["check", "main.cor"], "");
-        assert!(checked.status.success(), "{way}: {}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+        for target in ["interp", "native"] {
+            let ran = Command::new(env!("CARGO_BIN_EXE_corvid"))
+                .args(["run", "--target", target, "main.cor"])
+                .current_dir(project.path())
+                .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib())
+                .env("CORVID_TEST_MOCK_LLM", "1")
+                .env("CORVID_MODEL", "mock-1")
+                .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let error = String::from_utf8_lossy(&ran.stderr);
+            assert!(ran.status.success(), "{way}, {target}: {error}");
+            assert_eq!(String::from_utf8_lossy(&ran.stdout).trim_end(), "true: coffee has more caffeine", "{way}, {target}: {error}");
+        }
     }
 }
 
