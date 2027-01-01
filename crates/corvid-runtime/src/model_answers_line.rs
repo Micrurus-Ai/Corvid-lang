@@ -24,7 +24,10 @@ fn model_answers_line_with(asks_a_model: bool, recorded: Option<&Path>, default_
     }
     // A served app giving canned answers is never silent about it.
     if let Some(dir) = recorded {
-        return Some(format!("  model calls answered from recorded answers ({})", dir.display()));
+        // A folder left behind when a built server was copied: each question
+        // is refused, and a `try ... else` quietly takes its other answer.
+        let missing = if dir.is_dir() { "" } else { ", and there is no such folder, so no question has a recorded answer: copy the project's `answers/` there" };
+        return Some(format!("  model calls answered from recorded answers ({}){missing}", dir.display()));
     }
     if default_model.is_empty() {
         return Some(
@@ -61,8 +64,17 @@ mod tests {
 
     #[test]
     fn recorded_answers_are_named_with_their_folder() {
-        let said = model_answers_line_with(true, Some(Path::new("answers")), "", &no_key).expect("a line");
-        assert_eq!(said, "  model calls answered from recorded answers (answers)");
+        let dir = tempfile::tempdir().unwrap();
+        let said = model_answers_line_with(true, Some(dir.path()), "", &no_key).expect("a line");
+        assert_eq!(said, format!("  model calls answered from recorded answers ({})", dir.path().display()));
+    }
+
+    #[test]
+    fn a_folder_of_recorded_answers_that_is_not_there_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("answers");
+        let said = model_answers_line_with(true, Some(&gone), "", &no_key).expect("a line");
+        assert!(said.contains(&gone.display().to_string()) && said.contains("there is no such folder, so no question has a recorded answer"), "{said}");
     }
 
     #[test]
