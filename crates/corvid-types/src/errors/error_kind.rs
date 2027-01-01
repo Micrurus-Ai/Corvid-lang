@@ -361,6 +361,11 @@ pub enum TypeErrorKind {
     /// names it; `module` is the import as written.
     ImportedNameIsATable { module: String, name: String },
 
+    /// `import "./kinds" use Fail, Down` where `Down` is a variant of
+    /// `Fail`. A variant comes with its type and is never named in a `use`
+    /// list; `type_is_used` says the type is in the list already.
+    ImportedNameIsAVariant { name: String, type_name: String, type_is_used: bool },
+
     /// `alias.Name` references a name that isn't declared in the
     /// imported file at all (publicly or privately).
     UnknownImportMember { alias: String, name: String },
@@ -1122,6 +1127,7 @@ impl TypeErrorKind {
             Self::ImportedDeclIsPrivate { .. } => "E0305",
             Self::UnknownImportMember { .. } => "E0306",
             Self::ImportedNameIsATable { .. } => "E0309",
+            Self::ImportedNameIsAVariant { .. } => "E0348",
             Self::YieldOutsideAgent { .. } => "E0902",
             Self::LoopFlowOutsideLoop { .. } => "E0221",
             Self::AliasCycle { .. } => "E0222",
@@ -1561,6 +1567,9 @@ impl TypeErrorKind {
             }
             Self::ImportedNameIsATable { module, name } => {
                 format!("`{name}` is a table of `{module}`, and a table is private to the file that declares it")
+            }
+            Self::ImportedNameIsAVariant { name, type_name, .. } => {
+                format!("`{name}` is part of `{type_name}` and comes with it, so it is not named in a `use` list")
             }
             Self::UnknownImportMember { alias, name } => {
                 format!("the module imported as `{alias}` has no declaration named `{name}`")
@@ -2363,6 +2372,10 @@ impl TypeErrorKind {
             Self::ImportedNameIsATable { module, .. } => Some(format!(
                 "take the name out of the `use` list; this file reaches the rows through an agent `{module}` exports"
             )),
+            Self::ImportedNameIsAVariant { name, type_is_used: true, .. } => Some(format!("take `{name}` out of the `use` list, and use it as it is")),
+            Self::ImportedNameIsAVariant { name, type_name, type_is_used: false } => {
+                Some(format!("write `{type_name}` in the `use` list in place of `{name}`, and use `{name}` as it is"))
+            }
             Self::UnknownImportMember { .. } => Some(
                 "check the imported file's top-level declarations for the name you meant".into(),
             ),
