@@ -8,6 +8,10 @@ pub enum TypeWarningKind {
     UnboundedCostAnalysis { agent: String, message: String },
     /// An agent declared `Stream<T>` but never actually yielded.
     StreamReturnWithoutYield { agent: String },
+    /// Two arms of a `parallel:` block read one stream, which gives each
+    /// item once: timing decides which arm gets it. A warning, not an
+    /// error, because arms that share the work of one stream may be meant.
+    StreamReadByTwoArms { first: String, second: String },
     /// A replay arm duplicates an earlier arm's pattern; the later
     /// arm can never match.
     ReplayUnreachableArm {
@@ -137,6 +141,7 @@ impl TypeWarningKind {
         match self {
             Self::UnboundedCostAnalysis { .. } => "W0251",
             Self::StreamReturnWithoutYield { .. } => "W0901",
+            Self::StreamReadByTwoArms { .. } => "W0903",
             Self::ReplayUnreachableArm { .. } => "W0101",
             Self::UnsafePythonImport { .. } => "W0201",
             Self::ScheduleNotExecutable { .. } => "W0902",
@@ -184,6 +189,9 @@ impl TypeWarningKind {
             Self::StreamReturnWithoutYield { agent } => {
                 format!("agent `{agent}` declares `Stream<T>` return but never yields a value or returns a stream")
             }
+            Self::StreamReadByTwoArms { first, second } => format!(
+                "the arms `{first}` and `{second}` read one stream at the same time: each item goes to one of them, and timing decides which, so the answer may differ from run to run"
+            ),
             Self::ReplayUnreachableArm {
                 pattern,
                 first_arm_span,
@@ -297,6 +305,9 @@ impl TypeWarningKind {
             ),
             Self::StreamReturnWithoutYield { .. } => Some(
                 "yield an element, return a stream, or change the declared return type".into(),
+            ),
+            Self::StreamReadByTwoArms { .. } => Some(
+                "to give each arm every item, read the stream into a list with `for` before the block, and give both the list. Arms meant to share the items need no change".into(),
             ),
             Self::ReplayUnreachableArm { .. } => Some(
                 "remove the duplicate arm or make its pattern distinct (different prompt / tool / label)".into(),

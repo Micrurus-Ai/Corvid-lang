@@ -391,6 +391,7 @@ impl<'a> Checker<'a> {
                         self.local_types.insert(*id, ty);
                     }
                 }
+                self.check_streams_two_arms_read(arms);
             }
             Stmt::Destructure {
                 pattern,

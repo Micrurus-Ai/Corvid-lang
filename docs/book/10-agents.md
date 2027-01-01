@@ -157,6 +157,12 @@ completion time). Each arm must be a single call — wrap richer
 logic in an agent. Streams, racing, and cancellation are
 post-v1.0.
 
+Two arms that read one stream share its items: each item goes to one
+of them, and timing decides which. The compiler warns (`W0903`),
+because the answer may differ from run to run. To give both arms every
+item, read the stream into a list before the block. If the arms are
+meant to share the work, leave it as it is.
+
 ## Calling other agents
 
 ```corvid

@@ -1795,6 +1795,7 @@ mod match_coverage;
 mod sum_variants;
 mod expr;
 mod fan_out;
+mod shared_stream;
 pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
 mod imported_methods;
