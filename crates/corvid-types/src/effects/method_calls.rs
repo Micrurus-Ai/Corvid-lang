@@ -65,7 +65,7 @@ impl<'a> MethodDecl<'a> {
 
 /// The method a call of `callee` reaches, when the checker resolved it as
 /// a call of a declared method.
-pub(crate) fn method_call_target(callee: &Expr, method_calls: &MethodCalls) -> Option<DefId> {
+pub fn method_call_target(callee: &Expr, method_calls: &MethodCalls) -> Option<DefId> {
     let Expr::FieldAccess { field, .. } = callee else { return None };
     method_calls.get(&field.span).copied()
 }
@@ -99,7 +99,7 @@ pub(crate) fn agent_decl<'a>(file: &'a File, resolved: &Resolved, def_id: DefId)
 
 /// Every agent declared as a method in `file`, by the `DefId` the resolver
 /// gave it.
-pub(crate) fn method_agents<'a>(file: &'a File, resolved: &Resolved) -> Vec<(DefId, &'a AgentDecl)> {
+pub fn method_agents<'a>(file: &'a File, resolved: &Resolved) -> Vec<(DefId, &'a AgentDecl)> {
     let mut agents = Vec::new();
     for decl in &file.decls {
         let Decl::Extend(ext) = decl else { continue };

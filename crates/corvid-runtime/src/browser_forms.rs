@@ -600,11 +600,26 @@ fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str
         (Some(_), true) => write!(html, "<select{marks} name=\"{name}\"><option value=\"\"></option>").unwrap(),
         (None, true) => write!(html, "<select{marks} name=\"{name}\"><option value=\"\" selected></option>").unwrap(),
     }
-    for option in options {
+    for (option, shown) in options.iter().zip(shown_options(options)) {
         let selected = if chosen == Some(option.as_str()) { " selected" } else { "" };
-        write!(html, "<option{selected}>{}</option>", escape(option)).unwrap();
+        // What is sent is the option's own name, whatever is shown.
+        let value = if shown == *option { String::new() } else { format!(" value=\"{}\"", escape(option)) };
+        write!(html, "<option{value}{selected}>{}</option>", escape(&shown)).unwrap();
     }
     html.push_str("</select>");
+}
+
+/// What a person reads for each of `options`: its name in words, as a
+/// field's label is made from its name, so `BusinessCards` is "Business
+/// cards". A `Bool`'s `true` and `false` are values and stay as they are.
+/// Where two would read the same, each is its own name.
+fn shown_options(options: &[String]) -> Vec<String> {
+    let shown: Vec<String> = options
+        .iter()
+        .map(|option| if option.starts_with(char::is_uppercase) { readable_label(option) } else { option.clone() })
+        .collect();
+    let told_apart = shown.iter().collect::<std::collections::HashSet<_>>().len() == shown.len();
+    if told_apart { shown } else { options.to_vec() }
 }
 
 /// The fields a page script reads for the record `record` holding
@@ -784,6 +799,24 @@ mod tests {
         assert!(worded.contains(" pattern=\"[\\s\\S]{1,8}\" data-corvid-refused=\"Write a code of up to 8 letters.\""), "{worded}");
         // A rule of the program's own says no length.
         assert_eq!(corvid_public_json::text_pattern::text_pattern(&own_rule(None)), None);
+    }
+
+    /// A person reads an option's name in words; what is sent is the name.
+    #[test]
+    fn an_option_is_shown_in_words_and_sent_by_its_name() {
+        let drawn = |options: &[&str], chosen: Option<&str>| {
+            let mut html = String::new();
+            choice(&mut html, "product", &options.iter().map(|option| option.to_string()).collect::<Vec<_>>(), chosen, "", false);
+            html
+        };
+        assert_eq!(
+            drawn(&["BusinessCards", "Flyers"], Some("BusinessCards")),
+            r#"<select name="product"><option value="BusinessCards" selected>Business cards</option><option>Flyers</option></select>"#
+        );
+        assert!(drawn(&["BusinessCards", "Flyers"], None).ends_with(r#"<option value="BusinessCards">Business cards</option><option>Flyers</option></select>"#));
+        assert_eq!(drawn(&["true", "false"], Some("true")), r#"<select name="product"><option selected>true</option><option>false</option></select>"#);
+        // Two that would read the same are told apart by their names.
+        assert_eq!(drawn(&["SetUp", "Set_up"], Some("SetUp")), r#"<select name="product"><option selected>SetUp</option><option>Set_up</option></select>"#);
     }
 
     /// Each control carries the sentences the server's refusal says for
