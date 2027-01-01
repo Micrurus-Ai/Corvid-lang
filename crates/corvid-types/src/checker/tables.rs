@@ -564,7 +564,7 @@ impl<'a> Checker<'a> {
                 _ => None,
             };
             match column {
-                None => self.query_error(order.span(), "`order_by` takes a function that reads one column, such as `fn (s) -> s.title`"),
+                None => self.query_error(order.span(), "`order_by` takes a function that reads one column, such as `s -> s.title`"),
                 Some(column) => self.check_column_is_orderable(query.table, &column, order.span()),
             }
         }
@@ -621,7 +621,7 @@ impl<'a> Checker<'a> {
         };
         let vector_ty = self.check_expr(vector);
         let Some(read) = read else {
-            self.query_error(column.span(), "`nearest` takes a function that reads one embedding column, such as `fn (p) -> p.meaning`");
+            self.query_error(column.span(), "`nearest` takes a function that reads one embedding column, such as `p -> p.meaning`");
             return;
         };
         let Some(field) = query.table.record.fields.iter().find(|f| f.name.name == read) else { return };
@@ -744,7 +744,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let Some(column) = column else {
-            self.query_error(of.span(), &format!("`{name}` takes a function that reads one column, such as `fn (s) -> s.points`"));
+            self.query_error(of.span(), &format!("`{name}` takes a function that reads one column, such as `s -> s.points`"));
             return None;
         };
         let field = query.table.record.fields.iter().find(|f| f.name.name == column)?;
@@ -788,7 +788,7 @@ impl<'a> Checker<'a> {
 
     fn require_function_of_row(&mut self, expr: &Expr, ty: &Type, row: &Type, stage: &str) {
         if !matches!(expr, Expr::Lambda { .. }) {
-            self.query_error(expr.span(), &format!("`{stage}` takes a function written in place, such as `fn (s) -> ...`, so the database can run it"));
+            self.query_error(expr.span(), &format!("`{stage}` takes a function written in place, such as `s -> ...`, so the database can run it"));
             return;
         }
         if let Type::Function { params, .. } = ty {

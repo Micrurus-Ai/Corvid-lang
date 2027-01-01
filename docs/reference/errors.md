@@ -241,6 +241,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0617` | `TypeErrorKind::DatabaseEngineUnavailable` | An engine the runtime cannot run yet, or does not know. | Yes |
 | `E0618` | `TypeErrorKind::TableNumberedMisplaced` | A key the table numbers: `numbered` somewhere it cannot be. `why` finishes the sentence "`numbered` on `field` of table `T`: ...". | Yes |
 | `E0619` | `TypeErrorKind::TableRowMadeTheOtherWay` | A key the table numbers: `insert` on a numbered table, or `add` on one that is not. `written` is what the program wrote and `write` what it should write. | Yes |
+| `E0620` | `TypeErrorKind::TableAsValue` | A table's name where a value goes, as in `for b in Book:`. Its rows are read by asking it for them. | Yes |
 | `E0650` | `table schema` | Two modules of the program declare a table with the same name. | Yes |
 | `E0651` | `table schema` | A table's indexes cannot be derived from its keys, unique rules and queries. | No |
 | `E0652` | `table schema` | A `searched approximately` column's approximate index cannot be named within Postgres's identifier limit. | No |
