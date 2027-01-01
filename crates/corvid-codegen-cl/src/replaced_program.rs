@@ -83,22 +83,35 @@ mod tests {
         assert!(said.starts_with("cannot replace `target/bin/main-routes.exe`: ") && !said.contains("running"), "{said}");
     }
 
+    /// What the next test starts from a copy of this very binary: a program
+    /// that runs until its input ends. A tool of the system's is not used,
+    /// because not every system's goes on running from a copy.
+    #[test]
+    #[ignore = "started by a_running_program_gives_its_name_to_the_next"]
+    fn a_program_that_runs_until_its_input_ends() {
+        let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8]);
+    }
+
     /// The program is running: another is written under its name, which
     /// writing over its file is refused.
     #[cfg(unix)]
     #[test]
     fn a_running_program_gives_its_name_to_the_next() {
         let dir = tempfile::tempdir().unwrap();
-        // Under its own name: where one program is every small tool, it
-        // reads which to be from the name it is started by.
-        let program = dir.path().join("sleep");
-        std::fs::copy("/bin/sleep", &program).unwrap();
-        let mut running = std::process::Command::new(&program).arg("30").spawn().unwrap();
-        let replaced = make_way_for(&program).map(|()| std::fs::copy("/bin/sleep", &program).map(|_| ()));
-        let still_runs = running.try_wait().unwrap().is_none();
+        let program = dir.path().join("main_server");
+        let this = std::env::current_exe().unwrap();
+        std::fs::copy(&this, &program).unwrap();
+        let mut running = std::process::Command::new(&program)
+            .args(["--ignored", "--exact", "replaced_program::tests::a_program_that_runs_until_its_input_ends"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let replaced = make_way_for(&program).map(|()| std::fs::copy(&this, &program).map(|_| ()).map_err(|error| error.to_string()));
+        let ended = running.try_wait().unwrap();
         let _ = running.kill();
         let _ = running.wait();
-        assert!(matches!(replaced, Ok(Ok(()))) && still_runs, "{replaced:?}");
+        assert_eq!((replaced, ended), (Ok(Ok(())), None), "the old program runs on, and the next has its name");
     }
 
     #[test]
