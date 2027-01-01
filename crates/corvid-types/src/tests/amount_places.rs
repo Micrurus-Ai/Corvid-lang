@@ -389,3 +389,12 @@ fn a_total_of_many_named_amounts_is_checked_quickly() {
     let (few, many) = (took(2_000), took(20_000));
     assert!(many < few * 40 + std::time::Duration::from_secs(1), "ten times the amounts took {many:?} against {few:?}");
 }
+
+/// A loop's variable may have the name of a request's value, and holds
+/// another currency on each pass: the amount kept from the pass before was
+/// rounded to another currency's places.
+#[test]
+fn a_loop_variable_named_as_a_requests_value_is_not_one_value() {
+    let source = "type Asked:\n    amount: Decimal\n    currency: Currency\n\ntype Basket:\n    items: List<Asked>\n\ntraces: none\n\nserver shop:\n    timeout: 30s\n    route POST \"/shown\" body Basket -> json String:\n        shown = \"\"\n        kept: Decimal = 0\n        for body in body.items:\n            shown = kept.format_currency(body.currency, \"en-US\")\n            kept = body.amount.round_half_even(body.currency.minor_digits())\n        return shown\n";
+    assert_eq!(not_known(source), [(Some("kept".to_string()), "body.currency".to_string())]);
+}
