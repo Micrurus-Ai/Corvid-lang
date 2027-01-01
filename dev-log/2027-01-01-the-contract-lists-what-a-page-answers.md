@@ -7,3 +7,5 @@ The OpenAPI document of a program with pages said `200` for every page route, wh
 Whether a call is `std:ui`'s `redirect_page` is asked in one place now, `ImportedCallTarget::is_redirect_page`, which the refusal check uses too.
 
 **Still to come** (readiness 1225): a redirect made in a function of another file.
+
+**Tested.** On Linux: each kind of page route in the contract and in the document, a function of the program's own called `redirect_page`, which is not one, a redirect through a function of the same file, and a route with neither, whose contract has no new key; the contract's and the checker's own tests; the document on both servers. **Not tested:** the full suite, which CI runs.
