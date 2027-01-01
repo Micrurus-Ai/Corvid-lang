@@ -12,8 +12,11 @@ use super::Interpreter;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::{ListValue, Value};
 use corvid_ast::Span;
+use corvid_ir::IrType;
+use corvid_resolve::DefId;
 use corvid_runtime::row_not_shown::{self, RowNotShown};
 use corvid_types::Type;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 impl<'ir> Interpreter<'ir> {
@@ -43,7 +46,7 @@ impl<'ir> Interpreter<'ir> {
                 Err(stop) if stop.kind.is_the_rows_own_fault() => {
                     let reason = stop.kind.to_string();
                     row_not_shown::record(self.runtime, &RowNotShown { position: index + 1, of, calc, key: None, reason: &reason });
-                    drawn.push(mark(shown_ty, span)?);
+                    drawn.push(mark(shown_ty, &self.types_by_id, span)?);
                 }
                 Err(stop) => return Err(stop),
             }
@@ -54,15 +57,15 @@ impl<'ir> Interpreter<'ir> {
 
 /// Corvid's mark as the row `shown_ty`'s items are: a `View`, or a table's
 /// row holding that one view.
-fn mark(shown_ty: &Type, span: Span) -> Result<Value, InterpError> {
+fn mark(shown_ty: &Type, types_by_id: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
     let Type::List(row_ty) = shown_ty else { return Err(not_a_view(shown_ty, span)) };
-    let view = |ty: &Type| match ty {
-        Type::ImportedStruct(imported) => Some(Value::new_struct(
-            imported.def_id,
-            imported.name.clone(),
+    let view = |ty: &Type| {
+        let declared = corvid_ir::declared_type(ty, types_by_id)?;
+        Some(Value::new_struct(
+            declared.id,
+            declared.name.clone(),
             [("html".to_string(), Value::String(Arc::from(row_not_shown::mark_html())))],
-        )),
-        _ => None,
+        ))
     };
     match &**row_ty {
         Type::List(cell_ty) => view(cell_ty).map(|cell| Value::List(ListValue::new([cell]))),

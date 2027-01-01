@@ -1,13 +1,12 @@
 //! The declaration a type names, whichever file declared it.
 //!
-//! A record or sum type of the program's own file is `Type::Struct`; one
-//! brought in from another file keeps the module it came from, as
-//! `Type::ImportedStruct`, in the root file's signatures. Lowering gives
-//! both an id in the one merged table of declarations, so whoever needs
-//! the declaration looks it up here and never by matching `Type::Struct`
-//! alone: code that did treated every imported type as a type with no
-//! declaration (a prompt's reply schema described one as "some object",
-//! market readiness item 665).
+//! Lowering gives every record and sum type an id in the one merged table
+//! of declarations and names each `Type::Struct`, whichever file declared
+//! it. Before it did, a type the root file imported kept a spelling of its
+//! own, `Type::ImportedStruct`, which the checker's types still use, and
+//! code that matched only the first treated it as a type with no
+//! declaration. Whoever needs the declaration looks it up here, which
+//! reads both.
 
 use std::collections::HashMap;
 

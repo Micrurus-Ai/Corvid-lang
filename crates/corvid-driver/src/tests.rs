@@ -133,11 +133,10 @@ agent read(r: t.Receipt) -> String:
             .expect("file-backed compile should resolve imported struct");
         let read = ir.agents.iter().find(|agent| agent.name == "read").unwrap();
         match &read.params[0].ty {
-            corvid_types::Type::ImportedStruct(imported) => {
-                assert_eq!(imported.name, "Receipt");
-                assert!(imported.module_path.ends_with("types.cor"));
+            corvid_types::Type::Struct(id) => {
+                assert!(ir.types.iter().any(|ty| ty.id == *id && ty.name == "Receipt"), "the type names its declaration");
             }
-            other => panic!("expected imported struct param, got {other:?}"),
+            other => panic!("expected the record it names, got {other:?}"),
         }
     }
 
@@ -171,15 +170,15 @@ agent read(r: t.Receipt) -> String:
             .expect("file-backed compile should resolve imported struct");
         let read = ir.agents.iter().find(|agent| agent.name == "read").unwrap();
         let imported = match &read.params[0].ty {
-            corvid_types::Type::ImportedStruct(imported) => imported,
+            corvid_types::Type::Struct(id) => id,
             other => panic!("expected imported struct param, got {other:?}"),
         };
         assert!(
             ir.types
                 .iter()
-                .any(|ty| ty.id == imported.def_id && ty.name == "Receipt"),
+                .any(|ty| ty.id == *imported && ty.name == "Receipt"),
             "imported-struct def_id {:?} must key an ir.types layout entry; ir.types = {:?}",
-            imported.def_id,
+            imported,
             ir.types
                 .iter()
                 .map(|t| (t.id, t.name.clone()))
@@ -337,11 +336,10 @@ agent read(r: ReviewReceipt) -> String:
             .expect("import-use type alias should compile");
         let read = ir.agents.iter().find(|agent| agent.name == "read").unwrap();
         match &read.params[0].ty {
-            corvid_types::Type::ImportedStruct(imported) => {
-                assert_eq!(imported.name, "Receipt");
-                assert!(imported.module_path.ends_with("types.cor"));
+            corvid_types::Type::Struct(id) => {
+                assert!(ir.types.iter().any(|ty| ty.id == *id && ty.name == "Receipt"), "the type names its declaration");
             }
-            other => panic!("expected imported struct param, got {other:?}"),
+            other => panic!("expected the record it names, got {other:?}"),
         }
     }
 
