@@ -130,7 +130,7 @@ pub fn refused_route_form_page_among(forms: &[IrForm], target: &str, record: &Ty
     if json.get("error").and_then(J::as_str) == Some("invalid_query") {
         return None;
     }
-    let name = types.get(record_id(record)?)?.name.clone();
+    let name = corvid_ir::declared_type(record, types)?.name.clone();
     refused_page(forms, &name, FormTarget::Route(target), FormInput::Record(record), ROUTE_FORM_BUTTON, posted, json, back, types)
 }
 
@@ -145,20 +145,11 @@ pub fn route_form_name(forms: &[IrForm], target: &str, record: &Type, posted: &s
     if let Some(label) = own.and_then(|form| form.label.as_deref()) {
         return label.to_string();
     }
-    record_id(record).and_then(|id| types.get(id)).map_or_else(|| A_ROUTE_FORM.to_string(), |declared| readable_label(&declared.name))
+    corvid_ir::declared_type(record, types).map_or_else(|| A_ROUTE_FORM.to_string(), |declared| readable_label(&declared.name))
 }
 
 /// A route's form whose record is not known, as a page names it.
 pub const A_ROUTE_FORM: &str = "Your request";
-
-/// The id of a record type, declared here or imported.
-fn record_id(record: &Type) -> Option<&corvid_resolve::DefId> {
-    match record {
-        Type::Struct(id) => Some(id),
-        Type::ImportedStruct(record) => Some(&record.def_id),
-        _ => None,
-    }
-}
 
 /// The page for either target: `name` heads it, and the form posts to
 /// `target`. Its button says what the form's own did, when the post says
@@ -187,7 +178,7 @@ fn refused_page(
         // What was typed is read as the servers read it: a record's field
         // under its JSON key, which is what its control sends it as.
         FormInput::Record(record) => {
-            let declared = &types.get(record_id(record)?)?.fields;
+            let declared = &corvid_ir::declared_type(record, types)?.fields;
             (corvid_public_json::request_names::under_their_keys(&given, declared).into_owned(), declared.iter().map(FormField::from).collect())
         }
         FormInput::Parameters(params) => (given, params),

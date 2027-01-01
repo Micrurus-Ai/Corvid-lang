@@ -60,11 +60,7 @@ fn holds_grounded_number(ty: &Type) -> bool {
 /// Whether the record `ty` names, plain or grounded, declares `field` with
 /// a type that mentions a grounded number.
 fn field_holds_grounded_number(ir: &IrFile, ty: &Type, field: &str) -> bool {
-    let id = match ty {
-        Type::Struct(id) => *id,
-        Type::ImportedStruct(imported) => imported.def_id,
-        _ => return false,
-    };
+    let Some(id) = corvid_ir::declared_type_id(ty) else { return false };
     ir.types
         .iter()
         .find(|declared| declared.id == id)

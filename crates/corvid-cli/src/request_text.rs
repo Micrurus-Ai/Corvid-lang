@@ -126,13 +126,9 @@ pub(crate) fn record_from_values(
     unknown: UnknownFields,
 ) -> Result<Value, RefusedInput> {
     let source = sent.word();
-    let def_id = match ty {
-        Type::Struct(id) => id,
-        Type::ImportedStruct(record) => &record.def_id,
-        _ => return Err(text_refused_alone(sent, format!("{source} type must be a struct"))),
-    };
+    let def_id = corvid_ir::declared_type_id(ty).ok_or_else(|| text_refused_alone(sent, format!("{source} type must be a struct")))?;
     let ir_type = types_by_id
-        .get(def_id)
+        .get(&def_id)
         .copied()
         .ok_or_else(|| text_refused_alone(sent, format!("unknown {source} struct type")))?;
     // A form and a query are read by each field's JSON key, by the rule a

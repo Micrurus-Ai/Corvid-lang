@@ -1757,6 +1757,7 @@ mod model_decl_call;
 mod model_prices;
 mod case;
 mod decl;
+mod declared_type;
 mod decl_eval;
 mod traces;
 mod schedule_policy;

@@ -154,7 +154,7 @@ impl<'a> Checker<'a> {
             // A type of this file or an imported one: its fields are read
             // in the module that declares it.
             Type::Struct(_) | Type::ImportedStruct(_) => {
-                let (decl, module) = self.type_decl_of(ty)?;
+                let (decl, module) = self.declared_type(ty)?;
                 if decl.variants.is_empty() {
                     vec![Constructor {
                         kind: ConstructorKind::Record(decl.fields.iter().map(|f| f.name.name.clone()).collect()),
