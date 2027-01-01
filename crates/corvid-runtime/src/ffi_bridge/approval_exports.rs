@@ -36,12 +36,14 @@ pub unsafe extern "C" fn corvid_citation_check(
 
 /// An `approve` statement: true when the approval passed. One that did
 /// not is answered to a served request's caller, held for a library's
-/// host, or said, as on the interpreter.
+/// host, or stops the program with the interpreter's words and the line
+/// of the `approve`.
 ///
 /// # Safety
 /// `label`, `arg_types` and `by` must be live Corvid strings, borrowed for
 /// the call, and `args_ptr` must hold `argc` 8-byte slots, one for each
 /// tag in `arg_types`, as `native_trace::decode_trace_values` reads them.
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
 pub unsafe extern "C" fn corvid_approve_sync(
     label: CorvidString,
@@ -49,6 +51,7 @@ pub unsafe extern "C" fn corvid_approve_sync(
     argc: i64,
     args_ptr: i64,
     by: CorvidString,
+    place: i64,
 ) -> bool {
     // SAFETY: the caller promises `label` is a live Corvid string.
     let label = unsafe { read_corvid_string(label) };
@@ -106,10 +109,13 @@ pub unsafe extern "C" fn corvid_approve_sync(
                 &format!("corvid_approve_sync: approval `{label}` failed"),
                 &e,
             );
-            if !told {
-                say!("corvid_approve_sync: approval `{label}` failed: {e}");
+            if told {
+                return false;
             }
-            false
+            let words = e.to_string();
+            // SAFETY: `place` is 0 or a record code generation wrote, as
+            // this function requires.
+            unsafe { super::stop_place::StopPlace::at(place) }.stop(&words, &words)
         }
     }
 }

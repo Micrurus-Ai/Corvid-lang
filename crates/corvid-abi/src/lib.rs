@@ -20,6 +20,7 @@ pub mod action_changes;
 pub mod action_files;
 pub mod action_status;
 pub mod openapi;
+pub mod page_answers;
 pub mod sdk_gen;
 pub mod ts_client;
 mod ts_names;

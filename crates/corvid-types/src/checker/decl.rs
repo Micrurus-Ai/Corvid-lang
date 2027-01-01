@@ -1064,6 +1064,14 @@ impl<'a> Checker<'a> {
             }
         }
 
+        // The request's own values, by the locals the resolver gave them:
+        // a loop's variable may have the name of one.
+        if let Some(given) = self.resolved.route_locals.get(&route.span) {
+            for local in [Some(given.path), given.query, given.body, given.actor].into_iter().flatten() {
+                self.note_amount_request_value(local);
+            }
+        }
+
         let declared_ret = self.type_ref_to_type(&route.response.ty);
         let prev_ret = std::mem::replace(&mut self.current_return, Some(declared_ret));
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, true);

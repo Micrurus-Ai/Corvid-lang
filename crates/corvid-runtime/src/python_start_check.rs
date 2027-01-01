@@ -70,12 +70,14 @@ fn what_is_missing(answer: &Value, library: Option<&std::path::Path>, bundled: b
     let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let version = text(&answer["python"], "version");
     let mut problems: Vec<String> = Vec::new();
+    // What is said of a file of the project, a sentence of its own.
+    let mut of_a_file: Vec<String> = Vec::new();
     let mut to_install: Vec<String> = Vec::new();
     for missing in answer["missing"].as_array().into_iter().flatten() {
         let module = text(missing, "module");
         let imported_by = missing.get("imported_by").and_then(Value::as_str);
         if let Some(sentence) = missing.get("beside").and_then(Value::as_str) {
-            problems.push(sentence.to_string());
+            of_a_file.push(sentence.to_string());
             continue;
         }
         problems.push(match imported_by {
@@ -88,16 +90,22 @@ fn what_is_missing(answer: &Value, library: Option<&std::path::Path>, bundled: b
         }
     }
     for unreadable in answer["unreadable"].as_array().into_iter().flatten() {
-        problems.push(format!("`{}` cannot be read as Python: {}", text(unreadable, "file"), text(unreadable, "problem")));
+        of_a_file.push(format!("`{}` cannot be read as Python: {}", text(unreadable, "file"), text(unreadable, "problem")));
     }
-    if problems.is_empty() {
+    if problems.is_empty() && of_a_file.is_empty() {
         return None;
     }
     let which = match library {
         Some(library) => format!("{version}, {}", library.display()),
         None => version.clone(),
     };
+    if problems.is_empty() {
+        return Some(format!("this program calls Python ({which}), and one of its files cannot be used: {}", of_a_file.join("; ")));
+    }
     let mut reason = format!("this program calls Python, and the Python it uses ({which}) has {}", problems.join("; "));
+    for sentence in &of_a_file {
+        reason.push_str(&format!("; and {sentence}"));
+    }
     if !to_install.is_empty() && bundled {
         reason.push_str(
             ". The Python bundled with this program has only Python's standard library for now; installing the \
@@ -163,5 +171,16 @@ mod tests {
         let answer = json!({"python": {"version": "3.12.3"}, "missing": [{"module": "helpers", "imported_by": "forecast.py", "beside": sentence}]});
         let reason = what_is_missing(&answer, None, false).unwrap();
         assert!(reason.contains(sentence) && !reason.contains("pip install"), "{reason}");
+    }
+
+    /// A file that does not parse was told "the Python it uses has `x.py`
+    /// cannot be read as Python".
+    #[test]
+    fn a_file_that_does_not_parse_is_told_in_a_whole_sentence() {
+        let answer = json!({"python": {"version": "3.12.3"}, "unreadable": [{"file": "python/shop.py", "problem": "SyntaxError: invalid syntax (shop.py, line 22)"}]});
+        assert_eq!(
+            what_is_missing(&answer, None, false).unwrap(),
+            "this program calls Python (3.12.3), and one of its files cannot be used: `python/shop.py` cannot be read as Python: SyntaxError: invalid syntax (shop.py, line 22)"
+        );
     }
 }

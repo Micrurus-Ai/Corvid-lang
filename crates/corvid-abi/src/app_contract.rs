@@ -678,6 +678,11 @@ pub struct ContractRoute {
     /// Explicit response format for routes declared with a media type such as HTML.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_media_type: Option<String>,
+    /// The statuses a route that answers a page gives beside `200`: each
+    /// `return status` its body writes, and `303` where it can send the
+    /// browser on (`crate::page_answers`). Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_statuses: Vec<u16>,
     /// Permissions the route requires (from its effect row's trust /
     /// dangerous surface). Empty = no approval-requiring effect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1032,7 +1037,10 @@ pub fn emit_application_contract_and_plan(
             Decl::Server(server) => Some(server),
             _ => None,
         })
-        .flat_map(|server| server.routes.iter().filter(|route| !route.is_live()).map(|route| contract_route(server, route, &names)))
+        .flat_map(|server| server.routes.iter().filter(|route| !route.is_live()).map(|route| {
+            let page_statuses = crate::page_answers::statuses(route, file, resolved, checked);
+            ContractRoute { page_statuses, ..contract_route(server, route, &names) }
+        }))
         .collect();
     let tables: std::collections::HashMap<_, _> = file.decls.iter().filter_map(|decl| match decl {
         Decl::Table(table) => Some((table.name().name.as_str(), table)),
@@ -1887,6 +1895,7 @@ fn contract_route(server: &corvid_ast::ServerDecl, r: &corvid_ast::HttpRouteDecl
             // The exact media type, as frontend asked (review item 21).
             corvid_ast::RouteResponseKind::Media(media) => Some(media.format().media_type.into()),
         },
+        page_statuses: Vec::new(),
         // A route inherits the permission surface of its effect row;
         // 51h wires named permissions. For 51a we surface the effect
         // names that require approval.

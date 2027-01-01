@@ -441,8 +441,10 @@ name of the field whose rule was asked, and `label` is made from it.
 
 The `error` code for an action is `invalid_input`, however the input was
 sent. An action that takes one record answers its own refused input
-`invalid_body` for JSON and `invalid_form` for a form, so a client that
-reads the code expects either. A route's code is the one its own refused
+`invalid_body` for JSON when its type or a built-in rule refuses, and
+`invalid_form` for a form, so a client that reads the code expects
+either. [The codes, one by one](../guides/backend.md) are in the
+backend guide. A route's code is the one its own refused
 input has.
 
 A value nobody asked about still stops the request, with `500` and

@@ -6,7 +6,6 @@
 //! here; a page that moves on and is built some other way is refused by
 //! the servers when it is sent (`corvid_runtime::page_answer`).
 
-use super::import_call::is_std_ui;
 use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind};
 use crate::types::Type;
@@ -46,7 +45,7 @@ impl<'a> Checker<'a> {
     fn redirect_page_call(&self, page: &Expr) -> Option<String> {
         let Expr::Call { callee, .. } = page else { return None };
         let target = self.imported_calls.get(&callee.span())?;
-        if target.name != "redirect_page" || !is_std_ui(std::path::Path::new(&target.module_path)) {
+        if !target.is_redirect_page() {
             return None;
         }
         Some(match callee.as_ref() {
