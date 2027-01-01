@@ -126,13 +126,22 @@ fn show_what_native_code_cannot_run(file: &Path, source: &str, config: Option<&c
         return;
     };
     let refusals = corvid_driver::native_refusals_in_words(&ir, file, source);
+    // A line the build asks for before anything else, so it is said here
+    // too.
+    let undeclared = corvid_driver::undeclared_python(&ir, config);
     if refusals.is_empty() {
-        println!("native code: nothing found in this program that it cannot run");
+        match undeclared {
+            None => println!("native code: nothing found in this program that it cannot run"),
+            Some(line) => println!("native code can run this program once `corvid.toml` says which Python it uses. {line}"),
+        }
         return;
     }
     println!("native code cannot run this program yet; `corvid run` runs it on the interpreter. What it cannot run:");
     for refusal in refusals {
         println!("  - {refusal}");
+    }
+    if let Some(line) = undeclared {
+        println!("  - {line}");
     }
 }
 

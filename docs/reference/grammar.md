@@ -1116,8 +1116,10 @@ part requires digits after the decimal point. An exponent takes an optional
 sign and at least one decimal digit. Float literals must fit in a finite
 64-bit floating-point value.
 
-String literals: `"..."` (single-line, escape-processed) or
-`"""..."""` (multi-line, raw).
+String literals: `"..."` (on one line) or `"""..."""` (over several). In
+both, `\n`, `\t`, `\r`, `\"`, `\\` and `\0` are read as the character they
+name, and `\u{a0}` as the character with that Unicode number, one to six
+hexadecimal digits.
 
 ## Authoritative source
 
