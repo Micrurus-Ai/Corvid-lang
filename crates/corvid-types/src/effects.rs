@@ -708,8 +708,8 @@ pub use grounded::{
     ProvenanceViolation,
 };
 pub use trust::{effect_requires_approval, effect_row_trust_requires_approval, irreversible_effect_leaves_trust_unsaid};
-pub use method_calls::MethodCalls;
-pub(crate) use method_calls::{agent_decl, method_agents, method_call_target, method_decl, module_method_calls, MethodDecl};
+pub use method_calls::{method_agents, method_call_target, MethodCalls};
+pub(crate) use method_calls::{agent_decl, method_decl, module_method_calls, MethodDecl};
 
 #[cfg(test)]
 mod tests {

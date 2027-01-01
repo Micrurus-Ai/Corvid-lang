@@ -13,6 +13,10 @@ traces: none
 type Booking:
     seats: Int
 
+extend Booking:
+    public agent goes_to(b: Booking, where: String) -> String:
+        return done(where)
+
 calc done(where: String) -> String:
     return ui.redirect_page("en", "Booked", where)
 
@@ -38,6 +42,9 @@ server tickets:
             return status 400 "<h1>Choose a seat</h1>"
         return done("/plain")
 
+    route POST "/by-a-method" form Booking -> html:
+        return body.goes_to("/plain")
+
     route GET "/count" -> json Int:
         return 4
 "#;
@@ -49,7 +56,7 @@ fn contract() -> ApplicationContract {
 #[test]
 fn each_page_route_lists_its_refusals_and_its_redirect() {
     let listed: Vec<(String, Vec<u16>)> = contract().routes.into_iter().map(|route| (route.path, route.page_statuses)).collect();
-    let expected = [("/plain", vec![]), ("/refuses", vec![409, 422]), ("/moves", vec![303, 400]), ("/count", vec![])];
+    let expected = [("/plain", vec![]), ("/refuses", vec![409, 422]), ("/moves", vec![303, 400]), ("/by-a-method", vec![303]), ("/count", vec![])];
     assert_eq!(listed, expected.map(|(path, statuses)| (path.to_string(), statuses)));
 }
 
