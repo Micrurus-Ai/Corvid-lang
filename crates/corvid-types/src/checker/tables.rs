@@ -528,6 +528,28 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    /// Says that the table `receiver` names has no operation `method`, and
+    /// which it has for that. `false`, with nothing said, when `receiver`
+    /// names no table, or when the table has `method` and it was given the
+    /// wrong values.
+    pub(super) fn refuse_unknown_table_operation(&mut self, receiver: &Expr, method: &Ident, args: &[Expr]) -> bool {
+        let Some(table) = crate::table_ops::table_named(receiver, self.file, self.symbols, self.bindings) else { return false };
+        if matches!(method.name.as_str(), "all" | "where" | "nearest") {
+            return false;
+        }
+        let kind = TypeErrorKind::UnknownMethod {
+            receiver: table.name().name.clone(),
+            method: method.name.clone(),
+            suggestion: crate::table_ops::meant_table_operation(table, &method.name),
+            field_holds_function: false,
+        };
+        self.errors.push(TypeError::new(kind, method.span));
+        for arg in args {
+            let _ = self.check_expr(arg);
+        }
+        true
+    }
+
     /// A query chain ending in `receiver.method(args)`: `Shelf.where(...)`
     /// or `Shelf.all()`, then optional `order_by`, `descending`, `take`.
     /// Returns `None` when the call does not end a query.
@@ -564,7 +586,7 @@ impl<'a> Checker<'a> {
                 _ => None,
             };
             match column {
-                None => self.query_error(order.span(), "`order_by` takes a function that reads one column, such as `fn (s) -> s.title`"),
+                None => self.query_error(order.span(), "`order_by` takes a function that reads one column, such as `s -> s.title`"),
                 Some(column) => self.check_column_is_orderable(query.table, &column, order.span()),
             }
         }
@@ -621,7 +643,7 @@ impl<'a> Checker<'a> {
         };
         let vector_ty = self.check_expr(vector);
         let Some(read) = read else {
-            self.query_error(column.span(), "`nearest` takes a function that reads one embedding column, such as `fn (p) -> p.meaning`");
+            self.query_error(column.span(), "`nearest` takes a function that reads one embedding column, such as `p -> p.meaning`");
             return;
         };
         let Some(field) = query.table.record.fields.iter().find(|f| f.name.name == read) else { return };
@@ -744,7 +766,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let Some(column) = column else {
-            self.query_error(of.span(), &format!("`{name}` takes a function that reads one column, such as `fn (s) -> s.points`"));
+            self.query_error(of.span(), &format!("`{name}` takes a function that reads one column, such as `s -> s.points`"));
             return None;
         };
         let field = query.table.record.fields.iter().find(|f| f.name.name == column)?;
@@ -788,7 +810,7 @@ impl<'a> Checker<'a> {
 
     fn require_function_of_row(&mut self, expr: &Expr, ty: &Type, row: &Type, stage: &str) {
         if !matches!(expr, Expr::Lambda { .. }) {
-            self.query_error(expr.span(), &format!("`{stage}` takes a function written in place, such as `fn (s) -> ...`, so the database can run it"));
+            self.query_error(expr.span(), &format!("`{stage}` takes a function written in place, such as `s -> ...`, so the database can run it"));
             return;
         }
         if let Type::Function { params, .. } = ty {

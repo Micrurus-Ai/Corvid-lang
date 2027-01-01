@@ -49,17 +49,8 @@ fn connect_failed(error: postgres::Error, tls: bool) -> anyhow::Error {
 /// every migration is applied, the live catalog is compared with the
 /// program's declarations, as SQLite replays its migrations to compare
 /// them: a declared column or index no migration makes is refused.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn cmd_migrate(
-    action: &str,
-    dir: &Path,
-    state: &Path,
-    label: &str,
-    client: &mut Client,
-    dry_run: bool,
-    details: bool,
-    schemas: &[TableSchema],
-) -> Result<u8> {
+pub(crate) fn cmd_migrate(request: &crate::migrate_target::MigrateRequest<'_>, label: &str, client: &mut Client, schemas: &[TableSchema]) -> Result<u8> {
+    let crate::migrate_target::MigrateRequest { action, dir, state, dry_run, details, .. } = *request;
     let migrations = scan_migration_files(dir)?;
     let mut tx = client.transaction()?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&MIGRATION_LOCK])?;
@@ -76,7 +67,7 @@ pub(crate) fn cmd_migrate(
         // Read only; the transaction is never committed.
         let mut tx = client.transaction()?;
         if let Some(changes) = unplanned_after_applying(schemas, &mut PostgresHistory(&mut tx))? {
-            return Ok(outcome.refuse(&changes.applied_sentence(), details, state, &migrations, &migration_state));
+            return Ok(outcome.refuse(&request.for_its_program(&changes.applied_sentence()), details, state, &migrations, &migration_state));
         }
     }
     Ok(outcome.report(details, state, &migrations, &migration_state))

@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 mod conflict;
 mod database_file;
+pub use database_file::for_a_shell;
 pub(crate) use database_file::DatabaseFile;
 mod declared;
 mod declared_query;

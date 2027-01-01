@@ -244,6 +244,8 @@ struct Resolver {
     /// The names the route being resolved binds for what it reads from a
     /// request, each with what it is. Empty outside a route's body.
     route_values: Vec<(&'static str, String)>,
+    /// The names in this route's address, each read as `path.<name>`.
+    route_path_names: Vec<String>,
     aliases_declared_nowhere: Vec<(String, Span)>,
     /// Whether the pattern being resolved is a `match` arm's, whose names
     /// are the arm's own (`arm_names.rs`), and not a destructuring
@@ -271,6 +273,7 @@ impl Resolver {
             route_locals: HashMap::new(),
             in_route: false,
             route_values: Vec::new(),
+            route_path_names: Vec::new(),
             aliases_declared_nowhere: Vec::new(),
             in_arm_pattern: false,
             arm_pattern_names: Vec::new(),
@@ -945,6 +948,7 @@ impl Resolver {
         self.route_values.clear();
         let path_id = self.fresh_local();
         self.current_scope_mut().insert("path", path_id);
+        self.route_path_names = route.path_params.iter().map(|param| param.name.name.clone()).collect();
         if !route.path_params.is_empty() {
             self.route_values.push(("path", "holds the values named in the address".to_string()));
         }
@@ -978,6 +982,7 @@ impl Resolver {
         self.resolve_block(&route.body);
         self.in_route = false;
         self.route_values.clear();
+        self.route_path_names.clear();
         self.pop_scope();
         // A route that lets anyone in and never reads `actor` takes no
         // `actor`: its handler stays as it was, on both servers.
@@ -1006,6 +1011,21 @@ impl Resolver {
     /// a word people reach for to mean the request's values: the names
     /// this route binds, said from the bindings themselves.
     fn route_value_hint(&self, name: &str) -> Option<String> {
+        if self.route_path_names.iter().any(|named| named == name) {
+            return Some(format!("a value in the address is read from `path`: `path.{name}`"));
+        }
+        // Only in a route that reads neither: one that reads either is told
+        // below the name of what it reads, which is most likely what was
+        // meant.
+        let reads_nothing = self.in_route && !self.route_values.iter().any(|(bound, _)| matches!(*bound, "body" | "query"));
+        let declared_with = match name {
+            "body" if reads_nothing => Some(("body", "sends")),
+            "query" if reads_nothing => Some(("query", "has in its address after the `?`")),
+            _ => None,
+        };
+        if let Some((word, where_from)) = declared_with {
+            return Some(format!("say on the route's first line what a request {where_from}, as `{word} NewBook` with a type of yours before the `->`, and `{word}` is that value"));
+        }
         const WORDS_FOR_A_REQUEST: [&str; 6] = ["form", "body", "query", "request", "input", "params"];
         if !WORDS_FOR_A_REQUEST.contains(&name) || self.route_values.is_empty() {
             return None;
@@ -1661,7 +1681,7 @@ impl Resolver {
 
     fn resolve_ident(&mut self, id: &Ident) {
         if !self.bind_name(id) {
-            let hint = self.route_value_hint(&id.name);
+            let hint = self.route_value_hint(&id.name).or_else(|| crate::expected_words::what_corvid_writes(&id.name).map(str::to_string));
             self.undefined(id, hint);
         }
     }
@@ -1680,7 +1700,7 @@ impl Resolver {
     /// One error, an undefined name, whose help names the import too.
     fn resolve_receiver_of_call(&mut self, id: &Ident) {
         if !self.bind_name(id) {
-            let hint = self.route_value_hint(&id.name).or_else(|| {
+            let hint = self.route_value_hint(&id.name).or_else(|| crate::expected_words::what_corvid_writes(&id.name).map(str::to_string)).or_else(|| {
                 (id.name != "actor").then(|| {
                     format!("if `{0}` is a module, add `import \"./path\" as {0}` at the top of the file", id.name)
                 })

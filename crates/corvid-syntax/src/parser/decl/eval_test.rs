@@ -48,7 +48,13 @@ impl<'a> Parser<'a> {
         let start = self.peek_span();
         self.bump(); // test
 
+        if matches!(self.peek(), TokKind::StringLit(_)) {
+            return Err(crate::another_language::told("a test's name in quotes", "it is a name like any other: `test two_is_two:`", self.peek_span()));
+        }
         let (name, name_span) = self.expect_ident()?;
+        if matches!(self.peek(), TokKind::LParen) {
+            return Err(crate::another_language::told("brackets after a test's name", "a test is given nothing: `test two_is_two:`", self.peek_span()));
+        }
         let trace_fixture = if self.peek_ident_is("from_trace") {
             self.bump();
             match self.peek().clone() {

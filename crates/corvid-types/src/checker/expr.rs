@@ -515,10 +515,10 @@ impl<'a> Checker<'a> {
                 Type::Unknown
             }
             DeclKind::Type => {
+                let is_table = crate::table_decl(self.file, entry.span).is_some();
+                let name = ident.name.clone();
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::TypeAsValue {
-                        name: ident.name.clone(),
-                    },
+                    if is_table { TypeErrorKind::TableAsValue { name } } else { TypeErrorKind::TypeAsValue { name } },
                     ident.span,
                 ));
                 Type::Unknown
@@ -716,7 +716,7 @@ impl<'a> Checker<'a> {
                 } else {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::UnknownField {
-                            struct_name: "route path params".into(),
+                            struct_name: crate::errors::ROUTE_ADDRESS.into(),
                             field: field.name.clone(),
                             nearest: None,
                         },

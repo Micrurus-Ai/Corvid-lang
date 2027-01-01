@@ -305,13 +305,18 @@ impl<'a> Parser<'a> {
                 agent.retired = retired;
                 Ok(Decl::Agent(agent))
             }
-            other => Err(ParseError {
-                kind: ParseErrorKind::UnexpectedToken {
-                    got: describe_token(other),
-                    expected: what_starts_a_declaration(other),
-                },
-                span: self.peek_span(),
-            }),
+            other => {
+                if let Some((wrote, write)) = crate::another_language::declaration(other, self.peek_ahead(1)) {
+                    return Err(crate::another_language::told(&wrote, write, self.peek_span()));
+                }
+                Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: describe_token(other),
+                        expected: what_starts_a_declaration(other),
+                    },
+                    span: self.peek_span(),
+                })
+            }
         }
     }
 
@@ -324,6 +329,21 @@ fn what_starts_a_declaration(found: &TokKind) -> String {
     let another_languages_function = matches!(found, TokKind::Ident(word) if matches!(word.as_str(), "def" | "function" | "func" | "fun"));
     if another_languages_function {
         return "a declaration. A function is written `calc` when it only computes, or `agent` when it does something".into();
+    }
+    // A word that does start one, with something else after it: the list
+    // below holds the word itself, so it said `database` was found where
+    // `database` was expected.
+    if let TokKind::Ident(word) = found {
+        let written = match word.as_str() {
+            "database" => Some("`database library:`, with `engine:` and `location:` on lines of their own below it"),
+            "table" => Some("`table Book:`, with a line for its `key` and one for each column below it"),
+            "action" => Some("`action add_book(title: String) -> Book requires anyone:`, with its body below it"),
+            "calc" => Some("`calc twice(n: Int) -> Int:`, with its body below it"),
+            _ => None,
+        };
+        if let Some(written) = written {
+            return format!("its whole first line, such as {written}");
+        }
     }
     "a declaration, such as `agent`, `calc`, `action`, `prompt`, `tool`, `type`, `choice`, `table`, `database`, `identity`, `server`, `test` or `import`".into()
 }
@@ -388,6 +408,9 @@ impl<'a> Parser<'a> {
         let effect_row = self.parse_uses_clause()?;
 
         let end = self.peek_span();
+        if matches!(self.peek(), TokKind::Colon) {
+            return Err(crate::another_language::told("a body for a `tool`", "a `tool` names what another program does for this one. What this program does itself is an `agent`, or a `calc` when it only computes", end));
+        }
         self.expect_newline()?;
         Ok(ToolDecl {
             name: Ident::new(name, name_span),
@@ -795,6 +818,9 @@ impl<'a> Parser<'a> {
             }
         }
         let close_span = self.peek_span();
+        if matches!(self.peek(), TokKind::Assign) {
+            return Err(crate::another_language::told("a value for a parameter to have when none is given", "each call gives every value, and `Option<Int>` is the type of one that may be `None`", close_span));
+        }
         if !matches!(self.peek(), TokKind::RParen) {
             return Err(ParseError {
                 kind: ParseErrorKind::UnclosedParen,

@@ -163,6 +163,12 @@ fn a_morning_at_the_desk(addr: &str) -> Vec<(u16, serde_json::Value)> {
     ]
 }
 
+/// A refusal without the program `corvid serve` names in its commands. A
+/// built server has no source to name, and says the rest in the same words.
+fn without_the_program(said: &str) -> String {
+    said.replace(" --program main.cor`", "`").replace(" main.cor`", "`")
+}
+
 #[test]
 fn a_built_server_reads_and_writes_rows_as_corvid_serve_does() {
     // Each server has its own project and its own database, made by the
@@ -322,7 +328,7 @@ fn both_servers_refuse_a_change_no_migration_holds_in_the_same_words() {
     let sentence = |said: &str, program: &str| -> String {
         let prefix = format!("`{program}` did not start: ");
         let at = said.find(&prefix).unwrap_or_else(|| panic!("`{program}` did not refuse with its name: {said}"));
-        said[at + prefix.len()..].lines().next().unwrap().to_string()
+        without_the_program(said[at + prefix.len()..].lines().next().unwrap())
     };
     let served_sentence = sentence(&served, "corvid serve");
     assert!(served_sentence.starts_with("the program declares changes no migration holds yet: database `desk`: table `Note`"), "{served}");
@@ -362,7 +368,7 @@ fn both_servers_refuse_a_database_changed_by_hand_in_the_same_words() {
     let sentence = |said: &str, program: &str| -> String {
         let prefix = format!("`{program}` did not start: ");
         let at = said.find(&prefix).unwrap_or_else(|| panic!("`{program}` did not refuse with its name: {said}"));
-        said[at + prefix.len()..].lines().next().unwrap().to_string()
+        without_the_program(said[at + prefix.len()..].lines().next().unwrap())
     };
     let served_sentence = sentence(&served, "corvid serve");
     assert!(served_sentence.starts_with("database `desk` is not stored as declared: "), "{served}");
@@ -433,7 +439,7 @@ fn both_servers_refuse_a_postgres_database_changed_by_hand_in_the_same_words() {
     let sentence = |said: &str, program: &str| -> String {
         let prefix = format!("`{program}` did not start: ");
         let at = said.find(&prefix).unwrap_or_else(|| panic!("`{program}` did not refuse with its name: {said}"));
-        said[at + prefix.len()..].lines().next().unwrap().to_string()
+        without_the_program(said[at + prefix.len()..].lines().next().unwrap())
     };
     let served_sentence = sentence(&served, "corvid serve");
     assert!(served_sentence.starts_with("database `desk` is not stored as declared: "), "{served}");

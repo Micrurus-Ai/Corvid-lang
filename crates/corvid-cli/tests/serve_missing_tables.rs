@@ -78,7 +78,7 @@ fn serve_refuses_to_start_until_the_tables_are_migrated() {
     let said = refused_start(dir.path());
     assert!(said.contains("`corvid serve` did not start: 2 tables do not exist in their databases yet"), "{said}");
     assert!(said.contains("table `Ticket` of database `desk`") && said.contains("table `Note` of database `desk`"), "{said}");
-    assert!(said.contains("run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"), "{said}");
+    assert!(said.contains("run `corvid migrate plan main.cor`, review the migration it writes, then `corvid migrate up --program main.cor`"), "{said}");
     assert!(!said.contains("listening on"), "{said}");
 
     // The commands it names are the ones that let it start.
@@ -109,7 +109,7 @@ fn one_missing_table_is_named_alone() {
     std::fs::write(dir.path().join("main.cor"), format!("{DESK}\ntable Reply:\n    key id: String\n    text: String\n")).unwrap();
 
     let said = refused_start(dir.path());
-    assert!(said.contains("`corvid serve` did not start: table `Reply` of database `desk` does not exist yet; run `corvid migrate plan`"), "{said}");
+    assert!(said.contains("`corvid serve` did not start: table `Reply` of database `desk` does not exist yet; run `corvid migrate plan main.cor`"), "{said}");
     assert!(!said.contains("`Ticket`") && !said.contains("`Note`"), "{said}");
 }
 
@@ -132,7 +132,7 @@ fn a_column_added_in_source_and_not_migrated_refuses_the_start() {
 
     let said = refused_start(dir.path());
     assert!(
-        said.contains("`corvid serve` did not start: table `Ticket` of database `desk` has no column `note` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"),
+        said.contains("`corvid serve` did not start: table `Ticket` of database `desk` has no column `note` yet; run `corvid migrate plan main.cor`, review the migration it writes, then `corvid migrate up --program main.cor`"),
         "{said}"
     );
     assert!(!said.contains("listening on"), "{said}");
@@ -182,7 +182,7 @@ fn check_migration_refusal(action: &str) {
         .unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains(&reason) && said.contains("run `corvid migrate plan`"), "{said}");
+    assert!(said.contains(&reason) && said.contains("run `corvid migrate plan main.cor`"), "{said}");
     assert!(!said.contains("up to date"), "{said}");
 }
 
@@ -201,7 +201,7 @@ fn serve_refuses_an_unplanned_type_change() {
     let (dir, reason) = changed_customer();
     let said = refused_start(dir.path());
     assert!(said.contains("`corvid serve` did not start") && said.contains(&reason), "{said}");
-    assert!(said.contains("run `corvid migrate plan`") && !said.contains("listening on"), "{said}");
+    assert!(said.contains("run `corvid migrate plan main.cor`") && !said.contains("listening on"), "{said}");
 }
 
 #[test]

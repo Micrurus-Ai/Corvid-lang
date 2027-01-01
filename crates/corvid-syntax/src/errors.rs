@@ -65,6 +65,10 @@ pub enum ParseErrorKind {
     /// `return status 422` with no page after the number: a route refuses
     /// a request with a page that says why.
     RefusalWithoutPage { code: i64 },
+    /// A line written as another language writes it, such as `let x = 1` or
+    /// `class Point:`. `wrote` is what was found, and `write` says how
+    /// Corvid writes it.
+    AnotherLanguage { wrote: String, write: String },
 }
 
 /// The name offered in place of a reserved word: the word with `_name`
@@ -117,6 +121,7 @@ impl ParseErrorKind {
             // until it was built. Its number is not reused.
             Self::TestCallerLine { .. } => "E0063",
             Self::RefusalWithoutPage { .. } => "E0064",
+            Self::AnotherLanguage { .. } => "E0065",
         }
     }
 }
@@ -160,6 +165,7 @@ impl fmt::Display for ParseErrorKind {
                 "every line after the first `assert` of this {declaration} must be an assertion, and setup between assertions is not supported yet; move this line above the first `assert`, or start another {declaration}"
             ),
             Self::TestCallerLine { problem } => f.write_str(problem),
+            Self::AnotherLanguage { wrote, write } => write!(f, "Corvid does not write {wrote}: {write}"),
             Self::RefusalWithoutPage { code } => write!(
                 f,
                 "`return status {code}` refuses the request, and it needs the page that says why after the number"
@@ -201,6 +207,7 @@ pub enum LexErrorKind {
 impl LexErrorKind {
     pub fn hint(&self) -> Option<String> {
         match self {
+            Self::UnexpectedChar(found) => crate::another_language::mark(*found).map(str::to_string),
             Self::TabIndentation => Some("replace the tab with spaces to line up with the other lines in this block".into()),
             Self::InconsistentDedent { inner, outer, .. } => Some(format!(
                 "use {inner} spaces to stay in this block or {outer} to return to the block around it"

@@ -33,6 +33,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. | Yes |
 | `E0063` | `ParseErrorKind::TestCallerLine` | A test's `caller:` line written in a way it cannot be read: a field written twice, one a caller does not have, a field a signed-in person needs missing, a value that is not a string or a list of strings, a second `caller:` line, the line below setup or an assertion, or the line in an `eval`. `problem` says which, and what to write. | No |
 | `E0064` | `ParseErrorKind::RefusalWithoutPage` | `return status 422` with no page after the number: a route refuses a request with a page that says why. | Yes |
+| `E0065` | `ParseErrorKind::AnotherLanguage` | A line written as another language writes it, such as `let x = 1` or `class Point:`. `wrote` is what was found, and `write` says how Corvid writes it. | No |
 
 ## E01xx: Effects, approval and secrets
 
@@ -241,6 +242,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0617` | `TypeErrorKind::DatabaseEngineUnavailable` | An engine the runtime cannot run yet, or does not know. | Yes |
 | `E0618` | `TypeErrorKind::TableNumberedMisplaced` | A key the table numbers: `numbered` somewhere it cannot be. `why` finishes the sentence "`numbered` on `field` of table `T`: ...". | Yes |
 | `E0619` | `TypeErrorKind::TableRowMadeTheOtherWay` | A key the table numbers: `insert` on a numbered table, or `add` on one that is not. `written` is what the program wrote and `write` what it should write. | Yes |
+| `E0620` | `TypeErrorKind::TableAsValue` | A table's name where a value goes, as in `for b in Book:`. Its rows are read by asking it for them. | Yes |
 | `E0650` | `table schema` | Two modules of the program declare a table with the same name. | Yes |
 | `E0651` | `table schema` | A table's indexes cannot be derived from its keys, unique rules and queries. | No |
 | `E0652` | `table schema` | A `searched approximately` column's approximate index cannot be named within Postgres's identifier limit. | No |
