@@ -181,3 +181,23 @@ agent make() -> Int:
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!((found[0].0, found[0].1.as_str()), ("E0306", "the module imported as `./store` has no declaration named `Missing`"), "{found:#?}");
 }
+
+/// A variant named in a `use` list was told it is private and should be
+/// marked `public`, which a variant cannot be; beside its type, also that
+/// this file declares it, which it does not.
+#[test]
+fn a_variant_in_a_use_list_is_told_it_comes_with_its_type() {
+    let kinds = "public type Fail:\n    | Down(reason: String)\n    | Late\n";
+    let body = "\n\nagent main() -> String:\n    failed = Down(\"x\")\n    return \"done\"\n";
+    let said = "`Down` is part of `Fail` and comes with it, so it is not named in a `use` list".to_string();
+    for (used, help) in [
+        ("Fail, Down", "take `Down` out of the `use` list, and use it as it is"),
+        ("Down, Fail", "take `Down` out of the `use` list, and use it as it is"),
+        ("Down", "write `Fail` in the `use` list in place of `Down`, and use `Down` as it is"),
+    ] {
+        let found = diagnostics("store.cor", kinds, &format!("import \"./store\" use {used}{body}"));
+        assert_eq!(found, [("E0348", said.clone(), Some(help.to_string()))], "{used}: {found:#?}");
+    }
+    let found = diagnostics("store.cor", kinds, &format!("import \"./store\" use Fail{body}"));
+    assert!(found.is_empty(), "as the help says to write it: {found:#?}");
+}

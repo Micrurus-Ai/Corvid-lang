@@ -96,16 +96,26 @@ impl<'a> Checker<'a> {
                     .unwrap_or_else(|| item.name.name.clone());
                 if modules.lookup_imported_use(&lifted).is_none() {
                     // What the name is in the imported file decides what is
-                    // said: a table (never importable), a declaration that
-                    // is not `public`, or no declaration at all.
+                    // said: a table (never importable), a variant (it comes
+                    // with its type), a declaration that is not `public`, or
+                    // no declaration at all.
                     let name = item.name.name.clone();
                     let imported = modules.lookup_root_import(&import.module);
                     let is_table = imported.is_some_and(|module| {
                         module.file.decls.iter().any(|decl| matches!(decl, Decl::Table(table) if table.name().name == name))
                     });
                     let is_declared = imported.is_some_and(|module| module.resolved.symbols.lookup_def(&name).is_some());
+                    let variant_of = imported.and_then(|module| {
+                        module.file.decls.iter().find_map(|decl| match decl {
+                            Decl::Type(ty) if ty.variants.iter().any(|variant| variant.name.name == name) => Some(ty.name.name.clone()),
+                            _ => None,
+                        })
+                    });
                     let kind = if is_table {
                         TypeErrorKind::ImportedNameIsATable { module: module_label.clone(), name }
+                    } else if let Some(type_name) = variant_of {
+                        let type_is_used = import.use_items.iter().any(|item| item.name.name == type_name);
+                        TypeErrorKind::ImportedNameIsAVariant { name, type_name, type_is_used }
                     } else if is_declared {
                         TypeErrorKind::ImportedDeclIsPrivate { alias: module_label.clone(), name }
                     } else {
@@ -134,7 +144,8 @@ impl<'a> Checker<'a> {
         let said = self.errors.iter().any(|error| match &error.kind {
             TypeErrorKind::UnknownImportMember { name, .. }
             | TypeErrorKind::ImportedDeclIsPrivate { name, .. }
-            | TypeErrorKind::ImportedNameIsATable { name, .. } => *name == declared_as,
+            | TypeErrorKind::ImportedNameIsATable { name, .. }
+            | TypeErrorKind::ImportedNameIsAVariant { name, .. } => *name == declared_as,
             _ => false,
         });
         if !said {
