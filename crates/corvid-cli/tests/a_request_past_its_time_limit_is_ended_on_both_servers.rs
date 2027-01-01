@@ -653,7 +653,7 @@ fn key_is_held(store: &std::path::Path, key: &str) -> bool {
 }
 
 #[cfg(unix)]
-/// While `calling`, freeze each process the server starts after `before`,
+/// While `calling`, freeze the process the server starts after `before`,
 /// with the processes it starts, once `started` says the call has begun:
 /// the runner of a slow call, which then cannot stop itself at its limit.
 /// A runner frozen before it kept the call's key has run nothing under it,
@@ -672,6 +672,13 @@ fn freeze_new_runners(server: u32, before: &[u32], started: impl Fn() -> bool, c
                     frozen.lock().unwrap().push(pid);
                 }
             }
+        }
+        // Only the call's own runner. The server starts short runs of its own
+        // once it has stopped that one, to end the activity entry and to keep
+        // the answer, and it waits for them: on a busy machine one was alive
+        // long enough to be frozen too, and the call was never answered.
+        if !frozen.lock().unwrap().is_empty() {
+            return;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
