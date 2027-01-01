@@ -54,6 +54,7 @@ pub mod errors;
 pub mod latency_rc;
 pub mod host_compiler;
 pub mod link;
+pub mod replaced_program;
 pub mod lowering;
 pub mod module;
 pub mod ownership;

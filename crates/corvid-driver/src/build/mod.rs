@@ -1063,6 +1063,7 @@ pub fn build_server_to_disk_with(
             None
         }
     }).ok_or_else(|| anyhow::anyhow!("Cargo did not report an executable for {package}"))?;
+    corvid_codegen_cl::replaced_program::make_way_for(&output_path).map_err(anyhow::Error::msg)?;
     std::fs::copy(&built, &output_path).map_err(|err| {
         anyhow::anyhow!(
             "failed to copy server wrapper `{}` to `{}`: {err}",
