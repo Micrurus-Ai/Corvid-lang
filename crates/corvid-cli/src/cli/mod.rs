@@ -33,6 +33,8 @@ pub mod observe;
 pub mod ops;
 pub mod package;
 #[cfg(test)]
+mod help_words;
+#[cfg(test)]
 mod reader_page_commands;
 pub mod receipt;
 pub mod release;

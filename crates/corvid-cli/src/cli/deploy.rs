@@ -85,21 +85,15 @@ pub enum DeployCommand {
         #[arg(long, value_name = "MODE")]
         connector_mode: Option<String>,
     },
-    /// Analyze an app's IR + filesystem and emit deploy-manifest
-    /// tailoring recommendations.
+    /// Suggest changes to an app's deployment files, from its source.
     ///
-    /// v1.0 ships a deterministic Rust analyzer that walks the IR
-    /// for known patterns (server blocks, dangerous tools, budget
-    /// constraints, etc.) and emits a structured list of
-    /// recommendations against the generated Dockerfile / Compose /
-    /// K8s / env-schema artifacts. Each recommendation cites the IR
-    /// pattern it derived from (the source-level entity that
-    /// triggered it) so the operator can map every suggestion back
-    /// to their source. A later version adds an
-    /// LLM-driven refinement layer that proposes free-form
-    /// adjustments on top of the deterministic grounded base.
+    /// It reads the program for what matters to a deployment (server
+    /// blocks, dangerous tools, budgets) and lists what to change in the
+    /// generated Dockerfile, Compose, Kubernetes and environment files.
+    /// Each suggestion names the line of source it comes from. No model is
+    /// asked.
     Tailor {
-        /// App directory to analyze (the IR + filesystem layout).
+        /// The app's directory.
         app: PathBuf,
         /// Emit the recommendations as JSON instead of the default
         /// markdown rendering. Useful for downstream tooling that
