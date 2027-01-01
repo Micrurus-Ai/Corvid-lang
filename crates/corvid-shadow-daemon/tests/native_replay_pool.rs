@@ -87,7 +87,7 @@ agent main() -> Int:
     let recorded_trace = tmp.path().join("recorded-native.jsonl");
     let recorded = std::process::Command::new(&binary)
         .env("CORVID_TRACE_PATH", &recorded_trace)
-        .envs(corvid_driver::prepare_built_program(&source_path, &ir, &binary).unwrap())
+        .envs(corvid_driver::prepare_built_program(&source_path, &ir, &binary, corvid_driver::BuiltProgramStart::Live).unwrap())
         .output()
         .expect("run native recording");
     assert!(

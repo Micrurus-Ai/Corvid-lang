@@ -4,7 +4,7 @@
 //! the reason was dropped: the report said only that the shadow trace was
 //! missing or empty, which sent the reader looking in the wrong place.
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, prepare_built_program};
+use corvid_driver::{BuiltProgramStart, build_or_get_cached_native, compile_to_ir_with_config_at_path, prepare_built_program};
 use corvid_shadow_daemon::{NativeShadowExecutor, ShadowExecutionMode, ShadowExecutorError, ShadowReplayExecutor};
 
 /// A program that declares a connector refuses to start without a
@@ -58,7 +58,7 @@ async fn a_native_shadow_replay_of_a_program_that_stops_early_reports_what_it_sa
         .arg("false")
         .env("CORVID_TRACE_PATH", &recorded_trace)
         .env("CORVID_CONNECTOR_MODE", "replay")
-        .envs(prepare_built_program(&source_path, &ir, &binary).unwrap())
+        .envs(prepare_built_program(&source_path, &ir, &binary, BuiltProgramStart::Live).unwrap())
         .output()
         .expect("run native recording");
     assert!(
