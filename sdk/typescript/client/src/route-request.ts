@@ -1,4 +1,5 @@
 import { CorvidError } from "./errors.js";
+import { jsonText } from "./json-text.js";
 import { withCsrf } from "./csrf.js";
 import { fillPath, urlEncodedRecord } from "./path.js";
 
@@ -62,7 +63,7 @@ export function prepareRoute(
   switch (shape.body) {
     case "json":
       headers.set("content-type", "application/json");
-      body = JSON.stringify(value);
+      body = jsonText(value);
       break;
     case "form":
       headers.set("content-type", "application/x-www-form-urlencoded");

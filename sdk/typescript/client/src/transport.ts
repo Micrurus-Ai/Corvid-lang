@@ -16,6 +16,7 @@ import { CorvidError } from "./errors.js";
 import { callOnLivePage } from "./live-actions.js";
 import { connectionForPage, type LiveConnection, type LiveObserver } from "./live-connection.js";
 import { type RouteEvent, type RouteFailure, type RouteStream } from "./events.js";
+import { jsonText } from "./json-text.js";
 import { type Page, paginate } from "./pagination.js";
 import { isReturnedError, multipartFile, prepareRoute, type ReturnedErrorStatus, type RouteShape } from "./route-request.js";
 export type { ReturnedErrorStatus, RouteShape } from "./route-request.js";
@@ -90,6 +91,7 @@ export class CorvidClient {
    */
   async action<T>(name: string, input: unknown, returnedErrorStatus?: ReturnedErrorStatus, options: ActionCall = {}): Promise<T | ApprovalPending> {
     const { retryKey } = options;
+    const body = jsonText(input ?? {});
     // A page's live connection has no place for a key, so a call with one is
     // a request of its own. An empty key is sent too, and the server refuses
     // it: the caller must not believe the call is protected when it is not.
@@ -99,7 +101,7 @@ export class CorvidClient {
       method: "POST",
       credentials: "include",
       headers: withCsrf("POST", { "content-type": "application/json", ...this.headers, ...key }),
-      body: JSON.stringify(input ?? {}),
+      body,
     }));
     if (res.status === 202) return pendingApproval(res);
     return this.parse<T>(res, returnedErrorStatus);
@@ -119,7 +121,7 @@ export class CorvidClient {
       credentials: "include",
       headers: withCsrf(method, body === undefined ? { ...this.headers } : { "content-type": "application/json", ...this.headers }),
       signal,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : jsonText(body),
     });
     return this.parse<T>(res, returnedErrorStatus);
   }
@@ -176,7 +178,7 @@ export class CorvidClient {
   actionStream<Item>(name: string, input: unknown): RouteStream<Item> {
     const headers = { accept: "text/event-stream", "content-type": "application/json", ...this.headers };
     const url = `/actions/${encodeURIComponent(name)}`;
-    return this.eventStream<Item>(url, { method: "POST", headers: withCsrf("POST", headers), body: JSON.stringify(input ?? {}) });
+    return this.eventStream<Item>(url, { method: "POST", headers: withCsrf("POST", headers), body: jsonText(input ?? {}) });
   }
 
   private async *readRouteEvents<Item>(path: string, init: RequestInit): AsyncGenerator<RouteEvent<Item>> {

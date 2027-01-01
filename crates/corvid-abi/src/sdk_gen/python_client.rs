@@ -1,5 +1,6 @@
 //! Python method signatures and calls share the model generator's types.
 use super::{python::annotation, SdkRefusal, TypeName};
+use crate::action_files::{file_input, no_method, FileInput};
 use crate::app_contract::{
     ApplicationContract, ContractAction, ContractRoute, RAW_BODY_MEDIA_TYPE,
 };
@@ -51,6 +52,10 @@ pub(super) fn emit(contract: &ApplicationContract) -> Result<String, SdkRefusal>
         }
     }
     for action in &contract.actions {
+        if file_input(action, contract) == FileInput::Required {
+            out.push_str(&format!("\n    # {}\n", no_method(action)));
+            continue;
+        }
         let name = identifier(&action.callable.name);
         let parameters: BTreeSet<_> = action
             .callable

@@ -407,15 +407,15 @@ def linkedin(cut: Cut, board, out: Path, project: Path) -> None:
     composer.fill(sentence)
     cut.settle()
     cut.point_at(send, 0.1)
-    was = {title: cut.place(title) for title in four}
-    now: dict[str, list[float]] = {}
+    was = {title: cut.place(title) for title in board.cards()}
+    journeys: dict[str, tuple[list[float], list[float]]] = {}
     cut.part("the sentence")
     cut.standing(SAID["one_language"], "one language")
     cut.all_in_the_window("with the sentence written")
     cut.still(out / "linkedin-first-frame.png")
-    cut.press(send, then=lambda: now.update({title: cut.lift(title, was[title]) for title in four}))
+    cut.press(send, then=lambda: journeys.update(cut.lift_every_moved(was, four)))
     cut.pointer_away()
-    cut.travel({title: (was[title], now[title]) for title in four}, seconds=1.2)
+    cut.travel(journeys, seconds=1.2)
     moved = board.cards()
     astray = {title: moved.get(title) for title, column in four.items() if moved.get(title) != column}
     if astray:
