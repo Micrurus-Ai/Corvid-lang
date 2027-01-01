@@ -787,7 +787,7 @@ Each built a small application with a page, a form, a model, an approval, a Pyth
 - [ ] **1207. An image inside a record a prompt takes is sent as text.** Found 2026-12-31 with 1197, a narrowing. For `type Room: photo: PromptImage`, the record goes into the prompt's text with the whole file in base64. Stronger: its picture is sent as a picture, with `[image]` in its place.
 - [ ] **1209. The compiler says nothing when two parallel arms read one stream.** Found 2026-12-31 by the native session. Which arm gets which item depends on timing, so an answer, a test or a replay may differ from run to run. Two workers that share one stream may be what the author means, so it starts as a warning, never an error at once. That a built program could corrupt memory there was fixed apart (#1750).
 - [ ] **1211. Recorded answers refuse a prompt that sends an image.** `corvid test` and `CORVID_ANSWERS` key an answer by its text, and a picture is not in it, so the prompt is refused by name. Stronger: the key holds each picture's SHA-256.
-- [ ] **1213. A built program refuses an assignment whose path goes through a list in a record,** `bill.rows[0] = 4`, and `+=` on a list's text item. Found 2026-12-31, measured on both engines: `corvid run` runs both. Why it matters: rule 21.
+- [x] **1213. A built program refuses an assignment whose path goes through a list in a record,** `bill.rows[0] = 4`, and `+=` on a list's text item. Found 2026-12-31, measured on both engines: `corvid run` runs both. Why it matters: rule 21. *Done 2027-01-01.*
 
 ### Found by the Windows run of the command line's tests (2026-12-28)
 
