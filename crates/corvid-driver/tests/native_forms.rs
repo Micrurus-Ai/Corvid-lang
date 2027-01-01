@@ -273,22 +273,11 @@ fn records_from_two_files_each_draw_their_own_fields() {
     let ir = compile_to_ir_with_config_at_path(main, &path, None).unwrap_or_else(|e| panic!("program compiles: {e:#?}"));
     let types: std::collections::HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let agent = ir.agents.iter().find(|agent| agent.name == "main").expect("main");
-    let imported: Vec<_> = agent
-        .params
-        .iter()
-        .filter_map(|param| match &param.ty {
-            corvid_types::Type::ImportedStruct(record) => Some(record.def_id),
-            _ => None,
-        })
-        .collect();
-    assert!(imported.len() == 2 && imported[0] != imported[1], "both records are named from their files, by different ids: {imported:?}");
+    let records: std::collections::BTreeSet<_> = agent.params.iter().filter_map(|param| corvid_ir::declared_type_id(&param.ty)).collect();
+    assert_eq!(records.len(), 3, "each record has an id of its own: {records:?}");
     let mut drawn = Vec::new();
     for param in &agent.params {
-        let id = match &param.ty {
-            corvid_types::Type::ImportedStruct(record) => record.def_id,
-            corvid_types::Type::Struct(id) => *id,
-            other => panic!("a record, not {other:?}"),
-        };
+        let id = corvid_ir::declared_type_id(&param.ty).expect("a record");
         drawn.push(corvid_runtime::browser_forms::blank_form("POST /save", id, "Save", false, None, &types).expect("draws"));
     }
     let names = |html: &str| html.match_indices("name=\"").map(|(at, _)| html[at + 6..].split('"').next().unwrap().to_string()).collect::<Vec<_>>();
