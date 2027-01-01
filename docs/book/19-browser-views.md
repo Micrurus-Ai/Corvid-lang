@@ -722,6 +722,8 @@ public type Search:
 
 The form shows “Search for” and “Number of results”. If someone asks for 51 results, the refusal uses “Number of results” too. The address and the submitted fields still use `term` and `limit`. Leave out `shown as` to let Corvid make the label from the field name.
 
+An option of a `choice` is shown in words too: `BusinessCards` is “Business cards” in the form, and the form sends `BusinessCards`.
+
 ```corvid-fragment
 # src/main.cor
 import "std:ui" as ui
