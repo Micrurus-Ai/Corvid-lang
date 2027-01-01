@@ -981,6 +981,9 @@ fn keep_state() -> Result<(), String> {{
                 .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
                 .unwrap_or_else(|| "server".to_string());
             let dir = std::env::temp_dir().join(format!("corvid-{{name}}-{{}}", std::process::id()));
+            // Changed on Unix alone, so elsewhere the compiler would warn the
+            // program's author about it.
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             {{
