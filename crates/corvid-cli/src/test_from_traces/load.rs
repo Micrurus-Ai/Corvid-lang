@@ -8,6 +8,8 @@ use time::OffsetDateTime;
 /// One trace file's summary after load + validation.
 pub(super) struct LoadedTrace {
     pub(super) path: PathBuf,
+    /// The program the trace says it is a run of.
+    pub(super) source: Option<PathBuf>,
     /// Unique prompt names seen in `LlmCall` events.
     pub(super) prompts: BTreeSet<String>,
     /// Unique tool names seen in `ToolCall` events.
@@ -87,6 +89,7 @@ fn summarize(path: &Path, events: &[TraceEvent]) -> LoadedTrace {
     }
     LoadedTrace {
         path: path.to_path_buf(),
+        source: crate::replay::source_named_in(path, events),
         has_approval_event: !approvals.is_empty(),
         prompts,
         tools,
