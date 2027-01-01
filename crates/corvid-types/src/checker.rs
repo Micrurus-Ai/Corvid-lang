@@ -700,6 +700,8 @@ struct Checker<'a> {
     /// Type of each local binding, populated as we enter scopes.
     local_types: HashMap<LocalId, Type>,
     written_locals: HashSet<LocalId>,
+    /// Other names for one place, for a stream two arms read.
+    same_places: shared_stream::SamePlaces,
     browser_models: HashMap<LocalId, Option<Type>>,
     browser_field_types: HashMap<Span, Type>,
 
@@ -1278,6 +1280,7 @@ impl<'a> Checker<'a> {
             models: None,
             local_types: HashMap::new(),
             written_locals: HashSet::new(),
+            same_places: Default::default(),
             browser_models: HashMap::new(),
             browser_field_types: HashMap::new(),
             current_return: None,

@@ -4,7 +4,10 @@
 use super::check;
 use crate::errors::TypeWarningKind;
 
-const STREAMS: &str = "agent numbers() -> Stream<Int>:
+const STREAMS: &str = "type Held:
+    items: Stream<Int>
+
+agent numbers() -> Stream<Int>:
     for n in [1, 2, 3]:
         yield n
 
@@ -40,6 +43,50 @@ fn two_arms_that_read_one_stream_are_told_once() {
     assert_eq!(told(one), [("a".to_string(), "b".to_string())]);
     let three = "    items = numbers()\n    parallel:\n        a = drain(items)\n        b = drain(items)\n        c = add(drain(items), 1)\n    return a + b + c\n";
     assert_eq!(told(three), [("a".to_string(), "b".to_string())]);
+}
+
+/// A second name for the stream, and a field that holds it, are the stream.
+#[test]
+fn a_stream_read_by_another_name_or_from_a_field_is_the_same_stream() {
+    for (before, first, second) in [
+        ("other = items", "items", "other"),
+        ("other = items
+    third = other", "other", "third"),
+        ("held = Held(items)", "held.items", "held.items"),
+        ("held = Held(items)
+    again = held
+    taken = held.items", "again.items", "taken"),
+    ] {
+        let body = format!("    items = numbers()
+    {before}
+    parallel:
+        a = drain({first})
+        b = drain({second})
+    return a + b
+");
+        assert_eq!(told(&body), [("a".to_string(), "b".to_string())], "{body}");
+    }
+    // A name given a stream of its own since, or a field of another record.
+    for (before, first, second) in [
+        ("other = items
+    items = numbers()", "items", "other"),
+        ("other = items
+    other = numbers()", "items", "other"),
+        ("held = Held(items)
+    taken = held.items
+    held.items = numbers()", "held.items", "taken"),
+        ("held = Held(items)
+    more = Held(numbers())", "held.items", "more.items"),
+    ] {
+        let body = format!("    items = numbers()
+    {before}
+    parallel:
+        a = drain({first})
+        b = drain({second})
+    return a + b
+");
+        assert_eq!(told(&body), [], "{body}");
+    }
 }
 
 #[test]

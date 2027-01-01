@@ -161,7 +161,9 @@ Two arms that read one stream share its items: each item goes to one
 of them, and timing decides which. The compiler warns (`W0903`),
 because the answer may differ from run to run. To give both arms every
 item, read the stream into a list before the block. If the arms are
-meant to share the work, leave it as it is.
+meant to share the work, leave it as it is. The warning follows a stream
+by its name, by another name given to it and by a record's field. It does
+not yet see one inside a whole record or list handed to an arm.
 
 ## Calling other agents
 

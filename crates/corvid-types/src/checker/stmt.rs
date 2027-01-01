@@ -121,6 +121,7 @@ impl<'a> Checker<'a> {
                 if let Some(Binding::Local(local_id)) = self.bindings.get(&name.span) {
                     self.update_weak_local_on_assignment(*local_id, value, &local_ty);
                     self.track_browser_model(*local_id, value);
+                    self.note_same_place(*local_id, value);
                     self.note_amount_binding(*local_id, value, &local_ty);
                     self.bind_local(*local_id, &name.name, local_ty, name.span);
                 }
@@ -508,6 +509,11 @@ impl<'a> Checker<'a> {
                 target, op, value, span,
             } => {
                 self.note_amount_assignment(target, *op, value, *span);
+                if let Expr::Ident { name, .. } = assignment_root(target) {
+                    if let Some(Binding::Local(held_by)) = self.bindings.get(&name.span) {
+                        self.forget_places_of(*held_by);
+                    }
+                }
                 if let Some(reason) = self.assign_target_root_problem(target) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::InvalidAssignTarget { reason },
