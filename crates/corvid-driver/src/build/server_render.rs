@@ -3887,8 +3887,10 @@ fn finish_after_answer((mut child, stderr_reader, stderr_seen, logged): (std::pr
 
 /// How long one request may run, as the program declares it
 /// (`corvid_ast::RequestLimit`), with the sentence a request past a
-/// declared limit is answered with.
+/// declared limit is answered with. A program gives the ones it declares,
+/// so the others are never made, which is no mistake of its author's.
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 enum RequestLimit {{
     /// The server declares none: the operator's `CORVID_HANDLER_TIMEOUT_MS`,
     /// as before the limit was declared, for the warning's period.
