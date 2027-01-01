@@ -9,6 +9,8 @@
 //! (`crate::test_switches`). The mark comes from the code, so neither the
 //! environment nor a file beside the binary can give a plain build one.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use crate::test_switches::{self, Honoured, MadeFor};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +59,7 @@ static BUILT_WITH_SETTINGS: OnceLock<String> = OnceLock::new();
 /// `sha256` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_built_with_settings(sha256: crate::abi::CorvidString) {
+    // SAFETY: the caller promises `sha256` is a live Corvid string.
     let _ = BUILT_WITH_SETTINGS.set(unsafe { sha256.as_str() }.to_string());
 }
 

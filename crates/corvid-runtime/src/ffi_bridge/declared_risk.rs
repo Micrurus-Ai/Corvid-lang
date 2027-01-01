@@ -12,6 +12,8 @@
 //! place by the arm scheduler whenever the arm runs, so an arm never reads a
 //! sibling's.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::cell::RefCell;
 
 thread_local! {
@@ -40,6 +42,7 @@ pub(crate) fn swap(risks: Vec<String>) -> Vec<String> {
 /// `risk` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_declared_risk_enter(risk: crate::abi::CorvidString) {
+    // SAFETY: the caller promises `risk` is a live Corvid string.
     let risk = unsafe { risk.as_str() }.to_string();
     RISKS.with(|risks| risks.borrow_mut().push(risk));
 }

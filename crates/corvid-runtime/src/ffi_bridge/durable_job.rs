@@ -2,6 +2,8 @@
 //! runtime bound to the job a worker names, and the outcome record the run
 //! leaves for that worker.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use crate::runtime::Runtime;
 use crate::worker_pool::JobOutcome;
 
