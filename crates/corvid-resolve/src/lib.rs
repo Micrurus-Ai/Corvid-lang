@@ -9,6 +9,7 @@
 pub mod depgraph;
 pub mod errors;
 pub mod expected_types;
+pub mod expected_words;
 pub mod modules;
 pub mod repl;
 pub mod resolver;

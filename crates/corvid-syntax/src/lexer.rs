@@ -570,11 +570,14 @@ impl<'a> Lexer<'a> {
             }
             _ => {
                 let ch = self.src[self.pos..].chars().next().unwrap_or('?');
+                // `&&` is one mark, told once.
+                let doubled = ch == '&' && self.peek(1) == Some(b'&');
+                let length = ch.len_utf8() * if doubled { 2 } else { 1 };
                 self.errors.push(LexError {
                     kind: LexErrorKind::UnexpectedChar(ch),
-                    span: Span::new(start, start + ch.len_utf8()),
+                    span: Span::new(start, start + length),
                 });
-                self.pos += ch.len_utf8();
+                self.pos += length;
                 return;
             }
         };

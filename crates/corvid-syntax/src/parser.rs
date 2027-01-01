@@ -481,7 +481,7 @@ impl<'a> Parser<'a> {
 
 /// A token as the person who wrote it knows it: by its spelling in the
 /// source, never by the parser's own name for it.
-fn describe_token(t: &TokKind) -> String {
+pub(crate) fn describe_token(t: &TokKind) -> String {
     match t {
         TokKind::Ident(s) => format!("the name `{s}`"),
         TokKind::Int(n) => format!("the number `{n}`"),
