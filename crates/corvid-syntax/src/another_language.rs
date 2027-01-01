@@ -22,10 +22,22 @@ pub(crate) fn statement(word: &str, next: &TokKind) -> Option<&'static str> {
         ("raise" | "throw", TokKind::Ident(_) | TokKind::StringLit(_)) => {
             Some("a failure is a value: declare the result as `Result<Int, String>`, and write `return Err(\"too many\")`")
         }
-        ("switch" | "case", _) if !matches!(next, TokKind::Assign | TokKind::Dot | TokKind::LParen | TokKind::Colon) => {
+        // Only with a value straight after it: `switch + 1` reads a name.
+        ("switch" | "case", TokKind::Ident(_) | TokKind::Int(_) | TokKind::StringLit(_)) => {
             Some("a choice between values is a `match`, and each arm is `pattern -> value`")
         }
         _ => None,
+    }
+}
+
+/// Whether an arm of a `match` begins as another language's does: `case 1`
+/// or `default:`. Either word is a name an arm may bind, alone or with a
+/// guard (`case if case > 1 -> ...`), so what follows it decides.
+pub(crate) fn arm(word: &str, next: &TokKind) -> bool {
+    match word {
+        "case" => matches!(next, TokKind::Ident(_) | TokKind::Int(_) | TokKind::Float { .. } | TokKind::StringLit(_) | TokKind::KwTrue | TokKind::KwFalse),
+        "default" => matches!(next, TokKind::Colon),
+        _ => false,
     }
 }
 

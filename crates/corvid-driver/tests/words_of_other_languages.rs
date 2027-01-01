@@ -170,3 +170,32 @@ fn each_word_is_still_a_name() {
     let lines: String = names.iter().map(|name| format!("    {name} = 1\n    total += {name}\n")).collect();
     assert_eq!(errors(&format!("agent main() -> Int:\n    total = 0\n{lines}    return total\n")), []);
 }
+
+/// A word that begins a statement or an arm elsewhere is read as a name
+/// wherever Corvid reads one: updated, indexed, in an operation, and bound
+/// by an arm with a guard.
+#[test]
+fn a_word_that_begins_a_line_is_still_read_as_a_name() {
+    for name in ["switch", "case", "default", "let", "raise", "await"] {
+        let source = format!(
+            r#"agent main() -> Int:
+    {name} = 1
+    {name} += 1
+    {name} + 1
+    {name}
+    return {name}
+
+agent listed() -> Int:
+    {name} = [1]
+    {name}[0] = 2
+    return {name}[0]
+
+agent arms(n: Int) -> Int:
+    return match n:
+        {name} if {name} > 1 -> {name}
+        {name} -> 0
+"#
+        );
+        assert_eq!(errors(&source), [], "{name}");
+    }
+}
