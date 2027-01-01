@@ -96,6 +96,20 @@ impl<'a> Parser<'a> {
             self.bump();
         }
 
+        if let TokKind::Ident(word) = self.peek() {
+            if let Some(write) = crate::another_language::statement(word, self.peek_ahead(1)) {
+                let (wrote, span) = (format!("`{word}`"), self.peek_span());
+                let reads_on = matches!(word.as_str(), "let" | "const" | "var" | "val" | "final" | "auto");
+                let told = crate::another_language::told(&wrote, write, span);
+                if !reads_on {
+                    return Err(told);
+                }
+                // Said once, and the rest of the line read as it is meant.
+                self.errors.push(told);
+                self.bump();
+            }
+        }
+
         match self.peek() {
             TokKind::Ident(word) if word == "browser"
                 && matches!(self.peek_ahead(1), TokKind::Ident(next) if next == "state") =>
@@ -325,7 +339,13 @@ impl<'a> Parser<'a> {
     fn parse_for_stmt(&mut self) -> Result<Stmt, ParseError> {
         let start = self.peek_span();
         self.bump(); // for
+        if matches!(self.peek(), TokKind::LParen) {
+            return Err(crate::another_language::told("brackets around what a `for` goes through", "`for n in [1, 2]:`", self.peek_span()));
+        }
         let (var_name, var_span) = self.expect_ident()?;
+        if matches!(self.peek(), TokKind::Comma) {
+            return Err(crate::another_language::told("two names in a `for`", "`for i in range(0, xs.length()):` counts, and `xs[i]` is the item", self.peek_span()));
+        }
         self.expect(TokKind::KwIn, "`in` in `for` loop")?;
         let iter = self.parse_expr()?;
         self.expect(TokKind::Colon, "`:` after `for` clause")?;

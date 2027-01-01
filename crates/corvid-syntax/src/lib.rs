@@ -2,6 +2,7 @@
 //!
 //! Produces AST from source text. See `ARCHITECTURE.md` §4.
 
+mod another_language;
 pub mod broken_declarations;
 pub mod coloured_words;
 pub mod errors;

@@ -54,6 +54,13 @@ impl<'a> Parser<'a> {
             });
         }
 
+        let name = &name_ident.name;
+        if matches!(self.peek(), TokKind::Question) {
+            return Err(crate::another_language::told(&format!("`{name}?`"), &format!("a value that may be absent is an `Option<{name}>`"), name_span.merge(self.peek_span())));
+        }
+        if matches!(self.peek(), TokKind::LBracket) && matches!(self.peek_ahead(1), TokKind::RBracket) {
+            return Err(crate::another_language::told(&format!("`{name}[]`"), &format!("a list is a `List<{name}>`"), name_span.merge(self.peek_span())));
+        }
         if !matches!(self.peek(), TokKind::Lt) {
             return Ok(TypeRef::Named {
                 name: name_ident,
