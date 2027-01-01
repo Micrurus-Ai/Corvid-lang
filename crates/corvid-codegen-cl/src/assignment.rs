@@ -53,14 +53,19 @@ pub fn native_indexed_assignment(
         };
         indices.push(index);
     }
-    // A compound operator on a list's item or a map's value that holds a
-    // `Decimal` or a time value calls the operator's runtime entry point
-    // on the value the slot holds.
-    let text_item = crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element));
-    if op.is_some() && !matches!(element, Type::Int | Type::Float) && !text_item {
+    // Text is added to text; neither carries sources the slot would lose.
+    let text = *element != Type::String || value.ty == Type::String;
+    if op.is_some() && !matches!(element, Type::Int | Type::Float) && !(combined_by_a_call(element) && text) {
         return None;
     }
     Some((*local_id, indices, value, element))
+}
+
+/// Whether a compound operator on a list's item or a map's value of this
+/// type calls the operator's runtime entry point on the value the slot
+/// holds: a `Decimal`, a time value, or text.
+pub(crate) fn combined_by_a_call(element: &corvid_types::Type) -> bool {
+    *element == corvid_types::Type::String || crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element))
 }
 
 /// How native code sorts `list.sort()` on this list: by the items' equality

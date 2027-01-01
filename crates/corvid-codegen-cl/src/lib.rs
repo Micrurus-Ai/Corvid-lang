@@ -81,6 +81,7 @@ mod regex_match_record;
 mod model_outputs_record;
 mod text_chunk_record;
 mod refused_record;
+mod mixed_place;
 mod scalar_compound;
 pub mod retyped_locals;
 pub use scalar_compound::{native_field_compound, native_scalar_compound};

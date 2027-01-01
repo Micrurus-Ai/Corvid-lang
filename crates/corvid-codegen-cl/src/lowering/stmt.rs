@@ -158,7 +158,7 @@ fn lower_stmt(
             hold_next(true);
             let slot = super::expr::checked_list_slot(builder, module, runtime, container, index, *span);
             hold_next(false);
-            if let Some(op) = op.filter(|_| crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element))) {
+            if let Some(op) = op.filter(|_| crate::assignment::combined_by_a_call(element)) {
                 // The slot's text is borrowed for the call; storing the
                 // result below releases it. A held index past the end
                 // gives a zeroed stand-in slot, which holds no text to
@@ -227,7 +227,7 @@ fn lower_stmt(
                     super::expr::set_runtime_may_hold(builder, module, runtime, false);
                 }
                 let old = builder.inst_results(call)[0];
-                if crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element)) {
+                if crate::assignment::combined_by_a_call(element) {
                     // The value is borrowed for the call, and the set
                     // below releases it. A held missing key reads 0, no
                     // text to call with: no call is made, and the held

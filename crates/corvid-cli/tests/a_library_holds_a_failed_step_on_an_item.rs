@@ -29,10 +29,41 @@ agent mapped(by: Int) -> String:
     totals: Map<String, Decimal> = {"ana": 79228162514264337593543950.335}
     totals["ana"] *= by.to_decimal()
     return totals["ana"].unwrap_or(0).to_string()
+
+type Bill:
+    rows: List<Int>
+    notes: List<String>
+
+pub extern "c"
+agent noted(at: Int) -> String:
+    words = ["a", "b"]
+    words[at] += "x" + at.to_string()
+    return words[at]
+
+pub extern "c"
+agent keyed(at: Int) -> String:
+    words: Map<Int, String> = {1: "a"}
+    words[at] += "x" + at.to_string()
+    return words[at].unwrap_or("")
+
+pub extern "c"
+agent through(at: Int) -> String:
+    bills = [Bill([1, 2], ["a", "b"])]
+    bills[0].notes[at] += "x" + at.to_string()
+    bills[0].rows[at] = 5
+    return bills[0].notes[at]
 "#;
 
-/// What each agent is called with: one that succeeds, one that fails.
-const CALLS: [(&str, i64, i64); 3] = [("split", 2, 0), ("listed", 2, 9_000_000_000_000_000_000), ("mapped", 2, 9_000_000_000_000_000_000)];
+/// What each agent is called with: one that succeeds, one that fails, and
+/// what `corvid run` says of the one that fails.
+const CALLS: [(&str, i64, i64, &str); 6] = [
+    ("split", 2, 0, "arithmetic error"),
+    ("listed", 2, 9_000_000_000_000_000_000, "arithmetic error"),
+    ("mapped", 2, 9_000_000_000_000_000_000, "arithmetic error"),
+    ("noted", 1, 9, "index 9 out of bounds"),
+    ("keyed", 1, 9, "9"),
+    ("through", 1, 9, "index 9 out of bounds"),
+];
 
 fn text(output: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
@@ -83,12 +114,11 @@ fn a_failed_step_on_an_item_is_the_calls_error_not_the_hosts_end() {
     std::fs::write(dir.path().join("corvid.toml"), "name = \"laps\"\nversion = \"0.1.0\"\n").unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
 
-    // The interpreter stops each failing call with an arithmetic error.
-    for (agent, _, failing) in CALLS {
+    for (agent, _, failing, said) in CALLS {
         let program = format!("{SOURCE}\nagent main() -> String:\n    return {agent}({failing})\n");
         std::fs::write(dir.path().join("src/main.cor"), program).unwrap();
         let ran = corvid(dir.path(), &["run", "src/main.cor", "--target", "interp"]);
-        assert!(!ran.status.success() && text(&ran).contains("arithmetic error"), "{agent}: {}", text(&ran));
+        assert!(!ran.status.success() && text(&ran).contains(said), "{agent}: {}", text(&ran));
     }
 
     std::fs::write(dir.path().join("src/main.cor"), SOURCE).unwrap();
@@ -96,7 +126,7 @@ fn a_failed_step_on_an_item_is_the_calls_error_not_the_hosts_end() {
     assert!(built.status.success(), "{}", text(&built));
     let path = dir.path().join("target").join("release").join(shared_library_name("main"));
     let library = unsafe { libloading::Library::new(&path) }.expect("load the library");
-    for (agent, works, failing) in CALLS {
+    for (agent, works, failing, _) in CALLS {
         let (status, answer) = called(&library, agent, failing);
         assert_eq!(status, CorvidCallStatus::RuntimeError, "{agent}({failing}) is the call's runtime error: {answer}");
         let (status, answer) = called(&library, agent, works);
