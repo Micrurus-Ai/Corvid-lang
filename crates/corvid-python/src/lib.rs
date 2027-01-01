@@ -466,11 +466,17 @@ fn typed_python_result(value: &Bound<'_, PyAny>) -> PyResult<Value> {
     let json: String = WRITER.get().expect("set above").bind(py).getattr("write")?.call1((value,))?.extract()?;
     // Python's encoder writes two things JSON's reader refuses: a whole
     // number past any range, and half of a character.
+    // Anything else it says is passed on.
     serde_json::from_str(&json).map_err(|error| {
-        pyo3::exceptions::PyValueError::new_err(if error.to_string().starts_with("number out of range") {
-            "the function returned a whole number too large for Corvid"
+        let said = error.to_string();
+        pyo3::exceptions::PyValueError::new_err(if said.starts_with("number out of range") {
+            "the function returned a whole number too large for Corvid".to_string()
+        } else if said.contains("surrogate") || said.contains("hex escape") {
+            "the function returned text that is not valid Unicode: it holds half of a character".to_string()
+        } else if said.starts_with("recursion limit exceeded") {
+            "the function returned lists or dicts nested more than 127 deep, which Corvid does not read".to_string()
         } else {
-            "the function returned text that is not valid Unicode: it holds half of a character"
+            format!("the function returned a value Corvid cannot read: {said}")
         })
     })
 }
