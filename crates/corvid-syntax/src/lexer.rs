@@ -445,6 +445,7 @@ impl<'a> Lexer<'a> {
             b'\\' => '\\',
             b'"' => '"',
             b'0' => '\0',
+            b'u' => return Some(self.consume_numbered_character(esc_start)),
             other => {
                 self.errors.push(LexError {
                     kind: LexErrorKind::InvalidEscape(other as char),
@@ -455,6 +456,36 @@ impl<'a> Lexer<'a> {
         };
         self.pos += 1;
         Some(ch)
+    }
+
+    /// The rest of `\u{a0}`: a character by its Unicode number, one to six
+    /// hexadecimal digits in braces. It is how a message shows a character
+    /// nobody can see, such as the no-break space of `12\u{a0}zł`, so what
+    /// it shows can be written. One that is no character is an error, and
+    /// is read as the replacement character so reading can go on.
+    fn consume_numbered_character(&mut self, esc_start: usize) -> char {
+        self.pos += 1; // the `u`
+        let rest = &self.src[self.pos..];
+        let digits = rest.strip_prefix('{').map(|inside| {
+            let length = inside.bytes().take_while(u8::is_ascii_hexdigit).count();
+            (&inside[..length], inside[length..].starts_with('}'))
+        });
+        let (read, found) = match digits {
+            Some((digits, true)) => {
+                let named = (1..=6).contains(&digits.len()).then(|| u32::from_str_radix(digits, 16).ok()).flatten().and_then(char::from_u32);
+                (digits.len() + 2, named)
+            }
+            Some((digits, false)) => (digits.len() + 1, None),
+            None => (0, None),
+        };
+        self.pos += read;
+        found.unwrap_or_else(|| {
+            self.errors.push(LexError {
+                kind: LexErrorKind::InvalidCharacterNumber(self.src[esc_start..self.pos].to_string()),
+                span: Span::new(esc_start, self.pos),
+            });
+            char::REPLACEMENT_CHARACTER
+        })
     }
 
     fn lex_ident_or_kw(&mut self) {
