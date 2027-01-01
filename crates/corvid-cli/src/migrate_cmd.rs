@@ -58,7 +58,7 @@ pub(crate) fn cmd_migrate(
     // A changed file already has its own refusal. Do not replay it.
     if !outcome.drifted {
         if let Some(reason) = corvid_runtime::tables::unplanned_sqlite(&migrations, schemas)? {
-            return Ok(outcome.refuse(&reason, details, state, &migrations, &migration_state));
+            return Ok(outcome.refuse(&request.for_its_program(&reason), details, state, &migrations, &migration_state));
         }
     }
     Ok(outcome.report(details, state, &migrations, &migration_state))

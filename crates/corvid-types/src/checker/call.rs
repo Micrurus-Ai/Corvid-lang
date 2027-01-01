@@ -1210,6 +1210,12 @@ impl<'a> Checker<'a> {
             }
             return ty;
         }
+        // `Shelf.find(7)`: not an operation of a stored table. Left to be
+        // checked as a value, the table's name was told it is a type, and
+        // to call a prompt that returns one.
+        if self.refuse_unknown_table_operation(target, method_name, args) {
+            return Type::Unknown;
+        }
         // 1. Typecheck the receiver and require a struct type. A
         // `Decimal` `/` is accepted here when the method rounds it (B06).
         let recv_ty = self.check_method_receiver(target, method_name);

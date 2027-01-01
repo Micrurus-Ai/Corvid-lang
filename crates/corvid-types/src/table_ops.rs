@@ -127,15 +127,36 @@ pub fn table_method_target<'a>(
     symbols: &SymbolTable,
     bindings: &HashMap<Span, Binding>,
 ) -> Option<(&'a TableDecl, TableOp)> {
+    let op = TableOp::from_name(method)?;
+    Some((table_named(receiver, file, symbols, bindings)?, op))
+}
+
+/// The table `receiver` names, whatever is asked of it.
+pub fn table_named<'a>(receiver: &Expr, file: &'a File, symbols: &SymbolTable, bindings: &HashMap<Span, Binding>) -> Option<&'a TableDecl> {
     let Expr::Ident { name, .. } = receiver else { return None };
     let Binding::Decl(id) = bindings.get(&name.span)? else { return None };
     let entry = symbols.get(*id);
-    if entry.kind != DeclKind::Type {
-        return None;
+    (entry.kind == DeclKind::Type).then(|| table_decl(file, entry.span)).flatten()
+}
+
+/// What `table` calls the operation `method` most likely means: a word
+/// another library uses for it, or the nearest name.
+pub fn meant_table_operation(table: &TableDecl, method: &str) -> Option<String> {
+    let new_row = if table.numbered_key().is_some() { "add" } else { "insert" };
+    // `Shelf.count()`: a stage of a query, which starts at the rows.
+    if QueryAggregate::from_name(method).is_some() || matches!(method, "order_by" | "descending" | "take") {
+        return Some(format!("all().{method}"));
     }
-    let op = TableOp::from_name(method)?;
-    let table = table_decl(file, entry.span)?;
-    Some((table, op))
+    let same = match method {
+        "find" | "find_by_id" | "find_one" | "fetch" | "read" | "by_id" | "lookup" => Some("get"),
+        "create" | "new" | "put" | "push" | "append" => Some(new_row),
+        "update" | "upsert" | "set" | "store" => Some("save"),
+        "remove" | "destroy" | "drop" => Some("delete"),
+        "filter" | "select" | "query" | "find_all" | "search" => Some("where"),
+        "list" | "rows" | "every" | "get_all" => Some("all"),
+        _ => return crate::errors::nearest_name(method, ["get", new_row, "save", "delete", "where", "all"]),
+    };
+    same.map(str::to_string)
 }
 
 /// A query over a table (B09 P2): `Shelf.where(fn (s) -> cond)` or
@@ -266,13 +287,7 @@ pub fn table_query_target<'a, 'e>(
         current = target;
     }
     let (root, root_args, table_name) = stages.pop()?;
-    let Expr::Ident { name, .. } = table_name else { return None };
-    let Binding::Decl(id) = bindings.get(&name.span)? else { return None };
-    let entry = symbols.get(*id);
-    if entry.kind != DeclKind::Type {
-        return None;
-    }
-    let table = table_decl(file, entry.span)?;
+    let table = table_named(table_name, file, symbols, bindings)?;
     let mut query = TableQuery { table, filter: None, order: None, descending: false, take: None, aggregate: None, nearest: None };
     let mut rank = 0;
     match (root, root_args) {

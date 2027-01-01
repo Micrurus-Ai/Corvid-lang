@@ -124,7 +124,7 @@ fn a_run_refuses_a_changed_column_no_migration_holds_alike_on_both_engines() {
     assert_ne!(changed, MIGRATED);
     std::fs::write(dir.path().join("main.cor"), changed).unwrap();
 
-    let sentence = "the program declares changes no migration holds yet: database `library`: table `Book`: column `kind` changes from a JSON-stored type to `String`, which does not convert every stored value exactly; add a new column, fill it from this one, then retire this one; change the declarations as directed, then run `corvid migrate plan`";
+    let sentence = "the program declares changes no migration holds yet: database `library`: table `Book`: column `kind` changes from a JSON-stored type to `String`, which does not convert every stored value exactly; add a new column, fill it from this one, then retire this one; change the declarations as directed, then run `corvid migrate plan main.cor`";
     let interpreted = run(dir.path(), "interp");
     assert_eq!(interpreted, (Some(1), String::new(), format!("error: `corvid run` did not start: {sentence}")), "the interpreter");
     assert_eq!(run(dir.path(), "native"), interpreted, "native code refuses as the interpreter does");
@@ -154,7 +154,7 @@ fn a_run_calls_an_absent_column_absent_alike_on_both_engines() {
     assert_ne!(renamed, MIGRATED);
     std::fs::write(dir.path().join("main.cor"), renamed).unwrap();
 
-    let sentence = "table `Book` of database `library` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`";
+    let sentence = "table `Book` of database `library` has no column `category` yet; run `corvid migrate plan main.cor`, review the migration it writes, then `corvid migrate up --program main.cor`";
     let interpreted = run(dir.path(), "interp");
     assert_eq!(interpreted, (Some(1), String::new(), format!("error: `corvid run` did not start: {sentence}")), "the interpreter");
     assert!(!interpreted.2.contains("Null"), "an absent column holds nothing to describe: {}", interpreted.2);
@@ -177,7 +177,7 @@ fn a_program_that_never_reads_its_table_still_starts_only_once_it_is_migrated() 
     assert_eq!(interpreted.0, Some(1), "{interpreted:?}");
     assert_eq!(interpreted.1, "", "nothing of the program ran");
     assert!(
-        interpreted.2.starts_with("error: `corvid run` did not start: table `Book` of database `library` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`\ndatabase `library` has no file at "),
+        interpreted.2.starts_with("error: `corvid run` did not start: table `Book` of database `library` does not exist yet; run `corvid migrate plan main.cor`, review the migration it writes, then `corvid migrate up --program main.cor`\ndatabase `library` has no file at "),
         "{}",
         interpreted.2
     );

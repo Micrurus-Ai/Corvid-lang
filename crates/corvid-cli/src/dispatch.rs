@@ -638,18 +638,18 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             }
             MigrateCommand::Rekey { program, dry_run, batch } => crate::migrate_rekey_cmd::cmd_migrate_rekey(&program, dry_run, batch),
             MigrateCommand::Status { dir, state, database, dry_run, details, program } => migrate_target::run(
-                MigrateRequest { action: "status", dir: &dir, down_dir: None, state: &state, dry_run, details },
+                MigrateRequest { action: "status", dir: &dir, down_dir: None, state: &state, dry_run, details, program: None },
                 database.as_deref(),
                 program.as_deref(),
             ),
             MigrateCommand::Up { dir, state, database, dry_run, details, program } => migrate_target::run(
-                MigrateRequest { action: "up", dir: &dir, down_dir: None, state: &state, dry_run, details },
+                MigrateRequest { action: "up", dir: &dir, down_dir: None, state: &state, dry_run, details, program: None },
                 database.as_deref(),
                 program.as_deref(),
             ),
             MigrateCommand::Down { dir, down_dir, state, database, dry_run, details, program } => migrate_target::run(
                 // `down` has no sentence yet (market readiness 61a), so it keeps its fields.
-                MigrateRequest { action: "down", dir: &dir, down_dir: Some(&down_dir), state: &state, dry_run, details },
+                MigrateRequest { action: "down", dir: &dir, down_dir: Some(&down_dir), state: &state, dry_run, details, program: None },
                 database.as_deref(),
                 program.as_deref(),
             ),
