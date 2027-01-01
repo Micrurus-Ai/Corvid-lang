@@ -191,6 +191,9 @@ pub enum LexErrorKind {
     /// A `\x` escape where `x` is not a known escape character.
     InvalidEscape(char),
 
+    /// A `\u` with no character's number in braces after it, as written.
+    InvalidCharacterNumber(String),
+
     /// A tab character was used for indentation.
     TabIndentation,
 
@@ -208,6 +211,12 @@ impl LexErrorKind {
     pub fn hint(&self) -> Option<String> {
         match self {
             Self::UnexpectedChar(found) => crate::another_language::mark(*found).map(str::to_string),
+            Self::InvalidEscape(_) => Some(
+                r#"a text has these: `\n` (a new line), `\t` (a tab), `\r`, `\"`, `\\` (a backslash), `\0`, and `\u{a0}` (any character by its Unicode number)"#.into(),
+            ),
+            Self::InvalidCharacterNumber(_) => Some(
+                r"write the character's Unicode number in braces, one to six digits of `0` to `9` and `a` to `f`: `\u{a0}` is a no-break space".into(),
+            ),
             Self::TabIndentation => Some("replace the tab with spaces to line up with the other lines in this block".into()),
             Self::InconsistentDedent { inner, outer, .. } => Some(format!(
                 "use {inner} spaces to stay in this block or {outer} to return to the block around it"
@@ -223,7 +232,7 @@ impl LexErrorKind {
         match self {
             Self::UnexpectedChar { .. } => "E0003",
             Self::UnterminatedString { .. } => "E0001",
-            Self::InvalidEscape { .. } => "E0004",
+            Self::InvalidEscape { .. } | Self::InvalidCharacterNumber { .. } => "E0004",
             Self::TabIndentation { .. } => "E0002",
             Self::InconsistentDedent { .. } => "E0005",
             Self::InvalidNumber { .. } => "E0006",
@@ -237,6 +246,7 @@ impl fmt::Display for LexErrorKind {
             Self::UnexpectedChar(c) => write!(f, "unexpected character `{c}`"),
             Self::UnterminatedString => write!(f, "unterminated string literal"),
             Self::InvalidEscape(c) => write!(f, "invalid escape sequence `\\{c}`"),
+            Self::InvalidCharacterNumber(written) => write!(f, "`{written}` is no character"),
             Self::TabIndentation => {
                 write!(f, "tab character used for indentation (use spaces)")
             }

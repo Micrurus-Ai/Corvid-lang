@@ -464,7 +464,21 @@ fn typed_python_result(value: &Bound<'_, PyAny>) -> PyResult<Value> {
         let _ = WRITER.set(writer.unbind());
     }
     let json: String = WRITER.get().expect("set above").bind(py).getattr("write")?.call1((value,))?.extract()?;
-    serde_json::from_str(&json).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    // Python's encoder writes two things JSON's reader refuses: a whole
+    // number past any range, and half of a character.
+    // Anything else it says is passed on.
+    serde_json::from_str(&json).map_err(|error| {
+        let said = error.to_string();
+        pyo3::exceptions::PyValueError::new_err(if said.starts_with("number out of range") {
+            "the function returned a whole number too large for Corvid".to_string()
+        } else if said.contains("surrogate") || said.contains("hex escape") {
+            "the function returned text that is not valid Unicode: it holds half of a character".to_string()
+        } else if said.starts_with("recursion limit exceeded") {
+            "the function returned lists or dicts nested more than 127 deep, which Corvid does not read".to_string()
+        } else {
+            format!("the function returned a value Corvid cannot read: {said}")
+        })
+    })
 }
 
 /// Writes what a function returned as JSON. An amount is written in plain
@@ -490,7 +504,14 @@ def other(value):
     raise TypeError(f"the function returned a value of Python's type `{kind}`, which Corvid cannot read{hints.get(kind, '')}")
 
 def write(value):
-    return json.dumps(value, allow_nan=False, default=other)
+    try:
+        return json.dumps(value, allow_nan=False, default=other)
+    except ValueError as error:
+        # Python's own words are about JSON, which the function's author
+        # never wrote.
+        if "JSON compliant" in str(error):
+            raise ValueError("the function returned a float that is not a number (NaN) or is infinite; check it first and return None, or raise an exception that says why") from None
+        raise
 "#;
 
 fn py_to_json(value: &Bound<'_, PyAny>) -> PyResult<Value> {

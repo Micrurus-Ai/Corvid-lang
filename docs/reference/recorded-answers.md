@@ -179,7 +179,7 @@ The built program reads the `corvid.toml` beside it and answers from the `answer
 
 A built library reads only the `corvid.toml` its host names with `CORVID_CONFIG`, so it answers from the `answers/` beside that file when the file says `answers = "recorded"`.
 
-A built program whose recordings were left behind refuses each question, naming the file it looked in. It never asks a live model instead. `CORVID_CONFIG` names a different `corvid.toml`; the recordings are then the `answers/` beside that file.
+A built program whose recordings were left behind refuses each question, naming the file it looked in, and a server says at start that the folder is not there. It never asks a live model instead. `CORVID_CONFIG` names a different `corvid.toml`; the recordings are then the `answers/` beside that file.
 
 **The folder beside the binary is a copy, made when you build.** A built program or server never reads the project's own `answers/` folder. So an answer you add to `answers/` after a build is not used by the built program until you do one of three things:
 

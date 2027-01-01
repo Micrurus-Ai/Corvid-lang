@@ -321,7 +321,7 @@ pub(crate) fn place_python_beside(source_path: &Path, ir: &corvid_ir::IrFile, bi
 /// Why the program cannot run as native code here: it imports Python and
 /// its `corvid.toml` declares no `[python] library`, in the words `corvid
 /// build` refuses it with. `None` when it imports no Python or declares one.
-pub(crate) fn undeclared_python(ir: &corvid_ir::IrFile, config: Option<&CorvidConfig>) -> Option<String> {
+pub fn undeclared_python(ir: &corvid_ir::IrFile, config: Option<&CorvidConfig>) -> Option<String> {
     if !ir.tools.iter().any(|tool| tool.python.is_some()) {
         return None;
     }
