@@ -12,7 +12,7 @@ agent main() -> Int:
 
 The name after `fn` is the Python function's own, so a function named like a word Corvid keeps for itself (`test`, `error`, `nothing`) cannot be imported as it is. Give it another name in the Python file, or add a line there that does: `check_stock = test`.
 
-Run `corvid run main.cor` with a Python-enabled CLI and a compatible Python installation. The example prints `6`. Direct imports run on the interpreter (`corvid run`, `corvid serve` and `corvid test`) and in a built program or built server (`corvid build`, `corvid build --target=server`), with the same answers, the same refusals and the same trace; see [Which Python a built program uses](#which-python-a-built-program-uses). Three builds still refuse a program that imports Python, by name: a library (`--target=cdylib` or `staticlib`), whose host calls it with no start of its own to check Python first; a call whose effects need approval, which runs on the interpreter until approval of a Python call moves into the runtime; and `--target=wasm`, because a browser has no Python to load. Install third-party modules on the deployment machine in the embedded interpreter's import path. Before the program does any work, `corvid run`, `corvid serve`, a built program and a built server check that Python, Corvid's Python plugin and every module the program imports (and every module its own Python files import at their top level) can be found, and refuse to start otherwise, naming what is missing and how to install it. The check runs none of the modules' code, and a replay skips it. Direct imports use synchronous Python functions. Values cross the boundary by copying, and Corvid checks the returned data against the declared type. A Python exception includes the function name and traceback. The import effect list applies to each member. Replay can supply the recorded result even when the module is absent. For an operation whose declared trust level requires approval, use the imported function's qualified name.
+Run `corvid run main.cor` with a Python-enabled CLI and a compatible Python installation. The example prints `6`. Direct imports run on the interpreter (`corvid run`, `corvid serve` and `corvid test`) and in a built program or built server (`corvid build`, `corvid build --target=server`), with the same answers, the same refusals and the same trace; see [Which Python a built program uses](#which-python-a-built-program-uses). A library (`--target=cdylib`) calls Python too, and checks it on its first call. Three builds still refuse a program that imports Python, by name: a static library (`--target=staticlib`), which has no file of its own to keep its Python files beside; a call whose effects need approval, which runs on the interpreter until approval of a Python call moves into the runtime; and `--target=wasm`, because a browser has no Python to load. Install third-party modules on the deployment machine in the embedded interpreter's import path. Before the program does any work, `corvid run`, `corvid serve`, a built program and a built server check that Python, Corvid's Python plugin and every module the program imports (and every module its own Python files import at their top level) can be found, and refuse to start otherwise, naming what is missing and how to install it. The check runs none of the modules' code, and a replay skips it. Direct imports use synchronous Python functions. Values cross the boundary by copying, and Corvid checks the returned data against the declared type. A Python exception includes the function name and traceback. The import effect list applies to each member. Replay can supply the recorded result even when the module is absent. For an operation whose declared trust level requires approval, use the imported function's qualified name.
 
 ```corvid interp
 effect reviewed:
@@ -193,12 +193,15 @@ The PyO3 bridge converts these types in both directions:
 | `List<T>` | `list` |
 | `Nothing` | `None` |
 | `Option<T>` | `Optional[T]` (None ↔ None) |
-| `type` (struct) | `dict` (or typed `dataclass` when the Python side declares one) |
+| `type` (a record) | `dict`, with a key for each field |
+| `choice` | `dict`, such as `{"tag": "variant", "type": "Style", "variant": "Rye", "fields": []}`. An option with no data may be returned as its name, `"Rye"` |
+
+A Python `dataclass` cannot be returned as a record yet: return `dataclasses.asdict(card)`. A record handed to Python is a `dict`, whatever the Python function's own annotation says.
 
 A `Decimal` is Python's own exact number, both ways, wherever it is: the
 value itself, a list's item, a map's value or a record's field.
 `cost * 2` is exact, and a function may return a `decimal.Decimal` or its
-text. Two things to know:
+text, but not an `int` or a `float`: write `Decimal(3)`. Two things to know:
 
 - Compare it with a number, not with text: `cost == "12"` is false in
   Python, with no error. Write `cost == 12`.

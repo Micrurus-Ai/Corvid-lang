@@ -794,6 +794,28 @@ Each built a small application with a page, a form, a model, an approval, a Pyth
 - [x] **1213. A built program refuses an assignment whose path goes through a list in a record,** `bill.rows[0] = 4`, and `+=` on a list's text item. Found 2026-12-31, measured on both engines: `corvid run` runs both. Why it matters: rule 21. *Done 2027-01-01.*
 - [x] **1211. Recorded answers refuse a prompt that sends an image.** `corvid test` and `CORVID_ANSWERS` key an answer by its text, and a picture is not in it, so the prompt is refused by name. Stronger: the key holds each picture's SHA-256. *Done 2027-01-01 (#1787).*
 
+### Found by the five AI testers on the nightly of 2027-01-01
+
+Five testers each built an application from the public pages alone: bookings for a repair café, quotes for a print shop, lost property at a station (in a real browser), a ferry kitchen's stock (on PostgreSQL) and a bread competition. All seven parts worked for all five. None found a record stored that should have been refused, an approval got round, or an answer that differed between `corvid serve` and a built server.
+
+Fixed from it, each in its own change: a "no" at the terminal ended a built program with "Illegal instruction"; `W0501` warned about an amount rounded as it says to; a text could not hold a character by its number; the messages for a `choice` written with bars, a Python file that does not parse, a missing Python plugin and `E0603`; a compiler warning about code Corvid wrote; and six pages.
+
+- [ ] **1227. A JSON field sent twice is refused under a label made from its name.** Three testers. `"label":"Visitor"` where the field is `shown as "Your name"`, as every other refusal of it says. `path` and `message` are right, and both servers answer alike. The refusal is made before any type is read, which is where the label is. Stronger: the decoder gives the label of each repeated key.
+- [ ] **1229. A built server takes a second longer than its limit when Python is the slow part.** With `timeout: 2s` and a Python call that sleeps for five, `corvid serve` answers `504` at 2.0 s and a built server at 3.0 s. The runner cannot stop itself inside Python, so the server waits its second of grace and stops it. Stronger: the person is answered at the limit, and the runner is stopped after.
+- [ ] **1231. What is said of a Python function's answer is worded for JSON.** Two testers. `3` for a `Decimal` is told "a Decimal is written as a string", where Python needs `Decimal(3)`; `2**70` is shown as `1.1805916207174113e+21`; a `Result`'s value is "at `ok`", a name nowhere in the program; and `NaN` is "not JSON compliant".
+- [ ] **1233. `corvid check` says nothing about a Python file that does not parse.** It is found when the program starts, and the message and every traceback name the build's copy, `target/cache/native/python/shop.py`, not the file to edit. Stronger: the check says it, and both name the project's file.
+- [ ] **1235. A `Decimal` with too many digits is told "Write an amount such as 12.50."** Fifty nines, or 29 places, are an amount. The refusal is right. Stronger: the sentence of the field's own rule, which `1.2345` gets.
+- [ ] **1237. What an approved request answered is shown to people as JSON.** The reviewer and the requester read `{"ok":"Rucksack was given back","tag":"ok"}`. An approved request that then returned an error has the status `approved`, and only that JSON says that nothing was done. Beside 889 and 1151.
+- [ ] **1239. `corvid check --native` does not say that the `[python]` line is missing.** It finds "nothing in this program that it cannot run", and the build then refuses, naming the line to add.
+- [ ] **1241. A form refuses `12,5`.** People in Poland and Brazil type a comma, on a page that shows them `12,50 zł`. Stronger: a form reads an amount as the page's language writes it; a proposal first, since `1,234` is two different amounts.
+- [ ] **1243. An option of a `choice` has no name for people.** Two testers. A form offers `BusinessCards`, and a refusal lists it. A field has `shown as`. Stronger: an option takes it too.
+- [ ] **1245. A built server whose `answers/` folder is missing starts as if it were there.** It says that models are answered from it, and each question then has no answer. Stronger: it refuses to start, naming the folder.
+- [ ] **1247. A request whose own numbers changed while it waited is told that it would do its work twice.** An average worked out by a `pure` Python function was different when the reviewer approved, and the answer spoke of calling `average` "a second time". It is refused safely. Stronger: a pure call is made again, and the reviewer is shown the new value. Beside 1163.
+- [ ] **1249. A posted form that is not UTF-8 names no field and does not come back.** It says "the decoded bytes are not UTF-8 text (byte 0 starts an invalid sequence)".
+- [ ] **1251. A query cannot compare two columns.** `Stock.where(s -> s.on_hand <= s.low_at)` is refused; the same test in `filter` reads every row.
+
+Met again, and already listed: the first server build takes seven to eight minutes (883), a program cannot refuse a field in its own words (1169), a reviewer is shown a call and not a sentence (889), `not_blank` takes text nobody can see (#1611), and a test cannot reach a PostgreSQL table.
+
 ### Found by the Windows run of the command line's tests (2026-12-28)
 
 The nightly run had failed since 2026-12-25 and nobody saw. Eight of its failures were a built program writing `\r\n` for `\n` (#1538).

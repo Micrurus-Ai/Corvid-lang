@@ -21,11 +21,10 @@ escalates at runtime) derives no requirement. The `trust:` dimension
 additionally feeds `@trust(...)` constraints and runtime approval
 routing.
 
-When you run a program with `corvid run --target interpreter`, the prompt
+When you run a program, with `corvid run` or as a built program, the prompt
 shows the active action's `@approval` risk, including when a helper asks
 for approval. Outside that policy it says `risk: not declared`. The
 prompt never infers a risk from the label or the size of an argument.
-Native calls currently pass only the label and arguments to the prompt.
 
 ## The shape
 
@@ -228,8 +227,10 @@ One form is narrowed for now: methods that change a list in place
 
 ## At runtime
 
-`approve` is compile-time only. There is no runtime `approve` machinery
-to bypass — the binary either carries the proof or it doesn't.
+The compiler's check leaves nothing to switch off when the program runs:
+a program in which a dangerous call has no `approve` before it does not
+compile. Whether a person is asked is decided when the program runs, and
+the next section is about that.
 
 ## A person approves it: approval on a route
 

@@ -74,7 +74,7 @@ A check that runs before every release reads this page and fails when a row name
 
 ## What this means for an application like the starter board
 
-`corvid new board` gives you a task board with sign-in, a database table, drag and drop, and an assistant that plans and moves cards. Every part of it is in the rows marked **Works**, and all of it is written in one Corvid file. It runs with `corvid serve`. It cannot be built into a native program yet: native code refuses a `match` arm that saves a table row (`Card.save(...)` in `move_card`).
+`corvid new board` gives you a task board with sign-in, a database table, drag and drop, and an assistant that plans and moves cards. Every part of it is in the rows marked **Works**, and all of it is written in one Corvid file. It runs with `corvid serve`, and `corvid build src/main.cor --target server` builds it into a server of its own.
 
 **Which models the board's assistant was checked with.** On 2026-12-15 the board was used through `corvid serve` with ten messages (plan a goal, add a card, move one card, move several in one sentence, a question, a thank-you), once per model:
 
