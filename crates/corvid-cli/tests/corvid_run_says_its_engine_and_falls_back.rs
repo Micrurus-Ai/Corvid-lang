@@ -93,3 +93,24 @@ fn check_native_lists_what_native_code_cannot_run_and_plain_check_does_not() {
     let nothing = corvid(dir.path(), &["check", "main.cor", "--native"]);
     assert_eq!(printed(&nothing).lines().last(), Some("native code: nothing found in this program that it cannot run"), "{}", printed(&nothing));
 }
+
+/// A program that imports Python builds once `corvid.toml` says which
+/// Python it uses, which the check says and the build used to say last.
+#[test]
+fn check_native_says_that_the_python_line_is_missing() {
+    let dir = project("import python \"math\" as math effects: pure:
+    fn sqrt(x: Float) -> Float
+
+agent main() -> Float:
+    return math.sqrt(4.0)
+");
+    let missing = corvid(dir.path(), &["check", "main.cor", "--native"]);
+    let last = printed(&missing).lines().last().unwrap_or_default().to_string();
+    assert!(last.starts_with("native code can run this program once `corvid.toml` says which Python it uses. Python library required") && last.contains("`library = \"found\"`"), "{last}");
+
+    std::fs::write(dir.path().join("corvid.toml"), "[python]
+library = \"found\"
+").unwrap();
+    let declared = corvid(dir.path(), &["check", "main.cor", "--native"]);
+    assert_eq!(printed(&declared).lines().last(), Some("native code: nothing found in this program that it cannot run"), "{}", printed(&declared));
+}
