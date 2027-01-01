@@ -110,6 +110,9 @@ pub enum TypeErrorKind {
     /// A type name used where a value was expected.
     /// E.g. `x = String` or `greet(Int)`.
     TypeAsValue { name: String },
+    /// A table's name where a value goes, as in `for b in Book:`. Its rows
+    /// are read by asking it for them.
+    TableAsValue { name: String },
     /// `Color.Blue` or `Color.Shade(3)`: a variant written through its
     /// type's name. A variant is written on its own; `write` is the form.
     VariantThroughItsType { type_name: String, variant: String, write: String },
@@ -1066,6 +1069,7 @@ impl TypeErrorKind {
             Self::InvalidQualifiedApproval { .. } => "E0102",
             Self::NotAStruct { .. } => "E0204",
             Self::TypeAsValue { .. } => "E0205",
+            Self::TableAsValue { .. } => "E0620",
             Self::VariantThroughItsType { .. } => "E0265",
             Self::ModuleHasNoVariant { .. } => "E0266",
             Self::NoJsonForm { .. } => "E0407",
@@ -1332,6 +1336,9 @@ impl TypeErrorKind {
                     format!("type mismatch in {context}: expected `{expected}`, got `{got}`")
                 }
             }
+            Self::UnknownField { struct_name, field, .. } if struct_name == super::ROUTE_ADDRESS => {
+                format!("`{field}` is not in {struct_name}")
+            }
             Self::UnknownField { struct_name, field, .. } => {
                 format!("no field named `{field}` on type `{struct_name}`")
             }
@@ -1345,6 +1352,7 @@ impl TypeErrorKind {
             Self::TypeAsValue { name } => {
                 format!("`{name}` is a type, not a value")
             }
+            Self::TableAsValue { name } => format!("`{name}` is a table, and its rows are not read by its name alone"),
             Self::VariantThroughItsType { type_name, variant, write } => {
                 format!("`{type_name}.{variant}` is not how a variant is written: write `{write}`")
             }
@@ -2212,6 +2220,9 @@ impl TypeErrorKind {
                 "currencies are ISO 4217 codes such as `USD` and `EUR`, and locales are BCP 47 tags such as `en-US` and `de-DE`; for values chosen at run time, use `parse_currency()` or `parse_locale()`".into(),
             ),
             Self::UnknownField { nearest: Some(nearest), .. } => Some(format!("did you mean `{nearest}`?")),
+            Self::UnknownField { struct_name, field, .. } if struct_name == super::ROUTE_ADDRESS => {
+                Some(format!("an address names a value in braces: `\"/.../{{{field}}}\"`"))
+            }
             Self::UnknownField { struct_name, field, nearest: None } => Some(format!(
                 "check the declaration of `{struct_name}` for the correct field name (you wrote `{field}`)"
             )),
@@ -2222,9 +2233,16 @@ impl TypeErrorKind {
             Self::NotCallable { .. } => Some(
                 "only tools, agents, prompts, and imported functions can be called".into(),
             ),
+            Self::NotAStruct { got } if got.starts_with("Option<") => Some(
+                "there may be nothing in it, so open it first: `match found:` with an arm for `Some(value)` and one for `None`".into(),
+            ),
+            Self::NotAStruct { got } if ["List<", "Map<", "String"].iter().any(|kind| got.starts_with(kind)) => {
+                Some("what it can do is called with brackets, as in `xs.length()`".into())
+            }
             Self::NotAStruct { .. } => {
                 Some("use `.field` only on values of a user-declared `type`".into())
             }
+            Self::TableAsValue { name } => Some(format!("write `{name}.all()` for every row, or `{name}.where(row -> ...)` for some")),
             Self::NoJsonForm { hint, .. } => Some(hint.clone()),
             Self::RetiredJsonDecoderTool { replacement, .. } => Some(replacement.clone()),
             Self::RuleCannotBeAsked { hint, .. } => Some(hint.clone()),

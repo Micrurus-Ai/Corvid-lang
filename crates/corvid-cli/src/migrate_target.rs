@@ -20,6 +20,20 @@ pub(crate) struct MigrateRequest<'a> {
     pub dry_run: bool,
     /// Print the fields after the sentence (`--details`).
     pub details: bool,
+    /// The program `--program` names, which a refusal that says to plan
+    /// says it for.
+    pub program: Option<&'a Path>,
+}
+
+impl MigrateRequest<'_> {
+    /// `reason` with its `corvid migrate` commands written for the program
+    /// this command was given.
+    pub(crate) fn for_its_program(&self, reason: &str) -> String {
+        match self.program {
+            Some(program) => corvid_driver::tables_at_start::with_commands_for(reason, program),
+            None => reason.to_string(),
+        }
+    }
 }
 
 /// The SQLite file a program with no `database` block keeps its stores
@@ -27,6 +41,7 @@ pub(crate) struct MigrateRequest<'a> {
 const DEFAULT_DATABASE: &str = "target/corvid.sqlite";
 
 pub(crate) fn run(request: MigrateRequest<'_>, database: Option<&Path>, program: Option<&Path>) -> Result<u8> {
+    let request = MigrateRequest { program, ..request };
     // Neither named: inside a project whose program declares a database,
     // that is the one meant. `corvid migrate up` used to run against the
     // default file there, find no migrations and report success, while
@@ -126,7 +141,7 @@ fn run_declared(request: &MigrateRequest<'_>, declared: &corvid_driver::Declared
                     request.dry_run,
                     request.details,
                 ),
-                None => migrate_postgres::cmd_migrate(request.action, request.dir, request.state, &label, &mut client, request.dry_run, request.details, schemas),
+                None => migrate_postgres::cmd_migrate(request, &label, &mut client, schemas),
             }
         }
     }

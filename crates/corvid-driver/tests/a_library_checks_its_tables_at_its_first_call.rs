@@ -45,15 +45,17 @@ fn project(source: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
 }
 
 /// What `corvid run` says before it runs the program in `dir`, with its
-/// own name taken out.
+/// own name taken out, and the program it names in the commands it gives: a
+/// library has no source to name, and says the rest in the same words.
 fn corvid_run_refusal(source: &str, path: &Path) -> Option<String> {
     let ir = corvid_driver::compile_to_ir_with_config_at_path(source, path, None).unwrap_or_else(|d| panic!("{d:#?}"));
     // `corvid run` asks on a runtime of its own, from outside any other.
+    let named = path.display().to_string();
     let (source, path) = (source.to_string(), path.to_path_buf());
     std::thread::spawn(move || corvid_driver::tables_at_start::refusal_before_a_run("corvid run", &ir, &source, &path))
         .join()
         .expect("`corvid run`'s check")
-        .map(|refusal| refusal.replace("`corvid run`", "`<name>`"))
+        .map(|refusal| refusal.replace("`corvid run`", "`<name>`").replace(&format!(" --program {named}`"), "`").replace(&format!(" {named}`"), "`"))
 }
 
 /// `corvid_call_agent(agent, args)`: its status and result text.
@@ -99,6 +101,9 @@ fn refused(library: &Path, text: Option<String>) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_library_whose_table_is_missing_refuses_each_call_until_its_host_migrates() {
     let _held = WORKING_DIRECTORY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The test before this one left in a directory that is gone with it, and
+    // a linker may ask where it is.
+    std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).expect("a directory that stays");
     let database = TestDatabase::sqlite();
     let source = program(&database.settings());
     let (dir, path, library) = project(&source);
@@ -130,6 +135,9 @@ async fn a_library_whose_table_is_missing_refuses_each_call_until_its_host_migra
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_library_whose_tables_no_migration_holds_refuses_as_corvid_run_does() {
     let _held = WORKING_DIRECTORY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The test before this one left in a directory that is gone with it, and
+    // a linker may ask where it is.
+    std::env::set_current_dir(env!("CARGO_MANIFEST_DIR")).expect("a directory that stays");
     let database = TestDatabase::sqlite();
     let source = program(&database.settings());
     let (dir, path, library) = project(&source);

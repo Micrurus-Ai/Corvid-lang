@@ -532,7 +532,7 @@ impl<'a> super::Checker<'a> {
                 let ret_fits = matches!(**ret, Type::Unknown) || ret.untainted().is_assignable_to(&Type::String);
                 if !param_fits || !ret_fits {
                     let problem = format!(
-                        "`rerank` takes a function from each `{}` to the text it scores, such as `fn (c) -> c.text`",
+                        "`rerank` takes a function from each `{}` to the text it scores, such as `c -> c.text`",
                         self.type_name(&scored)
                     );
                     self.errors.push(TypeError::new(mismatch(problem), text.span()));
@@ -540,7 +540,7 @@ impl<'a> super::Checker<'a> {
             }
             Type::Unknown => {}
             _ => {
-                let problem = "`rerank` takes a function from each item to the text it scores, such as `fn (c) -> c.text`".to_string();
+                let problem = "`rerank` takes a function from each item to the text it scores, such as `c -> c.text`".to_string();
                 self.errors.push(TypeError::new(mismatch(problem), text.span()));
             }
         }

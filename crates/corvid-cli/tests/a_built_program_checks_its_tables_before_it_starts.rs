@@ -91,7 +91,10 @@ fn what_run_refuses_with(dir: &Path) -> String {
     let (status, out, err) = run(dir);
     assert_eq!((status, out.as_str()), (Some(1), ""), "corvid run refuses before it runs: {err}");
     let prefix = "error: `corvid run` did not start: ";
-    err.strip_prefix(prefix).unwrap_or_else(|| panic!("corvid run did not refuse by name: {err}")).to_string()
+    // `corvid run` names the program in the commands it gives; a built
+    // program has no source to name, and says the rest in the same words.
+    let said = err.strip_prefix(prefix).unwrap_or_else(|| panic!("corvid run did not refuse by name: {err}"));
+    said.replace(" --program main.cor`", "`").replace(" main.cor`", "`")
 }
 
 /// A column's type changed in the source and no migration holds the

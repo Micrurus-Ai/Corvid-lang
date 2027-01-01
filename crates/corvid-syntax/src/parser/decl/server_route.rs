@@ -25,6 +25,7 @@ impl<'a> Parser<'a> {
             });
         }
         self.bump(); // Indent
+        let line_depth = self.block_depth();
 
         let mut routes = Vec::new();
         let mut runs_kept: Option<corvid_ast::RunRetention> = None;
@@ -199,6 +200,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            let route_start = self.pos;
             let parsed = if self.peek_ident_is("live") {
                 self.parse_live_decl()
             } else {
@@ -207,8 +209,10 @@ impl<'a> Parser<'a> {
             match parsed {
                 Ok(route) => routes.push(route),
                 Err(e) => {
+                    // Its body goes with it: read as lines of the server,
+                    // each was told it is not a `route`.
                     self.errors.push(e);
-                    self.sync_to_statement_boundary();
+                    self.sync_to_line_at_depth(line_depth, route_start);
                 }
             }
         }

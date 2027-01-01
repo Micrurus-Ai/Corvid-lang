@@ -274,6 +274,9 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_field(&mut self) -> Result<Field, ParseError> {
         let field = self.parse_field_before_newline()?;
+        if matches!(self.peek(), TokKind::Assign) {
+            return Err(crate::another_language::told("a value for a field to have when none is given", "each value is given where the record is made, and `Option<Int>` is the type of one that may be `None`", self.peek_span()));
+        }
         self.expect_newline()?;
         Ok(field)
     }
