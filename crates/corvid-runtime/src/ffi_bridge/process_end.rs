@@ -26,6 +26,8 @@
 //! with the status the ending thread chose, and the exit never waits for
 //! ever on a thread it held.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};

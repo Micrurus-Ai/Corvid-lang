@@ -1,6 +1,8 @@
 //! `list.sort()` in native code: the list's slots put in order where the
 //! list is, by [`crate::list_order`], the order the interpreter uses.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::native_scalar::slot_string;
 use corvid_abi::equality::EqualityLayout as Layout;
 
