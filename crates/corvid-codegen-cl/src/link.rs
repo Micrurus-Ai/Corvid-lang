@@ -137,6 +137,9 @@ pub fn link_binary(
         }
     }
 
+    // Last, so a build that cannot link, with no compiler or no runtime
+    // archive, leaves the program built before as it was.
+    crate::replaced_program::make_way_for(output_path).map_err(CodegenError::io)?;
     let output = cmd
         .output()
         .map_err(|e| crate::host_compiler::spawn_error("linker", path_to_cc, e))?;
