@@ -552,6 +552,7 @@ fn typecheck_knowing_quiet_agents(
     c.check_response_boundaries(file);
     c.check_ranked_boundaries(file);
     c.check_embedding_columns(file);
+    c.check_braces_in_texts(&resolved.braced_texts);
 
     Checked {
         types: c.types,
@@ -1777,6 +1778,7 @@ mod ranked_boundaries;
 mod response_boundaries;
 mod currency;
 mod page_language;
+mod braces_in_texts;
 mod request_timeout;
 pub use request_timeout::MAX_REQUEST_TIMEOUT_SECS;
 pub(crate) mod variant_status;
