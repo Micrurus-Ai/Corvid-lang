@@ -159,6 +159,39 @@ fn a_local_has_what_every_value_written_to_it_can_have() {
     not_known("agent main(amounts: List<Decimal>) -> String:\n    shown = \"\"\n    for a in amounts:\n        shown = shown + a.format_currency(\"USD\", \"en-US\")\n    return shown\n");
 }
 
+/// What a route reads from its request is one value for the whole body, so
+/// the line the warning itself says to write is not warned about there.
+#[test]
+fn a_requests_currency_fits_an_amount_rounded_to_its_own_places() {
+    let route = |line: &str| {
+        format!(
+            "type Asked:
+    amount: Decimal
+    currency: Currency
+    other: Currency
+
+traces: none
+
+server shop:
+    timeout: 30s
+    route GET \"/shown\" query Asked -> json String:
+        return {line}
+    route POST \"/shown\" body Asked -> json String:
+        return {}
+",
+            line.replace("query.", "body.")
+        )
+    };
+    fits(&route("query.amount.round_half_even(query.currency.minor_digits()).format_currency(query.currency, \"pl-PL\")"));
+    for line in [
+        "query.amount.format_currency(query.currency, \"pl-PL\")",
+        "query.amount.round_half_even(query.other.minor_digits()).format_currency(query.currency, \"pl-PL\")",
+    ] {
+        let (never, unbounded) = said(&route(line));
+        assert!(never.is_empty() && unbounded.len() == 2, "{line}: {never:?} {unbounded:?}");
+    }
+}
+
 #[test]
 fn a_currency_chosen_at_run_time_fits_an_amount_rounded_to_its_own_places() {
     fits("agent main(i: Invoice, currency: Currency) -> String:\n    return i.loose.round_half_even(currency.minor_digits()).format_currency(currency, \"en-US\")\n");
@@ -355,4 +388,13 @@ fn a_total_of_many_named_amounts_is_checked_quickly() {
     };
     let (few, many) = (took(2_000), took(20_000));
     assert!(many < few * 40 + std::time::Duration::from_secs(1), "ten times the amounts took {many:?} against {few:?}");
+}
+
+/// A loop's variable may have the name of a request's value, and holds
+/// another currency on each pass: the amount kept from the pass before was
+/// rounded to another currency's places.
+#[test]
+fn a_loop_variable_named_as_a_requests_value_is_not_one_value() {
+    let source = "type Asked:\n    amount: Decimal\n    currency: Currency\n\ntype Basket:\n    items: List<Asked>\n\ntraces: none\n\nserver shop:\n    timeout: 30s\n    route POST \"/shown\" body Basket -> json String:\n        shown = \"\"\n        kept: Decimal = 0\n        for body in body.items:\n            shown = kept.format_currency(body.currency, \"en-US\")\n            kept = body.amount.round_half_even(body.currency.minor_digits())\n        return shown\n";
+    assert_eq!(not_known(source), [(Some("kept".to_string()), "body.currency".to_string())]);
 }
