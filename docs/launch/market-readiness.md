@@ -814,6 +814,7 @@ Fixed from it, each in its own change: a "no" at the terminal ended a built prog
 - [ ] **1247. A request whose own numbers changed while it waited is told that it would do its work twice.** An average worked out by a `pure` Python function was different when the reviewer approved, and the answer spoke of calling `average` "a second time". It is refused safely. Stronger: a pure call is made again, and the reviewer is shown the new value. Beside 1163.
 - [ ] **1249. A posted form that is not UTF-8 names no field and does not come back.** It says "the decoded bytes are not UTF-8 text (byte 0 starts an invalid sequence)".
 - [ ] **1251. A query cannot compare two columns.** `Stock.where(s -> s.on_hand <= s.low_at)` is refused; the same test in `filter` reads every row.
+- [ ] **1253. A source file or a `corvid.toml` saved as UTF-16 is told in the library's words.** Found 2027-01-01, following the first-application chapter on Windows, where `>` in Windows PowerShell saves that way: "stream did not contain valid UTF-8". Recorded answers say what it is and how to save it. Stronger: every file an author writes is read by one function that says so.
 
 Met again, and already listed: the first server build takes seven to eight minutes (883), a program cannot refuse a field in its own words (1169), a reviewer is shown a call and not a sentence (889), `not_blank` takes text nobody can see (#1611), and a test cannot reach a PostgreSQL table.
 
