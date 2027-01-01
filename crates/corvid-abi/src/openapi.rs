@@ -182,6 +182,7 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
             }));
             operation.insert("x-corvid-verified".into(), json!(verified));
         }
+        add_page_statuses(&mut responses, &route.page_statuses);
         add_time_limit(&mut operation, &mut responses, route.timeout_secs);
         operation.insert("responses".into(), Value::Object(responses));
 
@@ -383,6 +384,25 @@ fn sample_input_refusals() -> Vec<Value> {
     .into_iter()
     .map(|(code, refused)| RefusedInput::new(code, refused).expect("one refused value").to_json())
     .collect()
+}
+
+/// The other statuses a route that answers a page gives: a refusal with the
+/// page that says why, and `303` with the address the browser goes to. A
+/// status the document already has keeps what it says and gains the page.
+fn add_page_statuses(responses: &mut Map<String, Value>, statuses: &[u16]) {
+    for status in statuses {
+        let moves_on = *status == crate::page_answers::MOVED_ON;
+        let description = if moves_on { "The browser goes on to the address in `Location`." } else { "The program refused, and the page says why." };
+        let response = responses.entry(status.to_string()).or_insert_with(|| json!({}));
+        response["description"] = match response["description"].as_str() {
+            Some(declared) => json!(format!("{declared} Or: {description}")),
+            None => json!(description),
+        };
+        response["content"]["text/html"] = json!({ "schema": { "type": "string" } });
+        if moves_on {
+            response["headers"]["Location"] = json!({ "description": "Where the browser goes.", "schema": { "type": "string" } });
+        }
+    }
 }
 
 /// A request's declared limit (`timeout:`): `x-corvid-timeout-seconds` on
@@ -1028,6 +1048,7 @@ mod tests {
                 returned_error_status: None,
                 returned_error_status_by_case: None,
                 response_media_type: None,
+                page_statuses: vec![],
                 requires: vec!["issue_refund".into()],
                 pagination: None,
                 policy: None,
@@ -1324,6 +1345,7 @@ action look(id: Int) -> Int requires anyone:
             returned_error_status: None,
             returned_error_status_by_case: None,
             response_media_type: None,
+            page_statuses: vec![],
             requires: vec![],
             pagination: None,
             policy: None,
@@ -1363,6 +1385,7 @@ action look(id: Int) -> Int requires anyone:
             returned_error_status: None,
             returned_error_status_by_case: None,
             response_media_type: None,
+            page_statuses: vec![],
             requires: vec![],
             pagination: None,
             policy: None,
@@ -1408,6 +1431,7 @@ action look(id: Int) -> Int requires anyone:
             returned_error_status: None,
             returned_error_status_by_case: None,
             response_media_type: None,
+            page_statuses: vec![],
             requires: vec![],
             pagination: Some(Pagination {
                 style: PaginationStyle::Cursor,
@@ -1488,6 +1512,7 @@ action look(id: Int) -> Int requires anyone:
             returned_error_status: None,
             returned_error_status_by_case: None,
             response_media_type: None,
+            page_statuses: vec![],
             requires: vec![],
             pagination: None,
             policy: Some(ContractRoutePolicy {

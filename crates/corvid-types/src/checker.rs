@@ -128,6 +128,14 @@ pub struct ImportedCallTarget {
     pub kind: ImportedCallKind,
 }
 
+impl ImportedCallTarget {
+    /// Whether this is `std:ui`'s `redirect_page`, the page both servers
+    /// answer with `303`, whatever name the import gives it.
+    pub fn is_redirect_page(&self) -> bool {
+        self.name == "redirect_page" && import_call::is_std_ui(std::path::Path::new(&self.module_path))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportedCallKind {
     Type,
