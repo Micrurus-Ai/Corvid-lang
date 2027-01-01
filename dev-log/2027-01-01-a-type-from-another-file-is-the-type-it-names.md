@@ -16,3 +16,5 @@ Readiness item 715 listed seven places that ask "is this a record?" and know onl
 
 **Left:** the arms for the other spelling in readers of the lowered program. They do nothing now and can go as each file is next changed; `imported_record.rs` is one.
 
+
+**Tested.** On Linux: one server, with its types in its own file and imported, on `corvid serve` and as a built server, gives the same status from a route and from an action and draws the same page; a row an imported file cannot draw is marked on both engines; the tests of lowering, the interpreter, the driver's library, generated forms, the contract and WebAssembly. Each fault was seen first on the build of 31 December. **Not tested:** a connector's `on failure` and a tool's grounded record with an imported type, which were read and not run: the checker refuses the first (1215), and no program was found that reaches the second.
