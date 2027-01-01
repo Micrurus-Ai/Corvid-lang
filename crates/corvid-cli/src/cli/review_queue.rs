@@ -5,17 +5,12 @@ use std::path::PathBuf;
 pub enum ReviewQueueCommand {
     /// List human-review queue records from a JSONL input file.
     ///
-    /// The runtime exposes review-queue records at
-    /// `corvid_runtime::review_queue`; a backend operator captures
-    /// the pending queue as JSONL (one `ReviewQueueRecord` per
-    /// line) and this command renders it.
+    /// Each line of the file is one item that waits for a person, as JSON.
     ///
-    /// `--rank=cost-of-being-wrong` sorts records by their
-    /// `cost_of_being_wrong` field, descending, so the highest-cost
-    /// pending review surfaces at the top — the policy named in
-    /// the `review_queue.cost_of_being_wrong_ranking` registry row.
+    /// `--rank=cost-of-being-wrong` puts the records whose mistakes cost
+    /// most first, by their `cost_of_being_wrong`.
     List {
-        /// Path to a JSONL file of `ReviewQueueRecord` objects. Pass
+        /// The file, one record as JSON on each line. Pass
         /// `-` to read from stdin.
         #[arg(long, value_name = "PATH")]
         records: PathBuf,

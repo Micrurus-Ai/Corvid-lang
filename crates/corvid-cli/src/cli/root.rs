@@ -385,16 +385,16 @@ pub enum Command {
     /// `corvid test --only refund` runs the tests with `refund` in
     /// their name.
     ///
-    /// Older verification targets, in place of a file:
-    ///   `dimensions`    algebraic-law proptest over every custom dimension
-    ///                   declared in corvid.toml
-    ///   `spec`          recompile every .cor example in docs/internals/effect-spec/
-    ///                   against the current toolchain; with --meta, run the
-    ///                   self-verifying verification harness
-    ///   `rewrites`      preserved-semantics rewrite fuzzing; failures name
-    ///                   the rewrite rule and algebraic law that drifted
-    ///   `adversarial`   LLM-driven bypass generation against the effect
-    ///                   checker
+    /// Checks of Corvid itself, in place of a file:
+    ///   `dimensions`    whether each effect you declared in corvid.toml
+    ///                   combines by the rules it names, tried on random values
+    ///   `spec`          whether each example of the effect specification
+    ///                   compiles; with --meta, whether that check notices a
+    ///                   mistake put there on purpose
+    ///   `rewrites`      whether rewriting a program without changing what it
+    ///                   does leaves its effects as they were
+    ///   `adversarial`   ask a model for programs that try to get past the
+    ///                   effect checker
     ///
     /// Passing a `.cor` file runs its `test` declarations.
     Test {
@@ -433,29 +433,22 @@ pub enum Command {
         /// with. Commit it with the change that moved the scores.
         #[arg(long)]
         update_baseline: bool,
-        /// Use recorded production runs as the test suite. Replay every `.jsonl`
-        /// in `<DIR>` against the current code and report any
-        /// behavior drift. Requires `--from-traces-source <FILE>`.
+        /// Use recorded runs as the test suite: replay every `.jsonl` in
+        /// `<DIR>` against the program as it is now, and report what
+        /// changed.
         #[arg(long, value_name = "DIR")]
         from_traces: Option<PathBuf>,
-        /// For `--from-traces`: path to the Corvid source the
-        /// traces were recorded against. Required today; becomes
-        /// optional once `SchemaHeader.source_path` is populated
-        /// at record time.
+        /// For `--from-traces`: the program to replay the traces against.
+        /// Without it each trace's own is used: a trace made by
+        /// `corvid run` or `corvid serve` names its program.
         #[arg(long, value_name = "FILE", requires = "from_traces")]
         from_traces_source: Option<PathBuf>,
-        /// For `--from-traces`: differential replay against a
-        /// different model. When
-        /// present, every trace's recorded LLM results are compared
-        /// against this model's live output; divergences surface in
-        /// the regression report.
+        /// For `--from-traces`: ask this model each recorded question, and
+        /// report where its answers differ from the recorded ones.
         #[arg(long, value_name = "ID", requires = "from_traces")]
         replay_model: Option<String>,
-        /// For `--from-traces`: only include traces that hit a
-        /// `@dangerous` tool. The Corvid approve-before-dangerous
-        /// guarantee means traces with an `ApprovalRequest` event
-        /// are exactly the dangerous-tool traces; no separate
-        /// annotation needed.
+        /// For `--from-traces`: only the traces that reached an approval,
+        /// which are those that called a `@dangerous` tool.
         #[arg(long, requires = "from_traces")]
         only_dangerous: bool,
         /// For `--from-traces`: only include traces that exercise
@@ -517,8 +510,8 @@ pub enum Command {
         after: String,
     },
     /// Install a dimension from the Corvid effect registry.
-    /// Verifies the dimension's signature, replays its algebraic-law
-    /// proofs against the current toolchain, adds it to corvid.toml.
+    /// Its signature is verified, and the rules it says it combines by are
+    /// tried with this `corvid`, before it is added to corvid.toml.
     AddDimension {
         /// Dimension spec in `name@version` form (e.g. `fairness@1.2`).
         spec: String,
@@ -660,52 +653,33 @@ pub enum Command {
         #[arg(long, value_name = "FILE")]
         out: Option<PathBuf>,
     },
-    /// Re-execute a recorded trace deterministically.
+    /// Run a recorded trace again and get the same result.
     ///
-    /// Default mode: substitute recorded responses for every
-    /// live call and reproduce the original run byte-for-byte.
+    /// Each answer a model, a tool or a person gave is taken from the
+    /// trace, so nothing is asked again and nothing is paid for.
     ///
-    /// With `--model <id>`: differential replay — instead of
-    /// using recorded LLM results verbatim, issue each prompt
-    /// against `<id>` and render a divergence report listing
-    /// the steps whose output differs. Useful for testing a
-    /// new model version against a corpus of prod traces
-    /// without paying the full re-run cost.
+    /// With `--model <id>`, each recorded question is asked of that model,
+    /// and the steps it answers differently are listed: how a new model
+    /// would have done on real runs.
     ///
-    /// With `--mutate <STEP> <JSON>`: counterfactual replay —
-    /// replay the trace with exactly one recorded response
-    /// overridden and render the downstream behavior diff.
-    /// `<STEP>` is the 1-based index among substitutable events
-    /// (ToolCall / LlmCall / ApprovalRequest) as numbered in
-    /// `corvid trace show <id>`.
-    ///
-    /// `--source <FILE>` points at the Corvid source the trace
-    /// was recorded against. Eventually this will be inferred
-    /// from `SchemaHeader.source_path` when populated; today
-    /// it's required for any actually-execute mode (differential
-    /// / plain). Modes that don't actually run (load-validation
-    /// only) ignore it.
+    /// With `--mutate <STEP> <JSON>`, one recorded answer is replaced and
+    /// what changes after it is shown. `<STEP>` counts the model calls,
+    /// tool calls and approvals from 1, as `corvid trace show <id>`
+    /// numbers them.
     Replay {
         /// Path to a JSONL trace file.
         trace: PathBuf,
-        /// Path to the Corvid source the trace was recorded
-        /// against. Required for modes that execute (default
-        /// plain replay, `--model` differential, `--mutate`
-        /// counterfactual). Once `SchemaHeader.source_path` is
-        /// populated at record time, this flag becomes optional.
+        /// The program to replay against. Without it the trace's own is
+        /// used: a trace made by `corvid run` or `corvid serve` names
+        /// its program.
         #[arg(long, value_name = "FILE")]
         source: Option<PathBuf>,
-        /// Target model for differential replay. When present,
-        /// replays against this model and reports divergences
-        /// against the recorded results. When absent, runs a
-        /// plain reproduction. Mutually exclusive with
-        /// `--mutate`.
+        /// Ask this model each recorded question and list where its
+        /// answers differ. Not with `--mutate`.
         #[arg(long, value_name = "ID", conflicts_with = "mutate")]
         model: Option<String>,
-        /// Counterfactual replay: replace the response of the
-        /// substitutable event at 1-based `STEP` with `JSON`,
-        /// then replay and diff. Mutually exclusive with
-        /// `--model`.
+        /// Replace the answer of step `STEP`, counted from 1, with `JSON`,
+        /// and show what changes after it. Not with `--model`.
         #[arg(
             long,
             num_args = 2,
@@ -756,20 +730,15 @@ pub enum Command {
         #[command(subcommand)]
         command: ObserveCommand,
     },
-    /// Behavior-diff a PR: compile the source at two git
-    /// revisions, extract the Corvid ABI descriptor from each,
-    /// and render a PR behavior receipt describing every
-    /// algebraic change (trust tier, `@dangerous`, `@replayable`,
-    /// added / removed agents). Compares the *exported surface*
-    /// — `pub extern "c"` agents and their transitive closure —
-    /// since that is the AI-safety boundary a host consumes. The
-    /// reviewer is itself a Corvid `@deterministic` agent (see
-    /// `crates/corvid-cli/src/trace_diff/reviewer.cor`), so
-    /// receipts are byte-identical across reruns. With `--traces
-    /// <dir>`, each recorded trace is replayed against base and
-    /// head; the receipt includes a counterfactual impact
-    /// section reporting which traces would have newly diverged
-    /// under the PR.
+    /// Show what a change does to a program's behavior, between two git
+    /// revisions.
+    ///
+    /// Both are compiled, and the report lists what changed in the agents
+    /// the program exports (`pub extern "c"`) and everything they reach:
+    /// agents added or removed, trust levels, `@dangerous` and
+    /// `@replayable`. The same two revisions always give the same report.
+    /// With `--traces <dir>`, each recorded trace is replayed against both,
+    /// and the report says which would now go differently.
     TraceDiff {
         /// Git revision for the "before" side (typically the PR
         /// base branch tip).
@@ -778,13 +747,13 @@ pub enum Command {
         /// head branch tip).
         head_sha: String,
         /// Path within the repo to the single `.cor` source file
-        /// to compare. Multi-file sources are a follow-up slice.
+        /// to compare. A program of several
+        /// files cannot be compared yet.
         path: PathBuf,
         /// Optional directory of recorded `.jsonl` traces to
         /// replay against both SHAs. When present, the receipt
-        /// gains a "Counterfactual Replay Impact" section with
-        /// the newly-divergent trace population + an impact
-        /// percentage.
+        /// also says which of them would now go differently, and how
+        /// many in a hundred that is.
         #[arg(long, value_name = "DIR")]
         traces: Option<PathBuf>,
         /// Whether the receipt's top-of-page prose summary is
@@ -837,11 +806,10 @@ pub enum Command {
         /// structured safety facts, not raw delta-key strings.
         #[arg(long, value_name = "POLICY_COR")]
         policy: Option<PathBuf>,
-        /// Enter stack mode: compose per-commit trace-diff
-        /// receipts across a commit range into one algebraic
-        /// `StackReceipt` with normal-form (cancelled) + history
-        /// (preserved) views and `introduced_at` provenance per
-        /// surviving delta. Without a value, the commit range is
+        /// Compare each commit of a range with the one before it, and
+        /// report the changes that are left at the end, each with the
+        /// commit that made it. A change a later commit takes back is
+        /// listed apart. Without a value, the commit range is
         /// the positional `<base>..<head>`, always. `--stack=ci`
         /// takes the CI job's pull-request boundaries instead
         /// (`GITHUB_BASE_REF` / `CI_MERGE_REQUEST_DIFF_BASE_SHA`),
@@ -857,14 +825,10 @@ pub enum Command {
             default_missing_value = "",
         )]
         stack: Option<String>,
-        /// Force full per-waypoint x per-trace replay in stack
-        /// mode, disabling the algebra-directed skip that proves
-        /// no-change (trace, commit) pairs don't need replay.
-        /// Skip is active by default and is behaviorally
-        /// equivalent to full replay; this flag exists for
-        /// debugging, audit, and verifying the skip's correctness
-        /// on new workloads. Not meaningful without `--stack
-        /// --traces`; ignored otherwise.
+        /// With `--stack --traces`: replay every trace at every commit.
+        /// Without this flag, a trace is not replayed at a commit that
+        /// changed nothing it reaches, which gives the same report
+        /// sooner. Ignored otherwise.
         #[arg(long)]
         no_replay_skip: bool,
     },
@@ -1065,10 +1029,8 @@ pub enum Command {
         #[command(subcommand)]
         command: AppCommand,
     },
-    /// Inspect the runtime's human-review queue. Reads
-    /// `ReviewQueueRecord` JSONL captured by the host backend and
-    /// optionally ranks by the `cost_of_being_wrong` policy so the
-    /// highest-cost pending review surfaces at the top.
+    /// List what waits for a person's review, from a file of records, the
+    /// costliest mistakes first if you ask for that order.
     ReviewQueue {
         #[command(subcommand)]
         command: ReviewQueueCommand,

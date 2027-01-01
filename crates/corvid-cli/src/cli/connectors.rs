@@ -140,8 +140,7 @@ pub enum ConnectorsCommand {
     /// against a manifest-declared secret stored in an env var.
     /// Exits 0 on a valid signature, 1 on mismatch. Pass
     /// `--provider stripe|standard_webhooks|slack|github|linear` to use
-    /// the per-provider header conventions from
-    /// `corvid-connector-runtime::webhook_verify`, with
+    /// that provider's own headers, with
     /// `--within-seconds` for a provider that signs a timestamp;
     /// without `--provider`, the
     /// generic HMAC-SHA256 verifier consumes the `--signature`

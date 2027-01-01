@@ -37,6 +37,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use corvid_runtime::{PromotePromptMode, TestFromTracesOptions};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 mod load;
@@ -177,16 +178,18 @@ pub fn run_test_from_traces(args: TestFromTracesArgs<'_>) -> Result<u8> {
         return Ok(0);
     }
 
-    // --source is required for the execution path. Once
-    // SchemaHeader.source_path is populated at record time this
-    // becomes optional.
-    let source_path = args.source.ok_or_else(|| {
-        anyhow!(
-            "`corvid test --from-traces` requires `--from-traces-source <FILE>` pointing at the \
-             Corvid source the traces were recorded against. Once `SchemaHeader.source_path` is \
-             populated at record time, this flag becomes optional."
-        )
-    })?;
+    // The program each trace is replayed against: the one the flag names, or
+    // the trace's own, found as `corvid replay` finds it.
+    let mut sources: HashMap<PathBuf, PathBuf> = HashMap::new();
+    for trace in &filtered {
+        let source = args.source.map(Path::to_path_buf).or_else(|| trace.source.clone()).ok_or_else(|| {
+            anyhow!(
+                "the trace `{}` does not name the program it is a run of, so say which: `--from-traces-source <FILE>`. A trace made by `corvid run` or `corvid serve` names it; this one was made another way or by an older Corvid",
+                trace.path.display()
+            )
+        })?;
+        sources.insert(trace.path.clone(), source);
+    }
 
     // Collect the filtered trace paths — the harness consumes a
     // Vec<PathBuf> of the filtered set.
@@ -218,13 +221,17 @@ pub fn run_test_from_traces(args: TestFromTracesArgs<'_>) -> Result<u8> {
         .build()
         .context("failed to build tokio runtime for regression harness")?;
 
-    let source_path_owned: PathBuf = source_path.to_path_buf();
     let report = tokio_rt.block_on(corvid_runtime::run_test_from_traces(
         filtered_paths,
         harness_options,
         move |request| {
-            let source_path = source_path_owned.clone();
-            async move { dispatch_harness_request(&source_path, request).await }
+            let source_path = sources.get(&request.trace_path).cloned();
+            async move {
+                let Some(source_path) = source_path else {
+                    return Err(corvid_runtime::RuntimeError::ReplayTraceLoad { path: request.trace_path.clone(), message: "no program was found for this trace".into() });
+                };
+                dispatch_harness_request(&source_path, request).await
+            }
         },
     ));
 

@@ -110,6 +110,31 @@ fn fresh_run_emits_new_trace_file_under_emit_dir() {
     );
 }
 
+/// The new trace is moved over the old one, so the next
+/// `corvid test --from-traces` reads its program's path from there.
+#[test]
+fn a_fresh_trace_names_its_program_from_the_folder_of_the_trace_it_replaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source_path = write_source_tempfile(tmp.path(), SRC);
+    let trace_dir = tmp.path().join("traces");
+    std::fs::create_dir_all(&trace_dir).unwrap();
+    record_trace(&source_path, &trace_dir, true);
+    let original_trace = trace_file_in(&trace_dir);
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let emit_dir = elsewhere.path().join("deeper").join("promote-emit");
+    let tokio_rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let emitted = tokio_rt
+        .block_on(run_fresh_from_source_async(&original_trace, &source_path, &emit_dir, promote_builder(false)))
+        .expect("fresh run succeeds");
+
+    let named = read_events_from_path(&emitted).unwrap().into_iter().find_map(|event| match event {
+        TraceEvent::SchemaHeader { source_path, .. } => source_path,
+        _ => None,
+    });
+    assert_eq!(named.as_deref(), Some("../refund_bot.cor"));
+}
+
 #[test]
 fn fresh_run_records_same_agent_and_args_as_original_trace() {
     let tmp = tempfile::tempdir().unwrap();

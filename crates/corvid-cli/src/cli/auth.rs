@@ -112,8 +112,8 @@ pub enum AuthKeysCommand {
         scope_fingerprint: String,
         #[arg(long, default_value = "Service")]
         display_name: String,
-        /// Expiry timestamp in milliseconds since epoch. Defaults
-        /// to never (u64::MAX).
+        /// Expiry timestamp in milliseconds since epoch. Without
+        /// it the key never expires.
         #[arg(long)]
         expires_at_ms: Option<u64>,
     },
