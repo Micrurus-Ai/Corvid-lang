@@ -31,6 +31,8 @@
 //! The rules (which failure is the group's, cancellation, the records) are
 //! `crate::parallel_group`'s; this is only the scheduling.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::outage::{swap_arm_slots, ArmSlots, HeldOutage};
 use super::state::swap_arm_runtime;
 use crate::observation_handles::{exchange_arm_observations, ArmObservations, Spend};
