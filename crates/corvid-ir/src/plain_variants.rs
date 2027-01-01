@@ -13,12 +13,6 @@ use crate::types::IrType;
 /// declares it: the server's answer to the question the checker answers
 /// from the source.
 pub fn has_plain_variants(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> bool {
-    let id = match ty {
-        Type::Struct(id) => *id,
-        Type::ImportedStruct(imported) => imported.def_id,
-        _ => return false,
-    };
-    types_by_id
-        .get(&id)
+    crate::declared_type(ty, types_by_id)
         .is_some_and(|t| !t.variants.is_empty() && t.variants.iter().all(|v| v.fields.is_empty()))
 }

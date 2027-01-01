@@ -86,7 +86,7 @@ pub fn route_address(target: &str, given: &[(Type, J)], types: &Types<'_>) -> Re
         }
     }
     if let Some((ty, values)) = given.next() {
-        let record = types.get(&record_id(ty).ok_or_else(invalid)?).ok_or_else(invalid)?;
+        let record = corvid_ir::declared_type(ty, types).ok_or_else(invalid)?;
         for (index, field) in record.fields.iter().enumerate() {
             let text = field_text(&field.ty, values.get(field.key()).ok_or_else(invalid)?, types)?;
             address.push(if index == 0 { '?' } else { '&' });
@@ -147,7 +147,7 @@ fn action_form_open(path: &str) -> String {
 pub fn action_button(path: &str, ty: &Type, value: &J, label: &str, field: &str, types: &Types<'_>) -> Result<String, String> {
     let mut html = action_form_open(path);
     if field.is_empty() {
-        let record = types.get(&record_id(ty).ok_or_else(invalid)?).ok_or_else(invalid)?;
+        let record = corvid_ir::declared_type(ty, types).ok_or_else(invalid)?;
         for field in &record.fields {
             let text = field_text(&field.ty, value.get(field.key()).ok_or_else(invalid)?, types)?;
             write!(html, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", escape(field.key()), escape(&text)).unwrap();
@@ -158,14 +158,6 @@ pub fn action_button(path: &str, ty: &Type, value: &J, label: &str, field: &str,
     }
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
     Ok(html)
-}
-
-fn record_id(ty: &Type) -> Option<DefId> {
-    match ty {
-        Type::Struct(id) => Some(*id),
-        Type::ImportedStruct(record) => Some(record.def_id),
-        _ => None,
-    }
 }
 
 /// A value of type `ty` as the server reads it back: the text
@@ -389,12 +381,7 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
         // imported from another module is found by its id in the merged
         // program, as a record of this module is.
         Type::Struct(_) | Type::ImportedStruct(_) => {
-            let id = match ty {
-                Type::ImportedStruct(record) => &record.def_id,
-                Type::Struct(id) => id,
-                _ => unreachable!(),
-            };
-            let declared = types.get(id).filter(|declared| !declared.variants.is_empty()).ok_or_else(invalid)?;
+            let declared = corvid_ir::declared_type(ty, types).filter(|declared| !declared.variants.is_empty()).ok_or_else(invalid)?;
             Kind::Choice(declared.variants.iter().map(|variant| variant.name.clone()).collect())
         }
         Type::Decimal => Kind::Decimal,

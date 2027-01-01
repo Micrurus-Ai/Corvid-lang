@@ -2,13 +2,11 @@
 //! can have, checked with the shape the server reads them through
 //! ([`crate::text_parameters`]).
 
-use super::json_methods::imported_type_decl;
 use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind};
 use crate::text_parameters::query_field_shape;
 use crate::types::Type;
-use corvid_ast::{HttpRouteDecl, Span, TypeDecl};
-use std::path::Path;
+use corvid_ast::{HttpRouteDecl, Span};
 
 impl<'a> Checker<'a> {
     /// Whether `ty` is a declared sum type whose variants all have no
@@ -59,21 +57,4 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// [`Self::declared_type`], for a record alone.
-    pub(super) fn declared_record(&self, ty: &Type) -> Option<(&'a TypeDecl, Option<&'a corvid_resolve::ResolvedModule>)> {
-        self.declared_type(ty).filter(|(decl, _)| decl.variants.is_empty() && decl.alias.is_none())
-    }
-
-    /// The declaration of a record or sum type, and its module when it
-    /// was imported.
-    pub(super) fn declared_type(&self, ty: &Type) -> Option<(&'a TypeDecl, Option<&'a corvid_resolve::ResolvedModule>)> {
-        match ty {
-            Type::Struct(id) => self.types_by_id.get(id).copied().map(|decl| (decl, None)),
-            Type::ImportedStruct(imported) => {
-                let module = self.module_resolution?.lookup_by_path(Path::new(&imported.module_path))?;
-                imported_type_decl(module, imported.def_id).map(|decl| (decl, Some(module)))
-            }
-            _ => None,
-        }
-    }
 }

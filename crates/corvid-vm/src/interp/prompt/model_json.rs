@@ -66,11 +66,8 @@ fn partial_to_model_json(partial: &PartialValue, inner: &Type, types: &HashMap<D
 }
 
 fn record_type<'t>(inner: &Type, types: &HashMap<DefId, &'t IrType>) -> Result<&'t IrType, String> {
-    let def_id = match inner {
-        Type::Struct(def_id) => *def_id,
-        Type::ImportedStruct(imported) => imported.def_id,
-        other => return Err(format!("a partial value must describe a record, not {}", corvid_ir::type_name_among(types.values().copied(), other))),
-    };
+    let def_id = corvid_ir::declared_type_id(inner)
+        .ok_or_else(|| format!("a partial value must describe a record, not {}", corvid_ir::type_name_among(types.values().copied(), inner)))?;
     types.get(&def_id).copied().ok_or_else(|| format!("unknown record type {def_id:?}"))
 }
 
