@@ -23,6 +23,7 @@ mod uncertain_answers;
 mod failure_values;
 mod misspelt_fields;
 mod unused_parameters;
+mod braces_in_texts;
 mod text_methods;
 mod function_value_calls;
 mod function_value_effects;

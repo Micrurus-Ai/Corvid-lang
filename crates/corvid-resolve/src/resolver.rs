@@ -7,6 +7,9 @@
 //! Undefined names are reported; resolution continues.
 
 mod arm_names;
+mod braced_names;
+
+pub use braced_names::{BracedName, BracedText};
 
 use crate::errors::{ResolveError, ResolveErrorKind};
 use crate::scope::{Binding, DefId, DeclKind, LocalId, LocalScope, SymbolTable};
@@ -67,6 +70,9 @@ pub struct Resolved {
     /// reports each once, as an import the file lacks; the resolver does
     /// not also call the alias an undefined name.
     pub aliases_declared_nowhere: Vec<(String, Span)>,
+    /// Texts outside a prompt that hold a name of their body in braces,
+    /// which nothing in the file fills (`braced_names.rs`).
+    pub braced_texts: Vec<BracedText>,
 }
 
 /// A variant of a sum type a file imports with `use`, which the file's
@@ -197,6 +203,7 @@ pub fn resolve_with_imported_variants(file: &File, imported: &[ImportedVariant])
     r.collect_methods(file);
     r.collect_approval_labels(file);
     r.resolve_file(file);
+    let braced_texts = std::mem::take(&mut r.braced_texts).unfilled(&r.bindings);
     Resolved {
         symbols: r.symbols,
         bindings: r.bindings,
@@ -208,6 +215,7 @@ pub fn resolve_with_imported_variants(file: &File, imported: &[ImportedVariant])
         route_locals: r.route_locals,
         approval_labels: r.known_approval_labels,
         aliases_declared_nowhere: r.aliases_declared_nowhere,
+        braced_texts,
     }
 }
 
@@ -247,6 +255,7 @@ struct Resolver {
     /// The names in this route's address, each read as `path.<name>`.
     route_path_names: Vec<String>,
     aliases_declared_nowhere: Vec<(String, Span)>,
+    braced_texts: braced_names::BracedTexts,
     /// Whether the pattern being resolved is a `match` arm's, whose names
     /// are the arm's own (`arm_names.rs`), and not a destructuring
     /// statement's, whose names are the body's.
@@ -275,6 +284,7 @@ impl Resolver {
             route_values: Vec::new(),
             route_path_names: Vec::new(),
             aliases_declared_nowhere: Vec::new(),
+            braced_texts: Default::default(),
             in_arm_pattern: false,
             arm_pattern_names: Vec::new(),
             ended_arm_names: Vec::new(),
@@ -1398,9 +1408,10 @@ impl Resolver {
 
     fn resolve_expr(&mut self, e: &Expr) {
         match e {
+            Expr::Literal { value: corvid_ast::Literal::String(text), span } => self.note_braced_names(text, *span, None),
             Expr::Literal { .. } => {}
             Expr::Ident { name, .. } => self.resolve_ident(name),
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { callee, args, span } => {
                 match callee.as_ref() {
                     Expr::FieldAccess { target, field, .. } => match target.as_ref() {
                         Expr::Ident { name, .. } if !crate::names_a_module_member(&name.name, &field.name) => {
@@ -1410,9 +1421,7 @@ impl Resolver {
                     },
                     _ => self.resolve_expr(callee),
                 }
-                for arg in args {
-                    self.resolve_expr(arg);
-                }
+                self.resolve_call_values(callee, args, *span);
             }
             Expr::FieldAccess { target, field, .. } => match target.as_ref() {
                 // `other.Red`, `other.LIMIT`: only a module has such a
