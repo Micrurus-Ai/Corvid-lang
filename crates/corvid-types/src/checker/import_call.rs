@@ -687,7 +687,7 @@ impl<'a> Checker<'a> {
                             expected: ty.fields.len(),
                             got: args.len(),
                         },
-                        args.first().map(|arg| arg.span()).unwrap_or(ty.span),
+                        self.place_of_a_wrong_count(args),
                     ));
                 }
                 for (i, arg) in args.iter().enumerate() {
@@ -734,9 +734,7 @@ impl<'a> Checker<'a> {
                     expected: params.len(),
                     got: args.len(),
                 },
-                args.first()
-                    .map(|arg| arg.span())
-                    .unwrap_or(Span::new(0, 0)),
+                self.place_of_a_wrong_count(args),
             ));
         }
         for (i, arg) in args.iter().enumerate() {

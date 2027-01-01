@@ -1560,7 +1560,7 @@ impl<'a> Checker<'a> {
                     expected: variant.fields.len(),
                     got: args.len(),
                 },
-                args.first().map(|a| a.span()).unwrap_or(variant.span),
+                self.place_of_a_wrong_count(args),
             ));
         }
         for (i, arg) in args.iter().enumerate() {
@@ -1621,7 +1621,7 @@ impl<'a> Checker<'a> {
                     expected: ty_decl.fields.len(),
                     got: args.len(),
                 },
-                args.first().map(|a| a.span()).unwrap_or(ty_decl.span),
+                self.place_of_a_wrong_count(args),
             ));
         }
         for (i, arg) in args.iter().enumerate() {
@@ -1641,6 +1641,13 @@ impl<'a> Checker<'a> {
             }
         }
         Type::Struct(def_id)
+    }
+
+    /// Where a call given the wrong number of values is underlined: its
+    /// first value, or the call itself when it has none. Never where the
+    /// callee is declared, which may be in another file.
+    pub(super) fn place_of_a_wrong_count(&self, args: &[Expr]) -> Span {
+        args.first().map_or(self.call_being_checked, Expr::span)
     }
 
     pub(super) fn check_args_against_params(&mut self, callee_name: &str, params: &[Param], args: &[Expr]) {
@@ -1683,7 +1690,7 @@ impl<'a> Checker<'a> {
                     expected: params.len(),
                     got: args.len(),
                 },
-                args.first().map(|a| a.span()).unwrap_or(Span::new(0, 0)),
+                self.place_of_a_wrong_count(args),
             ));
         }
         let mut arg_types = Vec::with_capacity(args.len());
