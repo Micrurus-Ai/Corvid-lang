@@ -62,6 +62,31 @@ fn one_command_writes_typed_code_for_each_language() {
     }
 }
 
+/// The command that writes a client says which action it cannot send a file
+/// to, and where the file goes instead. Swift and Kotlin get types and no
+/// methods, so there is nothing to say.
+#[test]
+fn a_client_written_for_an_action_that_takes_a_file_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), "action keep(photo: Upload<Png>) -> String requires anyone:\n    return \"kept\"\n\ntraces: none\n").unwrap();
+    let said = |args: &[&str]| {
+        let ran = Command::new(env!("CARGO_BIN_EXE_corvid")).args(args).args(["--out", "out"]).current_dir(dir.path()).output().unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert!(ran.status.success(), "{args:?}: {said}");
+        said
+    };
+    let note = "note: `keep` takes a file, and no server takes a file in an action yet, so the client has no method for it. Take the file in a route, with `body Upload<Format>`";
+    for args in [
+        &["contract", "ts-client", "main.cor"][..],
+        &["generate", "sdk", "main.cor", "--language", "ts"],
+        &["generate", "sdk", "main.cor", "--language", "python"],
+        &["generate", "frontend", "main.cor"],
+    ] {
+        assert!(said(args).contains(note), "{args:?}: {}", said(args));
+    }
+    assert!(!said(&["generate", "sdk", "main.cor", "--language", "swift"]).contains("no method"));
+}
+
 #[test]
 fn a_language_no_generator_writes_is_refused_by_name() {
     let dir = tempfile::tempdir().unwrap();

@@ -17,6 +17,7 @@ pub mod corvid_ai;
 pub mod dev_console;
 pub mod frontend_gen;
 pub mod action_changes;
+pub mod action_files;
 pub mod action_status;
 pub mod openapi;
 pub mod sdk_gen;

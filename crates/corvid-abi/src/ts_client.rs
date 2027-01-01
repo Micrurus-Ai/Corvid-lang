@@ -19,6 +19,7 @@
 
 use crate::sdk_gen::TypeName;
 use crate::ts_names::{self, property, quote, TypeNames};
+use crate::action_files::{file_input, no_method, FileInput};
 use crate::app_contract::{ApplicationContract, ContractType};
 
 /// A generated source file: a repo-relative-ish filename plus its
@@ -379,6 +380,10 @@ fn emit_api(contract: &ApplicationContract) -> String {
     // agents and prompts get no method: no server answers a call to one,
     // and serving one would open what no source declared callable.
     for action in &contract.actions {
+        if file_input(action, contract) == FileInput::Required {
+            out.push_str(&format!("  // {}\n\n", no_method(action)));
+            continue;
+        }
         out.push_str(&action_method(action, &ts_names::action_method(contract, &action.callable.name), names));
     }
 

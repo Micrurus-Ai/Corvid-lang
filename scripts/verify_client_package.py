@@ -104,6 +104,12 @@ action buy(ticket: String) -> String requires authenticated:
 action ping() -> String requires anyone:
     return "pong"
 
+action keep(photo: Upload<Png>) -> String requires anyone:
+    return "kept"
+
+action note(text: String, photo: Option<Upload<Png>>) -> String requires anyone:
+    return text
+
 traces: none
 
 server shop:
@@ -125,6 +131,11 @@ console.log(await api.buy("front row", call));
 console.log(await api.buy("front row", { retryKey: "" }));
 console.log(await api.buy("front row"));
 console.log(await api.ping());
+
+// JSON would send a file as {}, so it is refused before anything is sent.
+const photo = new File(["pixels"], "photo.png", { type: "image/png" });
+console.log(await api.note("no photo", null));
+console.log(await api.note("a photo", photo).catch((error: Error) => error.message));
 """
 
 
@@ -260,12 +271,18 @@ def main() -> None:
         text = run([*tsc, "--module", "esnext", "--moduleResolution", "bundler", "--noEmit", "retries.ts"], project, passes=False)
         if "Expected 0 arguments" not in text:
             sys.exit(f"A key sent to an action that takes none was not refused:\n{text}")
+        retries.write_text(written.replace("api.ping()", "api.keep(photo)"), encoding="utf-8")
+        text = run([*tsc, "--module", "esnext", "--moduleResolution", "bundler", "--noEmit", "retries.ts"], project, passes=False)
+        if "Property 'keep' does not exist" not in text:
+            sys.exit(f"A call that must send a file to an action was not refused:\n{text}")
         retries.write_text(written.replace("./shop/api", "./shop/api.js"), encoding="utf-8")
         run([*tsc, "--module", "esnext", "--moduleResolution", "bundler", "retries.ts"], project)
         text = run([node, "retries.js"], project)
-        if text.splitlines() != ["sent with order-1", "sent with ", *["sent on the page's connection"] * 2]:
-            sys.exit(f"A call did not carry its retry key as expected:\n{text}")
+        if text.splitlines() != ["sent with order-1", "sent with ", *["sent on the page's connection"] * 3,
+                                 "`photo` is a file, which cannot be sent as JSON, so the call was not made. Send it to a route that takes the file"]:
+            sys.exit(f"A call did not carry its retry key, or leave out its file, as expected:\n{text}")
         print("A call carries its own retry key")
+        print("A file is not sent to an action")
 
 
 if __name__ == "__main__":
