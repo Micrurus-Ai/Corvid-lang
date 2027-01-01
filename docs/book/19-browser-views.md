@@ -382,7 +382,7 @@ calc reading_plan(topic: String) -> View:
 
 Pass a caption, column names, and a list of rows to `ui.table`. The caption and column names are escaped text. Each column name becomes a header with `scope="col"`. Supply one view per cell in column order. Use `ui.inline_text` for a plain value or a view such as `ui.link` for a navigable cell.
 
-The table is drawn inside a region of its own, named by the caption, that scrolls sideways when the table is wider than the window. The page itself never scrolls sideways, so a table with many columns can be read on a phone. The region is in the keyboard's order, and the arrow keys scroll it. You write nothing for this.
+The table is drawn inside a region of its own, named by the caption, that scrolls sideways when the table is wider than the window. With Corvid's own look, an edge the table goes on past is shaded. The page itself never scrolls sideways, so a table with many columns can be read on a phone. The region is in the keyboard's order, and the arrow keys scroll it. You write nothing for this.
 
 A `button_for` button in a row is named for its row. With "Ask to give away" in every row, a screen reader says "Ask to give away Lamp", "Ask to give away Television": the button's own words and then the row's header cell, or its first cell when it has no header. What is drawn stays "Ask to give away".
 

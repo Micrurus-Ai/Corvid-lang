@@ -17,6 +17,8 @@ draws the elements `std:ui` writes with `page-look.css` and holds it to these:
   wherever the look draws text, so the page is never wider than its window,
   at a phone's width and a desk's; a table keeps its words whole and
   scrolls in its own region;
+- a table wider than its room is shaded at each edge it goes on past, and
+  at no other;
 - a refused field of a one-field form keeps its room, with its sentence
   under it.
 
@@ -217,6 +219,38 @@ def long_word_problems(browser):
     return found
 
 
+def scrolling_table_problems(browser):
+    """A table wider than its room shows that it goes on: the edge it goes on
+    past is shaded, and an edge at the table's own end is not."""
+    found = []
+    head = f"<!doctype html><html lang=en><head><meta name=viewport content='width=device-width, initial-scale=1'><style>{LOOK.read_text(encoding='utf-8')}</style></head>"
+    wide = in_a_table(W)
+    places = {"the page": wide, "a card": f"<section><h2>Column</h2><section><h3>Card</h3>{wide}</section></section>", "a dialog": f"<dialog open>{wide}</dialog>"}
+    for scheme in ("light", "dark"):
+        page = browser.new_page(viewport={"width": 375, "height": 800}, color_scheme=scheme, reduced_motion="reduce")
+
+        def shaded():
+            """Whether the left and the right edge differ from the middle, on
+            the caption's line, where nothing else is drawn."""
+            page.evaluate("document.querySelector('caption').style.visibility = 'hidden'")
+            box = page.locator("[data-corvid-table]").bounding_box()
+            at = lambda x: page.screenshot(clip={"x": round(x), "y": round(box["y"]) + 6, "width": 1, "height": 1})
+            middle = at(box["x"] + box["width"] / 2)
+            return at(box["x"] + 1) != middle, at(box["x"] + box["width"] - 2) != middle
+
+        for name, shape in places.items():
+            page.set_content(f"{head}<body><main>{shape}</main></body></html>")
+            for where, scroll, expected in (("start", 0, (False, True)), ("middle", 200, (True, True)), ("end", 99999, (True, False))):
+                page.evaluate("x => { document.querySelector('[data-corvid-table]').scrollLeft = x; }", scroll)
+                if shaded() != expected:
+                    found.append(f"{scheme}: a wide table in {name}, scrolled to its {where}, is shaded at (left, right) = {shaded()}, not {expected}")
+        page.set_content(f"{head}<body><main>{in_a_table('Good')}</main></body></html>")
+        if shaded() != (False, False):
+            found.append(f"{scheme}: a table that fits is shaded at (left, right) = {shaded()}")
+        page.close()
+    return found
+
+
 # A form of one field, drawn again after a refusal, as `form_for` writes
 # it: the sentence follows the label and comes before the button.
 REFUSED_FIELD = """<main><h1>Add link: one thing to fix</h1><form method="post"><label>Address<input name="address" value="example.com" aria-invalid="true" aria-describedby="said"></label><p id="said" class="corvid-refused">Write an address that begins with https://</p><button type="submit">Add link</button></form></main>"""
@@ -253,10 +287,11 @@ def main():
             found += problems(browser.new_page(color_scheme=scheme, reduced_motion="reduce"), scheme)
         found += long_word_problems(browser)
         found += refused_field_problems(browser)
+        found += scrolling_table_problems(browser)
         browser.close()
     if found:
         raise SystemExit("\n".join(found))
-    print("page look: text is readable, focus is shown and a link in a sentence is underlined, in light and dark; a long word widens no page")
+    print("page look: text is readable, focus is shown and a link in a sentence is underlined, in light and dark; a long word widens no page; a wide table shows that it scrolls")
 
 
 if __name__ == "__main__":
