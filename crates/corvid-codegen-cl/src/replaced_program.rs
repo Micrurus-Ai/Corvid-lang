@@ -89,7 +89,9 @@ mod tests {
     #[test]
     fn a_running_program_gives_its_name_to_the_next() {
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("main_server");
+        // Under its own name: where one program is every small tool, it
+        // reads which to be from the name it is started by.
+        let program = dir.path().join("sleep");
         std::fs::copy("/bin/sleep", &program).unwrap();
         let mut running = std::process::Command::new(&program).arg("30").spawn().unwrap();
         let replaced = make_way_for(&program).map(|()| std::fs::copy("/bin/sleep", &program).map(|_| ()));
