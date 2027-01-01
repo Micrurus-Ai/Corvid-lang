@@ -486,28 +486,12 @@ impl<'a> Checker<'a> {
                 }
 
                 // ---- adjudicator return carries `contradiction: Bool` --
-                // Clone out the matching field's TypeRef first so
-                // we can release the `types_by_id` borrow before
-                // calling `type_ref_to_type` (which needs &mut self).
-                let contradiction_ok = match &adj_ret {
-                    Type::Struct(def_id) => {
-                        let field_types: Vec<TypeRef> = self
-                            .types_by_id
-                            .get(def_id)
-                            .map(|td| {
-                                td.fields
-                                    .iter()
-                                    .filter(|f| f.name.name == "contradiction")
-                                    .map(|f| f.ty.clone())
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        field_types
-                            .iter()
-                            .any(|tr| matches!(self.type_ref_to_type(tr), Type::Bool))
+                let contradiction_ok = match self.declared_record(&adj_ret) {
+                    Some((record, module)) => {
+                        let field = record.fields.iter().find(|f| f.name.name == "contradiction");
+                        field.is_some_and(|f| self.field_type_in(&f.ty, module) == Type::Bool)
                     }
-                    Type::Unknown => true,
-                    _ => false,
+                    None => adj_ret == Type::Unknown,
                 };
                 if !contradiction_ok {
                     self.errors.push(TypeError::new(
