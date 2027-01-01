@@ -9,6 +9,10 @@ Made stronger on the way:
 
 Nothing a program does changes.
 
+## A count corrected
+
+The previous slice's text for item 30 said the rest of `catalog_c_api/` had 7 undocumented blocks. Counted again, it has 10 (`grounded_bridge.rs` 4, `mod.rs` 4, `invoke_matrix.rs` 1, `approval_bridge.rs` 1): I added the files wrong. Item 30 now says 41 are left in source files other than the bridge and this one, `corvid-abi`'s `embedded.rs` among them, and 77 in the runtime's integration tests.
+
 ## Tested
 
 - `cargo clippy -p corvid-runtime --lib --tests -- -A clippy::not_unsafe_ptr_arg_deref`: finishes; without the allow, the only errors are item 802's two, which main has too.
