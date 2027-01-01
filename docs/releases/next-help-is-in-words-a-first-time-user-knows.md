@@ -7,3 +7,4 @@
 ## Fixed
 
 - **The help of `replay`, `test`, `trace-diff`, `deploy tailor`, `connectors verify-webhook` and others says what each does in plain words.** It spoke of "counterfactual replay" and of names from Corvid's own source, and said `corvid replay` needs `--source`, which it had not for some time. No command or flag changed.
+- **A trace replaced with `corvid test --from-traces --promote` keeps the texts over 64 KB, such as pictures, that are stored beside it.** They were left behind, and the new trace could not be read. If you have such a trace, record it again.
