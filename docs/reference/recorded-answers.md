@@ -22,7 +22,7 @@ Each line is a JSON object with two fields:
 - `asked` is the text the prompt sent to the model, after its parameters were filled in. A prompt writes each parameter as its JSON, so it puts quotes round a `String` it is given: `"Summarize: {notes}"` with `notes = "buy milk"` asks `Summarize: "buy milk"`. A `Decimal` is in quotes too, with its exact digits (`for "250.00" EUR`), as are the other types whose [JSON form](stdlib/json.md#public-json-mapping) is text. An `Int`, a `Float` and a `Bool` are written bare (`: 2`), and a record or a list is its JSON on one line, with no spaces added. When unsure, run the prompt once: the message for a missing answer shows the exact text.
 - `answer` is the reply, in the form the prompt's return type has as JSON.
 
-Blank lines are ignored. A line that is not such an object is an error naming the file and the line number.
+The file is UTF-8 text. Blank lines are ignored. A line that is not such an object is an error naming the file and the line number.
 
 ## What `asked` must match
 
