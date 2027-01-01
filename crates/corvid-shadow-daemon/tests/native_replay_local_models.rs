@@ -4,7 +4,7 @@
 //! program's models there before every start, cached binary or not.
 #![cfg(feature = "local-models")]
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, prepare_built_program};
+use corvid_driver::{BuiltProgramStart, build_or_get_cached_native, compile_to_ir_with_config_at_path, prepare_built_program};
 use corvid_models::testing::WORD_TOKENIZER;
 use corvid_shadow_daemon::{NativeShadowExecutor, ShadowExecutionMode, ShadowReplayExecutor};
 
@@ -31,7 +31,7 @@ agent main() -> Int:
     let recorded_trace = tmp.path().join("recorded-native.jsonl");
     let recorded = std::process::Command::new(&binary)
         .env("CORVID_TRACE_PATH", &recorded_trace)
-        .envs(prepare_built_program(&source_path, &ir, &binary).unwrap())
+        .envs(prepare_built_program(&source_path, &ir, &binary, BuiltProgramStart::Live).unwrap())
         .output()
         .expect("run native recording");
     assert!(

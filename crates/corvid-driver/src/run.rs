@@ -776,6 +776,10 @@ fn run_via_native_tier(
     show_engine: bool,
     switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
+    let start = match std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+        Some(_) => BuiltProgramStart::Replay,
+        None => BuiltProgramStart::Live,
+    };
     // A native program with connectors is checked as the interpreter's
     // is before it starts, and runs with the selected mode and the
     // project's HTTP policy (native dispatch N1).
@@ -793,7 +797,7 @@ fn run_via_native_tier(
             selected_mode: connector_mode,
             egress_configured: policy.is_configured(),
             egress_refusal: &egress_refusal,
-            replay_source_present: std::env::var_os("CORVID_REPLAY_TRACE_PATH").is_some(),
+            replay_source_present: start == BuiltProgramStart::Replay,
             secret_present: &secret_present,
             executable_modes: &[corvid_ast::ConnectorMode::Replay, corvid_ast::ConnectorMode::Real],
         };
@@ -814,7 +818,7 @@ fn run_via_native_tier(
     let binary = when_slow(QUIET_BUILD, || eprintln!("{FIRST_BUILD_NOTE}"), || cached_native(path, source, ir, tools_lib, switches.any()))?.path;
     // Before every run, cached or not: the binary's models are placed
     // beside it again and the project's variables are added.
-    connector_env.extend(prepare_built_program(path, ir, &binary)?);
+    connector_env.extend(prepare_built_program(path, ir, &binary, start)?);
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
     // compiled binary run on its own follows the program's `traces:`
@@ -1141,6 +1145,15 @@ pub fn load_recorded_answers(
     corvid_runtime::llm::answer_source::recorded_answers_for(declared, answers_dir_for(source_path)?)
 }
 
+/// What a built program is started to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltProgramStart {
+    /// Run, calling whatever the program calls.
+    Live,
+    /// Replay a recording (`CORVID_REPLAY_TRACE_PATH`).
+    Replay,
+}
+
 /// Why a built program could not be made ready to start.
 #[derive(Debug)]
 pub enum PrepareBuiltProgramError {
@@ -1171,7 +1184,10 @@ impl std::error::Error for PrepareBuiltProgramError {}
 ///
 /// - Each model the program imports is placed beside the binary (NL-2b).
 ///   The build cache is shared, so this is done again before every start,
-///   cached binary or not. So are its Python files and the Python plugin.
+///   cached binary or not. So are its Python files and the Python plugin,
+///   for a program that starts to run. A replay answers each Python call
+///   from the recording and its start check skips Python, so it needs
+///   neither, and goes on where they are gone.
 /// - The project's recorded answers, when it chose them (first run offline
 ///   F3b), and the model on this computer it names for what nobody
 ///   recorded.
@@ -1187,12 +1203,15 @@ pub fn prepare_built_program(
     source_path: &Path,
     ir: &IrFile,
     binary: &Path,
+    start: BuiltProgramStart,
 ) -> Result<Vec<(&'static str, String)>, PrepareBuiltProgramError> {
     crate::build::place_models_beside(source_path, ir, binary)
         .map_err(|error| PrepareBuiltProgramError::Models(error.to_string()))?;
     // Its Python, by the function `corvid build` places it with: the
     // project's files beside the binary and the plugin in its `../lib/`.
-    crate::build::place_python_beside(source_path, ir, binary).map_err(|error| PrepareBuiltProgramError::Python(error.to_string()))?;
+    if start == BuiltProgramStart::Live {
+        crate::build::place_python_beside(source_path, ir, binary).map_err(|error| PrepareBuiltProgramError::Python(error.to_string()))?;
+    }
     project_env_for_built_program(source_path).map_err(PrepareBuiltProgramError::Answers)
 }
 
