@@ -104,6 +104,9 @@ pub fn rewrite_types(ir: &mut IrFile) -> WrittenTypes {
     // per name it binds, read from it with the checker's types, before
     // the renaming below and ownership see it.
     crate::destructure_lets::expand(ir);
+    // `bill.rows[0] = 4` in steps, before a compound one is read: its last
+    // step may be a field of a text-held type.
+    crate::mixed_place::rewrite_mixed_places(ir);
     crate::scalar_compound::rewrite_scalar_compound_assignments(ir);
     written
 }

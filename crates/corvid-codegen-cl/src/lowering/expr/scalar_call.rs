@@ -264,7 +264,7 @@ pub(super) fn lower_text_scalar_binop(
 }
 
 /// `old op item` for a compound assignment into a list's item that holds
-/// a `Decimal` or a time value (`prices[0] += tip`), on values already in
+/// text, a `Decimal` or a time value (`prices[0] += tip`), on values already in
 /// hand: `old`, the slot's value, borrowed, and `item`, the right side,
 /// owned. The result is owned and `item` is released. The operation is
 /// the one `old op item` written out runs, chosen from the same tables,
@@ -282,6 +282,14 @@ pub(in crate::lowering) fn combine_text_scalar_values(
     span: Span,
 ) -> Result<ClValue, CodegenError> {
     let missing = |operation: &dyn std::fmt::Debug| CodegenError::cranelift(format!("operation {operation:?} was not declared"), span);
+    if *element == Type::String {
+        if op != BinaryOp::Add {
+            return Err(CodegenError::cranelift(format!("`{op:?}=` on text; the checker refuses it"), span));
+        }
+        let result = call_import(builder, module, runtime.string_concat, &[old, item]);
+        emit_release(builder, module, runtime, item);
+        return Ok(result);
+    }
     if *scalar_of(element) == Type::Decimal {
         let operation = crate::decimal_methods::DecimalOperation::for_binary(op)
             .ok_or_else(|| CodegenError::cranelift(format!("`{op:?}=` has no Decimal form; the checker fuses `/` with its rounding"), span))?;
