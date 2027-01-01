@@ -220,7 +220,14 @@ impl<'a> Parser<'a> {
     // or_expr := and_expr ('or' and_expr)*
     fn parse_or(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.parse_and()?;
-        while matches!(self.peek(), TokKind::KwOr) {
+        loop {
+            // `||`: said once, and read as the `or` it means.
+            if matches!(self.peek(), TokKind::Pipe) && matches!(self.peek_ahead(1), TokKind::Pipe) {
+                self.errors.push(crate::another_language::told("`||`", "`or` goes between two conditions", self.peek_span()));
+                self.bump();
+            } else if !matches!(self.peek(), TokKind::KwOr) {
+                break;
+            }
             self.bump();
             let right = self.parse_and()?;
             let span = left.span().merge(right.span());
@@ -315,6 +322,9 @@ impl<'a> Parser<'a> {
         let mut left = self.parse_mul()?;
         loop {
             let op = match self.peek() {
+                TokKind::Plus if matches!(self.peek_ahead(1), TokKind::Plus) && matches!(self.peek_ahead(2), TokKind::Newline | TokKind::Eof) => {
+                    return Err(crate::another_language::told("`++`", "a name goes up by one with `x += 1`", self.peek_span()));
+                }
                 TokKind::Plus => BinaryOp::Add,
                 TokKind::Minus => BinaryOp::Sub,
                 _ => return Ok(left),
@@ -336,6 +346,9 @@ impl<'a> Parser<'a> {
         let mut left = self.parse_unary()?;
         loop {
             let op = match self.peek() {
+                TokKind::Star if matches!(self.peek_ahead(1), TokKind::Star) => {
+                    return Err(crate::another_language::told("`**`", "a power is `2.pow(3)`", self.peek_span()));
+                }
                 TokKind::Star => BinaryOp::Mul,
                 TokKind::Slash => BinaryOp::Div,
                 TokKind::Percent => BinaryOp::Mod,
@@ -395,6 +408,9 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let idx = self.parse_expr()?;
                     let end_span = self.peek_span();
+                    if matches!(self.peek(), TokKind::Colon) {
+                        return Err(crate::another_language::told("`[0:2]`", "part of a list is `xs.slice(0, 2)`", end_span));
+                    }
                     if !matches!(self.peek(), TokKind::RBracket) {
                         return Err(ParseError {
                             kind: ParseErrorKind::UnclosedBracket,
@@ -424,6 +440,12 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let end_span = self.peek_span();
+                    if matches!(self.peek(), TokKind::Assign) {
+                        return Err(crate::another_language::told("names for the values of a call", "they are given in the order the parameters are in: `add(1, 2)`", end_span));
+                    }
+                    if matches!(self.peek(), TokKind::StringLit(_)) && matches!(args.last(), Some(Expr::Ident { name, .. }) if name.name == "f") {
+                        return Err(crate::another_language::told("`f\"...\"`", "texts are joined with `+`: `\"hi \" + name`, and a number is a text with `n.to_string()`", end_span));
+                    }
                     if !matches!(self.peek(), TokKind::RParen) {
                         return Err(ParseError {
                             kind: ParseErrorKind::UnclosedParen,
@@ -442,6 +464,11 @@ impl<'a> Parser<'a> {
                     let question_span = self.peek_span();
                     let target_span = target.span();
                     self.bump();
+                    // `ready ? 1 : 2`: no value starts straight after a `?`.
+                    let named = matches!(self.peek(), TokKind::Ident(_)) && matches!(self.peek_ahead(1), TokKind::Colon);
+                    if named || matches!(self.peek(), TokKind::Int(_) | TokKind::Float { .. } | TokKind::StringLit(_) | TokKind::KwTrue | TokKind::KwFalse) {
+                        return Err(crate::another_language::told("`a ? b : c`", "one of two values is `1 if ready else 2`", question_span));
+                    }
                     target = Expr::TryPropagate {
                         inner: Box::new(target),
                         span: target_span.merge(question_span),
@@ -519,6 +546,12 @@ impl<'a> Parser<'a> {
                 })
             }
             TokKind::KwTry => self.parse_try_retry_expr(),
+            // `await load()`: said once, and the call read as it is.
+            TokKind::Ident(w) if w == "await" && matches!(self.peek_ahead(1), TokKind::Ident(_)) => {
+                self.errors.push(crate::another_language::told("`await`", "a call gives its answer, with no word before it: `x = read(1)`", start_span));
+                self.bump();
+                self.parse_unary()
+            }
             // Trust boundary (slice 50i): `trusted(expr)`. Contextual
             // — only when the identifier `trusted` is immediately
             // called; a plain `trusted` identifier stays a binding.
@@ -605,6 +638,9 @@ impl<'a> Parser<'a> {
                     }
                 }
                 let end_span = self.peek_span();
+                if matches!(self.peek(), TokKind::KwFor) {
+                    return Err(crate::another_language::told("a `for` inside a list", "a list made from another is `xs.map(n -> n * 2)`, and `xs.filter(n -> n > 1)` keeps some of it", end_span));
+                }
                 if !matches!(self.peek(), TokKind::RBracket) {
                     return Err(ParseError {
                         kind: ParseErrorKind::UnclosedBracket,
@@ -861,6 +897,9 @@ impl<'a> Parser<'a> {
     fn parse_try_retry_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.peek_span();
         self.bump(); // try
+        if matches!(self.peek(), TokKind::Colon) {
+            return Err(crate::another_language::told("a block under `try:`", "`try` takes one call and says what to use when it fails: `n = try read(1) else 0`", start));
+        }
         let body = self.parse_expr()?;
 
         // Optional per-attempt timeout (slice 50k): contextual

@@ -1648,7 +1648,7 @@ impl Resolver {
 
     fn resolve_ident(&mut self, id: &Ident) {
         if !self.bind_name(id) {
-            let hint = self.route_value_hint(&id.name);
+            let hint = self.route_value_hint(&id.name).or_else(|| crate::expected_words::what_corvid_writes(&id.name).map(str::to_string));
             self.undefined(id, hint);
         }
     }
@@ -1667,7 +1667,7 @@ impl Resolver {
     /// One error, an undefined name, whose help names the import too.
     fn resolve_receiver_of_call(&mut self, id: &Ident) {
         if !self.bind_name(id) {
-            let hint = self.route_value_hint(&id.name).or_else(|| {
+            let hint = self.route_value_hint(&id.name).or_else(|| crate::expected_words::what_corvid_writes(&id.name).map(str::to_string)).or_else(|| {
                 (id.name != "actor").then(|| {
                     format!("if `{0}` is a module, add `import \"./path\" as {0}` at the top of the file", id.name)
                 })

@@ -33,6 +33,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0061` | `ParseErrorKind::UnexpectedIndent` | A line indented further than the line above it, where no block starts. | Yes |
 | `E0063` | `ParseErrorKind::TestCallerLine` | A test's `caller:` line written in a way it cannot be read: a field written twice, one a caller does not have, a field a signed-in person needs missing, a value that is not a string or a list of strings, a second `caller:` line, the line below setup or an assertion, or the line in an `eval`. `problem` says which, and what to write. | No |
 | `E0064` | `ParseErrorKind::RefusalWithoutPage` | `return status 422` with no page after the number: a route refuses a request with a page that says why. | Yes |
+| `E0065` | `ParseErrorKind::AnotherLanguage` | A line written as another language writes it, such as `let x = 1` or `class Point:`. `wrote` is what was found, and `write` says how Corvid writes it. | No |
 
 ## E01xx: Effects, approval and secrets
 

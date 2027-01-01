@@ -72,6 +72,9 @@ impl<'a> Parser<'a> {
 
     fn parse_match_arm(&mut self) -> Result<MatchArm, ParseError> {
         let start = self.peek_span();
+        if matches!(self.peek(), TokKind::Ident(word) if word == "case" || word == "default") && !matches!(self.peek_ahead(1), TokKind::Arrow | TokKind::At) {
+            return Err(crate::another_language::told("`case`", "each arm is `pattern -> value`, such as `1 -> \"one\"`, and `_ -> \"more\"` is for the rest", start));
+        }
         let pattern = self.parse_pattern()?;
         let guard = if matches!(self.peek(), TokKind::KwIf) {
             self.bump();
