@@ -218,15 +218,28 @@ impl RecordedAnswers {
     }
 }
 
+/// The text of a file a person saved. Windows tools put a mark before
+/// UTF-8 text, which is no part of its first line, and Windows PowerShell's
+/// `>` saves UTF-16, which is told how to be saved: `--record` adds lines
+/// to the file as UTF-8, so it is not read as it is.
+fn text_of(bytes: &[u8]) -> Result<&str, &'static str> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if bytes.starts_with(b"\xFF\xFE") || bytes.starts_with(b"\xFE\xFF") {
+        return Err("it is saved as UTF-16, as `>` in Windows PowerShell saves text. Save it again as UTF-8, with your editor or with `Set-Content -Encoding utf8`");
+    }
+    std::str::from_utf8(bytes).map_err(|_| "it is not UTF-8 text. Save it again as UTF-8")
+}
+
 /// A prompt's recorded answers, by what was asked, each with the line it
 /// is on, counted from 1. A missing file holds none; a line that is not an answer is
 /// refused with its line number.
 fn read_answers(path: &Path) -> Result<HashMap<Question, (usize, serde_json::Value)>, RuntimeError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
         Err(e) => return Err(RuntimeError::Other(format!("cannot read recorded answers `{}`: {e}", path.display()))),
     };
+    let text = text_of(&bytes).map_err(|how| RuntimeError::Other(format!("cannot read recorded answers `{}`: {how}", path.display())))?;
     let mut answers = HashMap::new();
     for (index, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
         let refused = || RuntimeError::Other(format!(
@@ -645,6 +658,27 @@ mod tests {
     /// to answer with none. It used to get the wording for any other
     /// shape, which names no option (readiness 721). An optional value
     /// that is not a choice keeps that wording.
+    /// The same line, as the tools of Windows save it.
+    #[test]
+    fn answers_saved_by_windows_tools_are_read_or_told_how_to_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("label.jsonl");
+        let line = "{\"asked\":\"Label: tent\",\"answer\":\"Gear\"}\r\n";
+        let read = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            read_answers(&path).map(|answers| answers.values().cloned().collect::<Vec<_>>()).map_err(|error| error.to_string())
+        };
+        let marked = [b"\xEF\xBB\xBF".as_slice(), line.as_bytes()].concat();
+        for bytes in [line.as_bytes(), &marked] {
+            assert_eq!(read(bytes), Ok(vec![(1, serde_json::json!("Gear"))]));
+        }
+        let utf16: Vec<u8> = std::iter::once(0xFEFF).chain(line.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        let said = read(&utf16).unwrap_err();
+        assert!(said.contains("label.jsonl") && said.contains("it is saved as UTF-16") && said.contains("Save it again as UTF-8"), "{said}");
+        let said = read(b"{\"asked\":\"caf\xE9\",\"answer\":1}").unwrap_err();
+        assert!(said.contains("it is not UTF-8 text. Save it again as UTF-8"), "{said}");
+    }
+
     #[test]
     fn the_line_to_paste_names_an_optional_choices_variants() {
         use corvid_public_json::schema;
