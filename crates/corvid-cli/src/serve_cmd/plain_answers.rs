@@ -24,12 +24,7 @@ pub(super) fn no_route_answers() -> Response {
 /// deliberately generic — the specific reason is in the audit log, not
 /// leaked to the caller.
 pub(super) fn auth_error(status: StatusCode, message: &str) -> Response {
-    (
-        status,
-        [(axum::http::header::CONTENT_TYPE, "application/json")],
-        format!("{{\"error\":\"{message}\"}}"),
-    )
-        .into_response()
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
 
 pub(super) fn bad_request(error: &str, detail: &str) -> Response {
@@ -89,4 +84,23 @@ pub(super) fn internal_error(error: &str, detail: &str) -> Response {
         Json(serde_json::json!({ "error": error, "detail": detail })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn auth_error_escapes_message_json() {
+        let message = "say \"hello\" \\ bye";
+        let resp = auth_error(StatusCode::UNAUTHORIZED, message);
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            resp.headers().get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&body).expect("valid JSON");
+        assert_eq!(parsed, serde_json::json!({ "error": message }));
+    }
 }
