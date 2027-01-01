@@ -325,6 +325,21 @@ fn what_starts_a_declaration(found: &TokKind) -> String {
     if another_languages_function {
         return "a declaration. A function is written `calc` when it only computes, or `agent` when it does something".into();
     }
+    // A word that does start one, with something else after it: the list
+    // below holds the word itself, so it said `database` was found where
+    // `database` was expected.
+    if let TokKind::Ident(word) = found {
+        let written = match word.as_str() {
+            "database" => Some("`database library:`, with `engine:` and `location:` on lines of their own below it"),
+            "table" => Some("`table Book:`, with a line for its `key` and one for each column below it"),
+            "action" => Some("`action add_book(title: String) -> Book requires anyone:`, with its body below it"),
+            "calc" => Some("`calc twice(n: Int) -> Int:`, with its body below it"),
+            _ => None,
+        };
+        if let Some(written) = written {
+            return format!("its whole first line, such as {written}");
+        }
+    }
     "a declaration, such as `agent`, `calc`, `action`, `prompt`, `tool`, `type`, `choice`, `table`, `database`, `identity`, `server`, `test` or `import`".into()
 }
 

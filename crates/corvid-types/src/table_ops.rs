@@ -138,6 +138,34 @@ pub fn table_method_target<'a>(
     Some((table, op))
 }
 
+/// The table `receiver` names, whatever is asked of it.
+pub fn table_named<'a>(receiver: &Expr, file: &'a File, symbols: &SymbolTable, bindings: &HashMap<Span, Binding>) -> Option<&'a TableDecl> {
+    let Expr::Ident { name, .. } = receiver else { return None };
+    let Binding::Decl(id) = bindings.get(&name.span)? else { return None };
+    let entry = symbols.get(*id);
+    (entry.kind == DeclKind::Type).then(|| table_decl(file, entry.span)).flatten()
+}
+
+/// What `table` calls the operation `method` most likely means: a word
+/// another library uses for it, or the nearest name.
+pub fn meant_table_operation(table: &TableDecl, method: &str) -> Option<String> {
+    let new_row = if table.numbered_key().is_some() { "add" } else { "insert" };
+    // `Shelf.count()`: a stage of a query, which starts at the rows.
+    if QueryAggregate::from_name(method).is_some() || matches!(method, "order_by" | "descending" | "take") {
+        return Some(format!("all().{method}"));
+    }
+    let same = match method {
+        "find" | "find_by_id" | "find_one" | "fetch" | "read" | "by_id" | "lookup" => Some("get"),
+        "create" | "new" | "put" | "push" | "append" => Some(new_row),
+        "update" | "upsert" | "set" | "store" => Some("save"),
+        "remove" | "destroy" | "drop" => Some("delete"),
+        "filter" | "select" | "query" | "find_all" | "search" => Some("where"),
+        "list" | "rows" | "every" | "get_all" => Some("all"),
+        _ => return crate::errors::nearest_name(method, ["get", new_row, "save", "delete", "where", "all"]),
+    };
+    same.map(str::to_string)
+}
+
 /// A query over a table (B09 P2): `Shelf.where(fn (s) -> cond)` or
 /// `Shelf.all()`, then optionally `.order_by(fn (s) -> s.column)`,
 /// `.descending()` and `.take(n)`, in that order. The whole chain is

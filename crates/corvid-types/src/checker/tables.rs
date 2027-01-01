@@ -528,6 +528,28 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    /// Says that the table `receiver` names has no operation `method`, and
+    /// which it has for that. `false`, with nothing said, when `receiver`
+    /// names no table, or when the table has `method` and it was given the
+    /// wrong values.
+    pub(super) fn refuse_unknown_table_operation(&mut self, receiver: &Expr, method: &Ident, args: &[Expr]) -> bool {
+        let Some(table) = crate::table_ops::table_named(receiver, self.file, self.symbols, self.bindings) else { return false };
+        if matches!(method.name.as_str(), "all" | "where" | "nearest") {
+            return false;
+        }
+        let kind = TypeErrorKind::UnknownMethod {
+            receiver: table.name().name.clone(),
+            method: method.name.clone(),
+            suggestion: crate::table_ops::meant_table_operation(table, &method.name),
+            field_holds_function: false,
+        };
+        self.errors.push(TypeError::new(kind, method.span));
+        for arg in args {
+            let _ = self.check_expr(arg);
+        }
+        true
+    }
+
     /// A query chain ending in `receiver.method(args)`: `Shelf.where(...)`
     /// or `Shelf.all()`, then optional `order_by`, `descending`, `take`.
     /// Returns `None` when the call does not end a query.
