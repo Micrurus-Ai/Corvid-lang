@@ -313,7 +313,7 @@ pub fn return_after_sign_in(asked: &Asked<'_>, public_base: Option<&str>) -> Opt
 /// and a conflict by what happened to the row. A case's other values have
 /// no names in the answer, so a number is not shown without one.
 pub fn returned_error_detail(json: &serde_json::Value) -> String {
-    let said = json.get("err").map(in_words).unwrap_or_default();
+    let said = json.get("err").map(|error| in_words(error, Payload::TextOnly)).unwrap_or_default();
     if said.is_empty() {
         return "Return to the page to see its current state.".to_string();
     }
@@ -340,7 +340,7 @@ impl GaveBack {
         if case("err").is_some() {
             return Self::Error(returned_error_detail(result));
         }
-        let said = in_words(case("ok").unwrap_or(result));
+        let said = in_words(case("ok").unwrap_or(result), Payload::Everything);
         if said.is_empty() { Self::Nothing } else { Self::Value(said) }
     }
 
@@ -354,14 +354,24 @@ impl GaveBack {
     }
 }
 
-fn in_words(error: &serde_json::Value) -> String {
+/// Which of a case's values are said. They have no names in the answer, so
+/// an error, which is a sentence for a person, leaves out a number nothing
+/// explains. A value that came back is the answer itself: all of it is
+/// said.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Payload {
+    TextOnly,
+    Everything,
+}
+
+fn in_words(error: &serde_json::Value, payload: Payload) -> String {
     use serde_json::Value;
     let label = crate::readable_label::readable_label;
     match error {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(_) | Value::Number(_) => error.to_string(),
-        Value::Array(several) => several.iter().map(in_words).filter(|said| !said.is_empty()).collect::<Vec<_>>().join("; "),
+        Value::Array(several) => several.iter().map(|value| in_words(value, payload)).filter(|said| !said.is_empty()).collect::<Vec<_>>().join("; "),
         Value::Object(fields) if error["tag"] == "variant" => {
             let case = error["variant"].as_str().unwrap_or_default();
             match (error["type"].as_str(), case) {
@@ -370,12 +380,20 @@ fn in_words(error: &serde_json::Value) -> String {
                 (Some("Conflict"), "Taken") => return "That is already taken.".to_string(),
                 _ => {}
             }
-            let texts: Vec<&str> = fields.get("fields").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|text| !text.is_empty()).collect();
+            let texts: Vec<String> = fields
+                .get("fields")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|value| payload == Payload::Everything || value.is_string())
+                .map(|value| in_words(value, payload))
+                .filter(|said| !said.is_empty())
+                .collect();
             if texts.is_empty() { format!("{}.", label(case)) } else { format!("{}: {}", label(case), texts.join("; ")) }
         }
         Value::Object(fields) => fields
             .iter()
-            .map(|(key, value)| (key, in_words(value)))
+            .map(|(key, value)| (key, in_words(value, payload)))
             .filter(|(_, said)| !said.is_empty())
             .map(|(key, said)| format!("{}: {said}", label(key)))
             .collect::<Vec<_>>()
@@ -937,6 +955,9 @@ mod tests {
             (json!({"tag": "err", "err": {"tag": "variant", "type": "GiveBackError", "variant": "AlreadyGone", "fields": []}}), "It returned an error: Already gone."),
             (json!({"id": 7, "customer_name": "Ana"}), "It returned: Customer name: Ana; Id: 7"),
             (json!("Ticket 7 refunded"), "It returned: Ticket 7 refunded"),
+            // All that a case holds is the answer.
+            (json!({"tag": "variant", "type": "Outcome", "variant": "Created", "fields": [42, {"paid": true}, [1, 2]]}), "It returned: Created: 42; Paid: true; 1; 2"),
+            (json!({"tag": "ok", "ok": {"tag": "variant", "type": "Outcome", "variant": "NothingToDo", "fields": []}}), "It returned: Nothing to do."),
         ] {
             let page = page(result.clone());
             assert!(page.contains(said) && !page.contains("&quot;tag&quot;"), "{result}: {page}");
