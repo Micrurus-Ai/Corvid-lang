@@ -1,6 +1,6 @@
 # A script asks a person, and hears the answer
 
-**Status: proposed 2027-01-01.** Nothing here is built.
+**Status: proposed 2027-01-01, waiting for the owner.** Nothing here is built. The owner decides first whether a person's yes also shows the asker the answer ("What a yes gives away", below).
 
 A person can give a script a grant that names an action at `confirm`: the script may ask, and the action runs only when the person says yes. The generated Python client cannot use such a grant. `POST /actions/<name>` answers `403 confirmation_required`, and the client raises it (readiness item 1001).
 
@@ -14,7 +14,7 @@ client = CorvidClient("https://board.example", grant=token)
 try:
     tagged = client.tag_card(7, wait_for_person=600)
 except CorvidNotConfirmed as no:
-    print(no.status)   # declined, expired, revoked, or pending after 600 seconds
+    print(no.status)   # declined, expired, or pending after 600 seconds
 ```
 
 The call gives the action's own typed answer, as it does for an action the grant allows at once. A script does not have to know which of the two its grant says. Without `wait_for_person` the call is refused as it is today.
@@ -26,32 +26,45 @@ Only an action with an `assistants:` line has the argument, since no other can b
 1. The client sends `POST /actions/<name>`. An action at `allow` answers, and nothing else happens.
 2. On `403 confirmation_required` it asks through `/mcp`, as an assistant does, with the same input. Nothing new decides who may ask.
 3. The held answer gains one field, `outcome`: `/__confirmations/<id>`.
-4. The client reads `GET /__confirmations/<id>` until the call has ended or its time is up.
+4. The client reads `GET /__confirmations/<id>` every 2 seconds until the call has ended or its time is up.
 
 `GET /__confirmations/<id>` answers from what the person's history already keeps: the decision, and the action's answer once it ran.
 
 | The call | Status | Body |
 | --- | --- | --- |
 | waits for the person, or runs | `202` | `{"status": "pending"}` or `{"status": "running"}` |
+| was confirmed, and waits for a reviewer's approval | `202` | `{"status": "approval_required"}` |
 | ran and answered | `200` | `{"status": "done", "result": ...}` |
 | returned its declared error | `200` | `{"status": "returned", "error": ...}` |
-| did not run, or failed | `200` | `{"status": "declined"}`, `expired`, `revoked`, `refused` or `failed`, with the sentence the person was given |
+| did not run, or failed | `200` | `{"status": "declined"}`, `expired`, `refused` or `failed`, with the sentence the person was given |
 | is unknown, or is not the caller's | `404` | `{"error": "unknown_confirmation"}` |
 
 Every outcome is an answer to the question "what came of it", so each is `200`: the status line says whether the question could be answered.
 
 ## Who may read it
 
-- The grant that asked, while it is live. Another grant of the same person gets `404`, the answer an unknown call gets.
-- The person, signed in.
+Only the grant that asked, while it is live. Everyone else gets `404`, the answer an unknown call gets:
 
-A grant that has ended reads nothing, as it can call nothing.
+- another grant of the same person;
+- a call asked with no grant, in the person's own session. Whoever holds that session already reads the call and its answer at `/__activity`;
+- a grant that has ended. It can call nothing, so it reads nothing, and never learns that it was revoked from here.
 
-**What this newly tells the asker.** Under `confirm`, an asker today never sees the action's answer. With this it does, once the person has said yes. That is the meaning `allow` has, and the person named the action in the grant. But it is a change to what a yes gives away, so the page that asks says it: "It will see the answer." This must ship in the same release as the route, not after it.
+## What a yes gives away
+
+Under `confirm`, an asker today never sees the action's answer. With this it would, once the person has said yes. A program whose author chose `confirm` knowing that the asker hears nothing would change under them. That needs the owner's word, and there are three ways to go:
+
+- **The answer, and the page says so (proposed).** A yes then means what `allow` means, for one call. The page that asks says "It will see the answer." beside the two buttons, in the same release as the route.
+- **The author says which.** The `assistants: confirm` line declares whether the asker sees the answer, and a program that does not say is refused or keeps today's meaning. This is the strictest reading of the rule against hidden defaults, and adds grammar that every such action pays for.
+- **The decision only.** The asker hears `done`, `declined` or `expired`, and never the answer. It gives away the least, and a script that asked for a number still cannot have it.
 
 ## One implementation
 
-The route's answer, and who may read it, go beside `hold` and `decide` in `corvid-runtime/src/assistant_confirmations.rs`. `corvid serve` and a built server both call it, as they do for deciding. The held call's ID has to outlive the decision for this: today the store drops it when the person decides.
+The route's answer, and who may read it, go beside `hold` and `decide` in `corvid-runtime/src/assistant_confirmations.rs`. `corvid serve` and a built server both call it, as they do for deciding. 
+**The answer is the one an action at `allow` gives.** `corvid serve` records a call's answer with the encoder that writes its reply (`execution_of` in `serve_cmd/activity_log.rs`), and a built server records the reply itself (`ffi_bridge/action_endpoint_exports.rs`); both end it through `Execution::answered`. The route reads that record, so what the reply withholds is withheld here. A test holds the two to the same JSON, with a field the reply withholds.
+
+**What is kept, where, and for how long.** `end_confirmation` deletes the `waiting_confirmation` row when the person decides. The call's entry in `action_activity` stays, and already names the grant that asked (`requested_by`). It gains one column, the held call's ID. So nothing is kept that is not kept today but that ID, and it lives as long as the person's history entry. The grant's own end is what stops it from being read.
+
+**Calls held before the upgrade** have no ID on their entry, and answer `404` for good: one already decided, and one still waiting, since the person may have its old page open, without the sentence.
 
 ## The three tiers
 
@@ -68,8 +81,10 @@ The route's answer, and who may read it, go beside `hold` and `decide` in `corvi
 
 ## Slices
 
-1. The runtime's reading of an outcome, the kept ID, and both servers' route, with one test that runs the same calls on both. (Desktop's and Mac's areas.)
-2. The sentence on the page that asks. (With slice 1.)
+None starts before the owner's answer. The first two ship in one release.
+
+1. The runtime's reading of an outcome, the kept ID, and both servers' route, with one test that runs the same calls on both. (pc for the runtime and `corvid serve`, read by Desktop; the built server's half as agreed with Mac.)
+2. The sentence on the page that asks. (pc.)
 3. The Python client's `wait_for_person`, tested against both servers. (pc.)
 
 ## Limits
@@ -79,4 +94,4 @@ The route's answer, and who may read it, go beside `hold` and `decide` in `corvi
 
 ## Stability
 
-A new route and a new field. Nothing that works today is answered differently.
+A new route and a new field, and no route that exists answers differently. But what a person's yes gives away changes, for programs already written. That is a change of meaning under [the stability page](../stability.md): it needs the owner's word, and has its own heading in the release notes, with the old and the new meaning side by side.
