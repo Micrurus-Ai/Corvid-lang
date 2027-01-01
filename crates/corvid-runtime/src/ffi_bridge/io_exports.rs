@@ -9,6 +9,8 @@
 //! error variant) is all wired in 33S0 so an early caller hits
 //! a precise diagnostic rather than a missing symbol.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 #![allow(unsafe_code)]
 
 use crate::errors::RuntimeError;

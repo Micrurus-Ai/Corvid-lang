@@ -18,6 +18,8 @@
 //! records the SHA-256 computed while it was written. The file and its
 //! directory are removed when the run ends, however it ends.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::sync::OnceLock;
 
 use serde_json::{json, Value};

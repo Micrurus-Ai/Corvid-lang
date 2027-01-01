@@ -9,6 +9,8 @@
 //! A parallel arm keeps its own frames (NN-2), put in place by the arm
 //! scheduler.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::state::bridge_if_initialized;
 
 /// Whether the run going on now records a trace, asked without a lock or
@@ -35,6 +37,7 @@ fn recording_tracer() -> Option<crate::tracing::Tracer> {
 pub unsafe extern "C" fn corvid_agent_enter(agent: crate::abi::CorvidString) {
     super::call_depth::enter();
     if recording() {
+        // SAFETY: the caller promises `agent` is a live Corvid string.
         crate::agent_frames::native_enter(unsafe { agent.as_str() });
     }
 }

@@ -5,6 +5,8 @@
 //! authority stops the run with `insufficient_authority`, which a served
 //! route answers as `corvid serve` does: 403 and its sentence.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::ffi::c_void;
 
 use serde::Deserialize;
@@ -30,8 +32,11 @@ struct ActionPolicy {
 /// action's policy as codegen writes it.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_action_check_caller(caller: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, policy: CorvidString) -> i64 {
+    // SAFETY: the caller promises `policy` is a live Corvid string.
     let policy: ActionPolicy = serde_json::from_str(unsafe { policy.as_str() })
         .unwrap_or_else(|error| super::native_scalar::runtime_trap(&format!("internal compiler error: an action's policy does not read: {error}")));
+    // SAFETY: the caller promises `caller` is a live value of the type the
+    // plan describes.
     let caller = unsafe { super::typed_json::native_value_to_json(caller, plan, plan_len, typeinfos) }
         .unwrap_or_else(|error| super::native_scalar::runtime_trap(&format!("internal compiler error: a `Caller` does not read: {error}")));
     let held = |field: &str| -> Vec<String> {

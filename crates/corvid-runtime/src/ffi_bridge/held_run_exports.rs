@@ -21,6 +21,8 @@
 //! before the handler runs: the program can have changed since the
 //! request was held.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -222,6 +224,7 @@ pub(super) unsafe fn next_argument(plan: *const u8, plan_len: i64, typeinfos: *c
     let Some(json) = next else {
         changed("the handler now takes more arguments than were held".into())
     };
+    // SAFETY: the caller promises the plan describes the parameter's type.
     let bits = match unsafe { super::typed_json::native_value_from_json_checked(&json, plan, plan_len, typeinfos) } {
         Ok(bits) => bits,
         Err(why) => changed(format!("a held argument no longer reads: {why}")),

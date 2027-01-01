@@ -5,6 +5,8 @@
 //! come in, so the exported function refuses it before the agent runs, and
 //! the host reads why with `corvid_last_failure`.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use crate::abi::CorvidString;
 
 /// What a host is told when it passes `value`, not a finite number, as the
@@ -30,6 +32,7 @@ pub fn not_a_finite_argument(slot: &str, value: f64) -> String {
 /// `slot` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_library_float_argument_refused(value: f64, slot: CorvidString) {
+    // SAFETY: the caller promises `slot` is a live Corvid string.
     let message = not_a_finite_argument(&unsafe { super::strings::read_corvid_string(slot) }, value);
     if super::library_lock::in_outermost_direct_call() {
         super::last_failure::record(super::outage::LibraryFailure { message, stop: super::outage::LibraryStop::Error });

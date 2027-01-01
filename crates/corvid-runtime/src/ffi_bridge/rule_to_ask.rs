@@ -11,6 +11,8 @@
 //! serves a request, so a program run from the command line stops with the
 //! interpreter's words.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::sync::Mutex;
 
 use super::strings::borrow_corvid_string;
@@ -27,6 +29,7 @@ static BREACHED: Mutex<Option<String>> = Mutex::new(None);
 /// `slot` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_rule_breached_at(slot: CorvidString) {
+    // SAFETY: the caller promises `slot` is a live Corvid string.
     let slot = unsafe { borrow_corvid_string(&slot) }.to_string();
     *BREACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(slot);
 }

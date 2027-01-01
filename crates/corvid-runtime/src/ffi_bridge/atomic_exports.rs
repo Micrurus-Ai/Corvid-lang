@@ -17,6 +17,8 @@
 //! it), and an arm that runs a block of its own begins and ends it on its
 //! own thread.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -56,6 +58,7 @@ pub unsafe extern "C" fn corvid_atomic_begin(database: CorvidString) {
     if super::outage::library_stop_held() {
         return;
     }
+    // SAFETY: the caller promises `database` is a live Corvid string.
     let name = unsafe { database.as_str() }.to_string();
     if OPEN.with(|open| open.borrow().is_some()) {
         super::outage::fail("corvid: an `atomic:` block runs inside another one".to_string(), None);
