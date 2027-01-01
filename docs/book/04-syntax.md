@@ -246,6 +246,8 @@ Join text with `+`, and turn a value that is not text into it with
 braces is its value only in a prompt. Elsewhere `"hi {name}"` is those
 characters, and `corvid check` warns when `name` is a name you could have
 meant (`W0219`). To write such a text on purpose, split it: `"hi {" + "name}"`.
+A character you cannot see or type is written by its Unicode number: `\u{a0}`
+is the no-break space in `"12\u{a0}zł"`, which is how a failed test shows one.
 
 To choose one of two values by a condition, write `a if condition else b`
 (compiled in CI):

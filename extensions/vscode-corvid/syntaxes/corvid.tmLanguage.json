@@ -62,7 +62,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.corvid",
-              "match": "\\\\."
+              "match": "\\\\u\\{[0-9A-Fa-f]{1,6}\\}|\\\\."
             }
           ]
         }
