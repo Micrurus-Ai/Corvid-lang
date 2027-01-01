@@ -54,6 +54,22 @@ fn a_text_whose_braces_are_meant_says_nothing() {
     assert!(told("prompt greet(name: String) -> String:\n    \"Say hi to {name}.\"\n").is_empty());
 }
 
+/// A lambda and a `match` arm read the names of the body around them.
+#[test]
+fn a_name_of_the_body_around_a_lambda_or_an_arm_is_told_too() {
+    for body in [
+        "return [1].map(n -> \"hi {name}\").join(\", \")",
+        "return match found:
+        Some(n) -> \"hi {name}\"
+        None -> \"\"",
+    ] {
+        let src = format!("calc say(name: String, found: Option<Int>) -> String:
+    {body}
+");
+        assert_eq!(told(&src), ["to put the value there, write `\"hi \" + name`"], "{body}");
+    }
+}
+
 #[test]
 fn a_name_handed_to_another_call_does_not_hide_the_mistake() {
     let src = "calc fill(pattern: String) -> String:\n    return pattern\n\ncalc say(name: String) -> String:\n    return fill(\"hi {name}\") + fill(name)\n";

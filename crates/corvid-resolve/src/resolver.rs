@@ -1731,15 +1731,18 @@ impl Resolver {
         }
     }
 
+    /// The local a name means here: the innermost one, from a lambda or a
+    /// `match` arm out to the body around it.
+    fn local_named(&self, name: &str) -> Option<LocalId> {
+        self.scopes.iter().rev().find_map(|scope| scope.lookup(name))
+    }
+
     /// Binds a use of `id` to what it names; `false` when nothing has
     /// the name.
     fn bind_name(&mut self, id: &Ident) -> bool {
-        // Walk the scope stack from innermost to outermost looking for a local.
-        for scope in self.scopes.iter().rev() {
-            if let Some(local) = scope.lookup(&id.name) {
-                self.bindings.insert(id.span, Binding::Local(local));
-                return true;
-            }
+        if let Some(local) = self.local_named(&id.name) {
+            self.bindings.insert(id.span, Binding::Local(local));
+            return true;
         }
         // Fall back to the file-level symbol table (includes built-ins).
         if let Some(b) = self.symbols.lookup(&id.name) {

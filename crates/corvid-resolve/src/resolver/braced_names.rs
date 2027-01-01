@@ -114,12 +114,11 @@ impl Resolver {
         if !written.split('.').all(is_name) {
             return None;
         }
-        let scope = self.scopes.last()?;
         let root = written.split('.').next()?;
-        if let Some(local) = scope.lookup(root) {
+        if let Some(local) = self.local_named(root) {
             return Some((written.to_string(), local));
         }
         let in_the_address = self.route_path_names.iter().any(|name| name == written);
-        in_the_address.then(|| scope.lookup("path")).flatten().map(|path| (format!("path.{written}"), path))
+        in_the_address.then(|| self.local_named("path")).flatten().map(|path| (format!("path.{written}"), path))
     }
 }
