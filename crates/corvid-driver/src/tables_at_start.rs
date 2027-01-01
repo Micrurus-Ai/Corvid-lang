@@ -102,7 +102,7 @@ fn naming_the_program(refusal: &str, file: &Path, directory: &Path) -> String {
     if found_without {
         return refusal.to_string();
     }
-    let file = file.display();
+    let file = corvid_runtime::tables::for_a_shell(file);
     refusal
         .replace("`corvid migrate plan`", &format!("`corvid migrate plan {file}`"))
         .replace("`corvid migrate up`", &format!("`corvid migrate up --program {file}`"))
@@ -159,5 +159,6 @@ mod tests {
         for other in ["main.cor", "src/other.cor"] {
             assert_eq!(said(other), named(other));
         }
+        assert_eq!(said("my app/main.cor"), named("\"my app/main.cor\""), "a path with a space is one word for a shell");
     }
 }

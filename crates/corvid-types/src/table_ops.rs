@@ -127,15 +127,8 @@ pub fn table_method_target<'a>(
     symbols: &SymbolTable,
     bindings: &HashMap<Span, Binding>,
 ) -> Option<(&'a TableDecl, TableOp)> {
-    let Expr::Ident { name, .. } = receiver else { return None };
-    let Binding::Decl(id) = bindings.get(&name.span)? else { return None };
-    let entry = symbols.get(*id);
-    if entry.kind != DeclKind::Type {
-        return None;
-    }
     let op = TableOp::from_name(method)?;
-    let table = table_decl(file, entry.span)?;
-    Some((table, op))
+    Some((table_named(receiver, file, symbols, bindings)?, op))
 }
 
 /// The table `receiver` names, whatever is asked of it.
@@ -294,13 +287,7 @@ pub fn table_query_target<'a, 'e>(
         current = target;
     }
     let (root, root_args, table_name) = stages.pop()?;
-    let Expr::Ident { name, .. } = table_name else { return None };
-    let Binding::Decl(id) = bindings.get(&name.span)? else { return None };
-    let entry = symbols.get(*id);
-    if entry.kind != DeclKind::Type {
-        return None;
-    }
-    let table = table_decl(file, entry.span)?;
+    let table = table_named(table_name, file, symbols, bindings)?;
     let mut query = TableQuery { table, filter: None, order: None, descending: false, take: None, aggregate: None, nearest: None };
     let mut rank = 0;
     match (root, root_args) {

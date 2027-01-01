@@ -74,7 +74,7 @@ fn said(location: &str, full: &Path, read_from: Option<&Path>, exists: bool) -> 
 }
 
 /// `path` as one word for a shell: in double quotes when it holds a space.
-fn for_a_shell(path: &Path) -> String {
+pub fn for_a_shell(path: &Path) -> String {
     let text = path.display().to_string();
     if text.chars().any(char::is_whitespace) {
         format!("\"{text}\"")
