@@ -1,6 +1,6 @@
 # A script asks a person, and hears the answer
 
-**Status: proposed 2027-01-01, waiting for the owner.** Nothing here is built. The owner decides first what the asker hears after a person's yes ("What a yes gives away", below).
+**Status: decided 2027-01-01, to be built after the launch.** Nothing here is built. The owner chose what the asker hears after a person's yes: what became of the call, and the answer only where the action's author declares it ("What a yes gives away", below).
 
 A person can give a script a grant that names an action at `confirm`: the script may ask, and the action runs only when the person says yes. The generated Python client cannot use such a grant. `POST /actions/<name>` answers `403 confirmation_required`, and the client raises it (readiness item 1001).
 
@@ -53,13 +53,15 @@ Only the grant that asked, while it is live. Everyone else gets `404`, the answe
 
 ## What a yes gives away
 
-Under `confirm`, an asker today hears nothing after it has asked. What it should hear is a privacy choice with more than one reasonable answer, and the owner decides. There are three ways to go:
+Under `confirm`, an asker today hears nothing after it has asked. What it should hear is a privacy choice with more than one reasonable answer, so the owner was asked. There were three ways to go:
 
-- **The author says which (recommended).** An action's author can declare in source that the asker sees the answer. An action that declares nothing tells the asker only what became of the call: `done`, `returned`, `declined`, `expired`, `refused` or `failed`, with no result, no error value and no sentence, since each of those can carry what the action read.
+- **The author says which (chosen).** An action's author can declare in source that the asker sees the answer. An action that declares nothing tells the asker only what became of the call: `done`, `returned`, `declined`, `expired`, `refused` or `failed`, with no result, no error value and no sentence, since each of those can carry what the action read.
 - **The decision only, for every action.** It gives away the least, and a script that asked for a number still cannot have it.
 - **The answer, for every action, and the page says so.** A yes then means what `allow` means, for one call. It is the least to write. But it changes what a yes gives away in programs already written, and their authors never chose it. The page tells the person, not the author.
 
-The first is recommended because of the rule against hidden defaults: the choice has a privacy consequence, so it is the author's, in source. What an action gets when it declares nothing is the narrower of the two, so no program already written gives away an answer. It also divides well: the route and the decision come first, and the line that adds the answer is grammar, with a proposal of its own.
+**The owner's answer,** given to the Desktop session on 2027-01-01 (UTC), when asked what the script should learn, with this way recommended: "go with your recommendation".
+
+The first was recommended because of the rule against hidden defaults: the choice has a privacy consequence, so it is the author's, in source. What an action gets when it declares nothing is the narrower of the two, so no program already written gives away an answer. It also divides well: the route and the decision come first, and the line that adds the answer is grammar, with a proposal of its own.
 
 **What it costs.** Until the author writes the line, a typed call cannot return the action's answer after a yes. The client must not hide that, or return an empty value in its place. It raises `CorvidAnswerNotShown`, which says: "The action ran. Its answer is not shown to the script that asked." The name is not `CorvidNotConfirmed`, so that no script takes it for a refusal and asks again.
 
@@ -89,7 +91,7 @@ The route's answer, and who may read it, go beside `hold` and `decide` in `corvi
 
 ## Slices
 
-None starts before the owner's answer, and then after the launch. The first two ship in one release.
+None starts before the launch. The first two ship in one release.
 
 1. The runtime's reading of an outcome, as the status alone, the kept ID, and both servers' route, with one test that runs the same calls on both. (pc for the runtime and `corvid serve`, read by Desktop; the built server's half as agreed with Mac.)
 2. The sentence on the page that asks. (pc.)
@@ -103,4 +105,4 @@ None starts before the owner's answer, and then after the launch. The first two 
 
 ## Stability
 
-A new route and a new field, and no route that exists answers differently. As recommended, no program already written gives away an answer, but the asker newly hears whether its call ran, which the release notes say. The third choice would change what a yes gives away. That is a change of meaning under [the stability page](../stability.md), and would need its own heading in the release notes, with the old and the new meaning side by side.
+A new route and a new field, and no route that exists answers differently. As decided, no program already written gives away an answer, but the asker newly hears whether its call ran, which the release notes say. The third way would have changed what a yes gives away, a change of meaning under [the stability page](../stability.md).
