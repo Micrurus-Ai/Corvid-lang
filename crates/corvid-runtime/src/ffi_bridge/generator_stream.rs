@@ -27,6 +27,8 @@
 //! its stream is read after each time it runs (NS-6b-3), and the agent's own
 //! `@budget` scope, opened by its compiled entry, holds it as it spends.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -156,6 +158,8 @@ impl Drop for GeneratorStream {
             match self.drive(input) {
                 Step::Item(item) => {
                     if self.counted && item != 0 {
+                        // SAFETY: the stream's items are counted heap values,
+                        // and the body handed this one over, so the stream owns it.
                         unsafe { super::prompt_stream_object::release_item(item) };
                     }
                     input = Box::new(Cancel);
@@ -208,6 +212,7 @@ mod tests {
             for n in 1..=count {
                 wait(&handle, tokio::time::sleep(Duration::from_millis(5)));
                 reached.set(n);
+                // SAFETY: a plain number, in a stream whose items are not counted.
                 unsafe { corvid_stream_yield(n) };
                 if super::super::outage::cancellation_held() {
                     return;
@@ -264,6 +269,7 @@ mod tests {
         let rt = runtime();
         super::super::outage::corvid_outage_catching();
         let mut stream = GeneratorStream::new(rt.handle().clone(), false, move || {
+            // SAFETY: a plain number, in a stream whose items are not counted.
             unsafe { corvid_stream_yield(7) };
             let caught = super::super::outage::Caught::new(corvid_ast::FailureKind::Tool, "lookup", "the second item could not be made");
             super::super::outage::fail("corvid: the second item could not be made".to_string(), Some(caught));
@@ -302,6 +308,7 @@ mod tests {
             super::super::arm_scheduler::ArmBody::new(move || {
                 let mut stream = GeneratorStream::new(handle, false, move || {
                     body_wait();
+                    // SAFETY: a plain number, in a stream whose items are not counted.
                     unsafe { corvid_stream_yield(1) };
                 });
                 let mut sum = 0;
