@@ -19,7 +19,7 @@ impl<'a> Parser<'a> {
                 return Err(ParseError {
                     kind: ParseErrorKind::UnexpectedToken {
                         got: describe_token(&other),
-                        expected: "a cron expression string literal".into(),
+                        expected: "when it runs, as a cron expression in quotes, such as `\"0 9 * * *\"` for nine each morning".into(),
                     },
                     span: cron_span,
                 });

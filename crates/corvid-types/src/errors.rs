@@ -23,6 +23,9 @@ mod warning_kind;
 pub use warning_kind::{TypeWarningKind, STOPS_COMPILING};
 mod display;
 
+/// What a route's `path` is called in a message about a value it lacks.
+pub(crate) const ROUTE_ADDRESS: &str = "this route's address";
+
 /// The name a "did you mean" offers for a misspelt `name` (`corvid_ast::spelling::nearest_name`).
 pub(crate) fn nearest_name<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<String> {
     corvid_ast::spelling::nearest_name(name, candidates)

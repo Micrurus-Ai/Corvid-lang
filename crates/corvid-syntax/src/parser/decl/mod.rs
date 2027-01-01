@@ -408,6 +408,9 @@ impl<'a> Parser<'a> {
         let effect_row = self.parse_uses_clause()?;
 
         let end = self.peek_span();
+        if matches!(self.peek(), TokKind::Colon) {
+            return Err(crate::another_language::told("a body for a `tool`", "a `tool` names what another program does for this one. What this program does itself is an `agent`, or a `calc` when it only computes", end));
+        }
         self.expect_newline()?;
         Ok(ToolDecl {
             name: Ident::new(name, name_span),
